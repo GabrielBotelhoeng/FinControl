@@ -13,15 +13,11 @@ export const MARQUEE_ITEMS = [
   'Funciona no celular',
 ];
 
-/** Os termos da faixa de trás (sub-projeto 20, V5): diferentes dos da frente. */
-export const MARQUEE_BACK_ITEMS = [
-  'Sem planilha',
-  'Funciona no celular',
-  'Seus dados no Brasil',
-  'Grátis para começar',
-  'Importe o extrato',
-  'Avisos de vencimento',
-];
+/**
+ * Os termos da faixa de trás (sub-projeto 20, V5): diferentes dos da frente. Curtos (sub-projeto 21): com a letra do
+ * tamanho da da frente, termos longos deixavam só um inteiro à vista numa tela de 360 px.
+ */
+export const MARQUEE_BACK_ITEMS = ['Sem planilha', 'Comece grátis', 'Dados no Brasil', 'Contas em dia', 'App no celular', 'Tudo em reais'];
 
 /**
  * Quantas vezes os rótulos se repetem dentro de cada lista: cada lista precisa ser pelo menos tão larga quanto a faixa
@@ -71,7 +67,7 @@ function Track({ items, hidden, back }: { items: string[]; hidden?: boolean; bac
 export function Marquee() {
   return (
     <section aria-label="O que o FinControl faz" className="site-marquees relative isolate overflow-hidden pb-28 pt-14 md:py-24">
-      <div className="site-marquee-shadow absolute inset-x-0 top-[160px] -translate-y-1/2 rotate-[9deg] md:top-1/2 md:rotate-[5deg]">
+      <div className="site-marquee-shadow absolute inset-x-0 top-[168px] -translate-y-1/2 rotate-[9deg] md:top-1/2 md:rotate-[5deg]">
         <div className={MARQUEE_STRIP_CLASS}>
           <Track items={MARQUEE_BACK_ITEMS} back />
           <Track items={MARQUEE_BACK_ITEMS} back hidden />
