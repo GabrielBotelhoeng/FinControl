@@ -276,6 +276,10 @@
 .site-marquee {
   mask-image: linear-gradient(to right, transparent 4%, #000 16%, #000 84%, transparent 96%);
 }
+/* A sombra leve das faixas (sub-projeto 21, F2), fora da máscara: o `drop-shadow` segue o degradê das pontas. */
+.site-marquee-shadow {
+  filter: drop-shadow(0 10px 12px rgb(20 23 15 / 0.2));
+}
 .site-marquee-track {
   animation: site-marquee 38s linear infinite;
 }
