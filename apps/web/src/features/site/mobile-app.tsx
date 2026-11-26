@@ -80,8 +80,8 @@ export function MobileApp() {
             <TabletFrame capture={CAPTURES.dashboardTablet} className="-rotate-2" />
           </m.div>
           <m.div style={{ y: frontY }} className="absolute -bottom-2 right-0 flex w-[42%] items-end gap-3">
-            <PhoneFrame capture={CAPTURES.transactionsPhone} size="sm" className="w-1/2 -rotate-3" />
-            <PhoneFrame capture={CAPTURES.dashboardPhone} size="sm" className="mb-8 w-1/2 rotate-2" />
+            <PhoneFrame capture={CAPTURES.transactionsPhone} sizes="120px" className="w-1/2 -rotate-3" />
+            <PhoneFrame capture={CAPTURES.dashboardPhone} sizes="120px" className="mb-8 w-1/2 rotate-2" />
           </m.div>
         </div>
       </div>

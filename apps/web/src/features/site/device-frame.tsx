@@ -29,34 +29,52 @@ function Screen({ capture, priority, sizes, className }: { capture: Capture; pri
   );
 }
 
-const PHONE = {
-  md: { body: 'rounded-[44px] p-[9px]', screen: 'rounded-[36px] pt-[9%]', island: 'top-[2.2%] h-[22px]', sizes: '320px' },
-  // Celular miniatura (ao lado do notebook): borda e ilha da câmera proporcionais ao tamanho.
-  sm: { body: 'rounded-[22px] p-[4px]', screen: 'rounded-[18px] pt-[9%]', island: 'top-[2.2%] h-[9px]', sizes: '160px' },
-} as const;
+/** Um botão lateral em metal: sai um pouco do corpo (a parte de dentro fica sob ele) e não é lido nem tocado. */
+function SideButton({ className }: { className: string }) {
+  return <span aria-hidden data-device-button className={cn('device-metal pointer-events-none absolute', className)} />;
+}
 
-/** Celular em CSS: corpo quase-preto, tela arredondada e a ilha da câmera. Nada de 3D (DESIGN.md). */
-/** `sizes` é a largura da tela na página, para o navegador escolher entre a captura de 560 e a de 780 px. */
+/**
+ * Celular em CSS com cara de iPhone 17 Pro Max (sub-projeto 21, M1–M3; medidas na spec). Tudo é fração da largura da
+ * própria moldura (`@container` + `cqw`), então ela fica igual de ~105 a ~330 px: metal de 0,8 cqw com um brilho
+ * diagonal, vidro preto de 2,2 cqw (borda total de 3 cqw, a do aparelho), cantos concêntricos (corpo 12,5, tela 9,5;
+ * ~80% do raio nominal, porque o canto circular do CSS parece mais redondo que o contínuo da Apple), a Dynamic Island em
+ * cápsula (28,6% da tela, 126:37) e os botões: Ação e volume à esquerda, lateral e Controle da Câmera à direita. A faixa
+ * de status (5% da largura) guarda a ilha sem cobrir o logo da captura. Nada de 3D (DESIGN.md).
+ * `sizes` é a largura da tela na página, para o navegador escolher entre a captura de 560 e a de 780 px.
+ */
 export function PhoneFrame({
   capture,
   priority,
-  size = 'md',
-  sizes,
+  sizes = '320px',
   className,
 }: {
   capture: Capture;
   priority?: boolean;
-  size?: keyof typeof PHONE;
   sizes?: string;
   className?: string;
 }) {
-  const s = PHONE[size];
   return (
-    <div className={cn('relative bg-[#14170F] shadow-[0_30px_60px_-24px_rgba(20,23,15,0.45)]', s.body, className)}>
-      {/* A faixa de status em cima (cor do fundo do app) guarda a ilha da câmera sem cobrir a captura. */}
-      <div className={cn('relative overflow-hidden bg-background', s.screen)}>
-        <Screen capture={capture} priority={priority} sizes={sizes ?? s.sizes} />
-        <span aria-hidden className={cn('absolute left-1/2 w-[30%] -translate-x-1/2 rounded-full bg-[#14170F]', s.island)} />
+    <div data-device="phone" className={cn('@container relative', className)}>
+      <SideButton className="-left-[0.6cqw] top-[18%] h-[3.6%] w-[1cqw] rounded-l-[0.5cqw]" />
+      <SideButton className="-left-[0.6cqw] top-[26%] h-[6%] w-[1cqw] rounded-l-[0.5cqw]" />
+      <SideButton className="-left-[0.6cqw] top-[34.5%] h-[6%] w-[1cqw] rounded-l-[0.5cqw]" />
+      <SideButton className="-right-[0.6cqw] top-[27%] h-[10%] w-[1cqw] rounded-r-[0.5cqw]" />
+      <SideButton className="-right-[0.35cqw] top-[58%] h-[7%] w-[0.8cqw] rounded-r-[0.4cqw]" />
+      <div className="device-metal device-body relative rounded-[12.5cqw] p-[0.8cqw]">
+        <div className="rounded-[11.7cqw] bg-[#0B0C0A] p-[2.2cqw]">
+          <div className="relative overflow-hidden rounded-[9.5cqw] bg-background pt-[5%]">
+            <Screen capture={capture} priority={priority} sizes={sizes} />
+            {/* A margem em % vem da largura da tela: 11 pt de 440 pt do topo. */}
+            <span
+              aria-hidden
+              data-island
+              className="absolute left-1/2 top-0 mt-[2.5%] aspect-[126/37] w-[28.6%] -translate-x-1/2 rounded-full bg-black"
+            >
+              <span className="absolute right-[13%] top-1/2 aspect-square h-[46%] -translate-y-1/2 rounded-full bg-[radial-gradient(circle_at_35%_35%,#34405c,#090a0c_62%)]" />
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -87,13 +105,28 @@ export function LaptopFrame({ capture, className }: { capture: Capture; classNam
   );
 }
 
-/** iPad em CSS (sub-projeto 20, V8): cantos arredondados, borda escura fina e a câmera na borda de cima. */
+/**
+ * iPad em CSS com cara de iPad Pro 11" (sub-projeto 21, M4; medidas na spec): bordas finas e iguais nos quatro lados
+ * (metal de 0,7 cqw + vidro preto de 4,1 cqw, os 8,5 mm do aparelho), cantos concêntricos pequenos (corpo 6,5, tela
+ * 1,7), a câmera no centro da borda de cima e os botões (o de cima e o volume à direita). Proporcional como o celular.
+ */
 export function TabletFrame({ capture, className }: { capture: Capture; className?: string }) {
   return (
-    <div className={cn('relative rounded-[18px] bg-[#14170F] p-[6px] shadow-[0_30px_60px_-24px_rgba(20,23,15,0.5)] md:rounded-[22px] md:p-[8px]', className)}>
-      <span aria-hidden className="absolute left-1/2 top-[2px] h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[#3A4030] md:top-[3px]" />
-      <div className="overflow-hidden rounded-[12px] bg-background md:rounded-[15px]">
-        <Screen capture={capture} />
+    <div data-device="tablet" className={cn('@container relative', className)}>
+      <SideButton className="-top-[0.5cqw] right-[14%] h-[0.9cqw] w-[10%] rounded-t-[0.45cqw]" />
+      <SideButton className="-right-[0.5cqw] top-[7%] h-[5.5%] w-[0.9cqw] rounded-r-[0.45cqw]" />
+      <SideButton className="-right-[0.5cqw] top-[13.5%] h-[5.5%] w-[0.9cqw] rounded-r-[0.45cqw]" />
+      <div className="device-metal device-body relative rounded-[6.5cqw] p-[0.7cqw]">
+        <div className="relative rounded-[5.8cqw] bg-[#0B0C0A] p-[4.1cqw]">
+          <span
+            aria-hidden
+            data-camera
+            className="absolute left-1/2 top-[2.05cqw] aspect-square w-[1.3cqw] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle_at_35%_35%,#34405c,#090a0c_62%)]"
+          />
+          <div className="overflow-hidden rounded-[1.7cqw] bg-background">
+            <Screen capture={capture} />
+          </div>
+        </div>
       </div>
     </div>
   );
