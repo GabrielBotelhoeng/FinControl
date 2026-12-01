@@ -1,4 +1,5 @@
 import type { DateOnly, DebtKind, DebtLedger } from '@fincontrol/shared';
+import { NotFoundError } from '../../http/errors';
 import { fromDateOnly, toDateOnly } from '../../infra/date-mapping';
 import type { Db, DbClient } from '../../infra/prisma';
 
@@ -129,7 +130,8 @@ export function createDebtsRepository(db: Db) {
   async function lockAndCheck(tx: DbClient, userId: string, debtId: string, check: LockedCheck): Promise<DebtData> {
     await tx.$queryRaw`SELECT "id" FROM "debts" WHERE "id" = ${debtId}::uuid AND "user_id" = ${userId}::uuid FOR UPDATE`;
     const data = (await loadWith(tx, userId, [debtId]))[0];
-    if (!data) throw new Error('Dívida sumiu durante a operação');
+    // Excluída enquanto esta operação esperava a trava (E-003): 404, como se tivesse chegado depois.
+    if (!data) throw new NotFoundError('Dívida');
     check(data);
     return data;
   }
@@ -170,12 +172,17 @@ export function createDebtsRepository(db: Db) {
       await db.debt.update({ where: { id, userId }, data: fields });
     },
 
-    /** V10: apaga as parcelas pendentes e a dívida; os eventos vão em cascata e os pagamentos ficam sem o vínculo. */
+    /**
+     * V10: apaga as parcelas pendentes e a dívida; os eventos vão em cascata e os pagamentos ficam sem o vínculo.
+     * Trava a dívida primeiro (mesma ordem de `withDebtLock`: dívida, depois parcelas), senão esta exclusão e a
+     * edição de uma parcela esperariam a trava uma da outra em ordem contrária, e o Postgres cancelaria uma (E-003).
+     */
     async delete(userId: string, id: string): Promise<void> {
-      await db.$transaction([
-        db.transaction.deleteMany({ where: { userId, debtId: id, status: 'pending' } }),
-        db.debt.delete({ where: { id, userId } }),
-      ]);
+      await db.$transaction(async (tx) => {
+        await lockAndCheck(tx, userId, id, () => {});
+        await tx.transaction.deleteMany({ where: { userId, debtId: id, status: 'pending' } });
+        await tx.debt.delete({ where: { id, userId } });
+      });
     },
 
     async addValuation(userId: string, debtId: string, check: LockedCheck, v: { date: DateOnly; amount: number; note: string | null }): Promise<void> {
