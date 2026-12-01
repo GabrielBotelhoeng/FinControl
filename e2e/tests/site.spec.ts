@@ -170,6 +170,69 @@ for (const width of [360, 390]) {
   });
 }
 
+for (const width of [360, 1440]) {
+  test(`a ${width} px, as duas faixas têm o mesmo modelo limão no navegador (sub-projeto 21)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openSite(page, '/');
+    const styles = await page.evaluate(() =>
+      [...document.querySelectorAll('.site-marquee')].map((strip) => {
+        const label = strip.querySelector('li:not(:empty)')!;
+        const dot = strip.querySelector('li:empty')!;
+        const s = getComputedStyle(strip);
+        const l = getComputedStyle(label);
+        const d = getComputedStyle(dot);
+        return {
+          background: s.backgroundColor,
+          color: l.color,
+          font: `${l.fontFamily}|${l.fontWeight}|${l.fontSize}`,
+          dot: `${d.width}|${d.backgroundColor}`,
+          shadow: getComputedStyle(strip.parentElement!).filter,
+        };
+      }),
+    );
+    expect(styles).toHaveLength(2);
+    expect(styles[0]).toEqual(styles[1]);
+    expect(styles[0]!.background).toBe('rgb(200, 242, 75)');
+    expect(styles[0]!.shadow).toContain('drop-shadow');
+  });
+
+  test(`a ${width} px, as molduras seguem as proporções do iPhone e do iPad (sub-projeto 21)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openSite(page, '/');
+    const frames = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('[data-device]')].map((frame) => {
+        const body = frame.querySelector<HTMLElement>('.device-body')!;
+        const glass = body.firstElementChild as HTMLElement;
+        const w = frame.offsetWidth;
+        const g = getComputedStyle(glass);
+        const island = frame.querySelector<HTMLElement>('[data-island]');
+        const screenEl = island?.parentElement;
+        return {
+          kind: frame.dataset.device,
+          radius: parseFloat(getComputedStyle(body).borderTopLeftRadius) / w,
+          // Borda do vidro igual nos quatro lados.
+          even: new Set([g.paddingTop, g.paddingRight, g.paddingBottom, g.paddingLeft]).size === 1,
+          border: (parseFloat(getComputedStyle(body).paddingLeft) + parseFloat(g.paddingLeft)) / w,
+          island: island && screenEl ? island.offsetWidth / screenEl.offsetWidth : null,
+        };
+      }),
+    );
+    expect(frames.filter((f) => f.kind === 'phone').length).toBeGreaterThanOrEqual(3);
+    expect(frames.filter((f) => f.kind === 'tablet')).toHaveLength(1);
+    for (const f of frames) {
+      expect(f.even, f.kind).toBe(true);
+      if (f.kind === 'phone') {
+        expect(f.radius).toBeCloseTo(0.125, 2);
+        expect(f.border).toBeCloseTo(0.03, 2);
+        expect(f.island).toBeCloseTo(0.286, 2);
+      } else {
+        expect(f.radius).toBeCloseTo(0.065, 2);
+        expect(f.border).toBeCloseTo(0.048, 2);
+      }
+    }
+  });
+}
+
 test.describe('com prefers-reduced-motion', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
