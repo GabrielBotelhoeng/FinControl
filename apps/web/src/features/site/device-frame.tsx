@@ -37,8 +37,8 @@ function SideButton({ className }: { className: string }) {
 /**
  * Celular em CSS com cara de iPhone 17 Pro Max (sub-projeto 21, M1–M3; medidas na spec). Tudo é fração da largura da
  * própria moldura (`@container` + `cqw`), então ela fica igual de ~105 a ~330 px: metal de 0,8 cqw com um brilho
- * diagonal, vidro preto de 2,2 cqw (borda total de 3 cqw, a do aparelho), cantos concêntricos (corpo 12,5, tela 9,5;
- * ~80% do raio nominal, porque o canto circular do CSS parece mais redondo que o contínuo da Apple), a Dynamic Island em
+ * diagonal, vidro preto de 2,2 cqw (borda total de 3 cqw, a do aparelho), cantos concêntricos (corpo 16,5, vidro 15,7,
+ * tela 13,5; sub-projeto 22: a tela tem os 62 pt de 440 pt do aparelho, ~14% da largura dela), a Dynamic Island em
  * cápsula (28,6% da tela, 126:37) e os botões: Ação e volume à esquerda, lateral e Controle da Câmera à direita. A faixa
  * de status (5% da largura) guarda a ilha sem cobrir o logo da captura. Nada de 3D (DESIGN.md).
  * `sizes` é a largura da tela na página, para o navegador escolher entre a captura de 560 e a de 780 px.
@@ -61,9 +61,9 @@ export function PhoneFrame({
       <SideButton className="-left-[0.6cqw] top-[34.5%] h-[6%] w-[1cqw] rounded-l-[0.5cqw]" />
       <SideButton className="-right-[0.6cqw] top-[27%] h-[10%] w-[1cqw] rounded-r-[0.5cqw]" />
       <SideButton className="-right-[0.35cqw] top-[58%] h-[7%] w-[0.8cqw] rounded-r-[0.4cqw]" />
-      <div className="device-metal device-body relative rounded-[12.5cqw] p-[0.8cqw]">
-        <div className="rounded-[11.7cqw] bg-[#0B0C0A] p-[2.2cqw]">
-          <div className="relative overflow-hidden rounded-[9.5cqw] bg-background pt-[5%]">
+      <div className="device-metal device-body relative rounded-[16.5cqw] p-[0.8cqw]">
+        <div className="rounded-[15.7cqw] bg-[#0B0C0A] p-[2.2cqw]">
+          <div className="relative overflow-hidden rounded-[13.5cqw] bg-background pt-[5%]">
             <Screen capture={capture} priority={priority} sizes={sizes} />
             {/* A margem em % vem da largura da tela: 11 pt de 440 pt do topo. */}
             <span
@@ -107,8 +107,8 @@ export function LaptopFrame({ capture, className }: { capture: Capture; classNam
 
 /**
  * iPad em CSS com cara de iPad Pro 11" (sub-projeto 21, M4; medidas na spec): bordas finas e iguais nos quatro lados
- * (metal de 0,7 cqw + vidro preto de 4,1 cqw, os 8,5 mm do aparelho), cantos concêntricos pequenos (corpo 6,5, tela
- * 1,7), a câmera no centro da borda de cima e os botões (o de cima e o volume à direita). Proporcional como o celular.
+ * (metal de 0,7 cqw + vidro preto de 4,1 cqw, os 8,5 mm do aparelho), cantos concêntricos (corpo 9, vidro 8,3, tela
+ * 4,2; sub-projeto 22, mais redondos como nas fotos da frente do aparelho), a câmera no centro da borda de cima e os botões (o de cima e o volume à direita). Proporcional como o celular.
  */
 export function TabletFrame({ capture, className }: { capture: Capture; className?: string }) {
   return (
@@ -116,14 +116,14 @@ export function TabletFrame({ capture, className }: { capture: Capture; classNam
       <SideButton className="-top-[0.5cqw] right-[14%] h-[0.9cqw] w-[10%] rounded-t-[0.45cqw]" />
       <SideButton className="-right-[0.5cqw] top-[7%] h-[5.5%] w-[0.9cqw] rounded-r-[0.45cqw]" />
       <SideButton className="-right-[0.5cqw] top-[13.5%] h-[5.5%] w-[0.9cqw] rounded-r-[0.45cqw]" />
-      <div className="device-metal device-body relative rounded-[6.5cqw] p-[0.7cqw]">
-        <div className="relative rounded-[5.8cqw] bg-[#0B0C0A] p-[4.1cqw]">
+      <div className="device-metal device-body relative rounded-[9cqw] p-[0.7cqw]">
+        <div className="relative rounded-[8.3cqw] bg-[#0B0C0A] p-[4.1cqw]">
           <span
             aria-hidden
             data-camera
             className="absolute left-1/2 top-[2.05cqw] aspect-square w-[1.3cqw] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle_at_35%_35%,#34405c,#090a0c_62%)]"
           />
-          <div className="overflow-hidden rounded-[1.7cqw] bg-background">
+          <div className="overflow-hidden rounded-[4.2cqw] bg-background">
             <Screen capture={capture} />
           </div>
         </div>
