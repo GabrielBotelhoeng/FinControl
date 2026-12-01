@@ -346,6 +346,69 @@ describe('dívidas com credores', () => {
     expect(await testDb.debt.findUnique({ where: { id: debt.id } })).toBeNull();
   });
 
+  it('editar uma parcela e excluir a dívida ao mesmo tempo nunca travam uma na outra (deadlock, CodeRabbit)', async () => {
+    const { user, checking, debt } = await debtScenario();
+    const agreementRes = await request(app).post(`/api/v1/debts/${debt.id}/agreement`).set(user.auth).send(agreementBody(checking.id));
+    expect(agreementRes.status, JSON.stringify(agreementRes.body)).toBe(201);
+    const first = await testDb.transaction.findFirst({ where: { debtId: debt.id, installmentNumber: 1 } });
+    expect(first).not.toBeNull();
+
+    // Duas travas externas, cada uma numa transação própria: uma na dívida, outra na parcela. Com a exclusão
+    // pegando a trava da dívida antes da parcela (igual à edição), as duas só podem esperar uma a outra na MESMA
+    // ordem (dívida, depois parcela) — nunca em ordens opostas, que é o que gera o deadlock do CodeRabbit.
+    const holdLock = (query: (tx: Parameters<Parameters<typeof testDb.$transaction>[0]>[0]) => Promise<unknown>) => {
+      let release!: () => void;
+      const held = new Promise<void>((r) => { release = r; });
+      let resolvePid!: (pid: number) => void;
+      const pid = new Promise<number>((r) => { resolvePid = r; });
+      const done = testDb.$transaction(async (tx) => {
+        await query(tx);
+        resolvePid((await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`)[0]!.pid);
+        await held;
+      }, { timeout: 15_000 });
+      return { pid, release, done };
+    };
+
+    const debtLock = holdLock((tx) => tx.$queryRaw`SELECT "id" FROM "debts" WHERE "id" = ${debt.id}::uuid FOR UPDATE`);
+    const installmentLock = holdLock((tx) => tx.$queryRaw`SELECT "id" FROM "transactions" WHERE "id" = ${first!.id}::uuid FOR UPDATE`);
+    const debtPid = await debtLock.pid;
+    const installmentPid = await installmentLock.pid;
+
+    // Promise.resolve dispara o supertest de verdade (ele só envia a requisição quando algo chama .then nele).
+    const removed = Promise.resolve(request(app).delete(`/api/v1/debts/${debt.id}`).set(user.auth));
+    const edited = Promise.resolve(
+      request(app).patch(`/api/v1/transactions/${first!.id}`).set(user.auth).send({ description: 'Parcela renomeada' }),
+    );
+    const inFlight = [removed, edited];
+    // As duas requisições em fila atrás de uma trava ou de outra (cada uma espera a que precisa primeiro).
+    const untilBothQueued = async () => {
+      for (let t = 0; t < 200; t++) {
+        if ((await waitingBehind(debtPid)) + (await waitingBehind(installmentPid)) >= 2) return;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect((await waitingBehind(debtPid)) + (await waitingBehind(installmentPid))).toBeGreaterThanOrEqual(2);
+    };
+    try {
+      await untilBothQueued();
+      debtLock.release();
+      await untilBothQueued(); // de novo as duas, agora disputando (ou esperando) a trava da parcela.
+      installmentLock.release();
+    } finally {
+      // Falhou a espera: solta as duas travas e aguarda as requisições em voo, para não vazar conexão para o
+      // próximo teste (um TRUNCATE do resetDb preso atrás de uma trava esquecida já deu deadlock aqui).
+      debtLock.release();
+      installmentLock.release();
+      await Promise.allSettled([debtLock.done, installmentLock.done, ...inFlight]);
+    }
+    const [removedRes, editedRes] = await Promise.all([removed, edited]);
+    const diag = () => `removed=${removedRes.status} ${JSON.stringify(removedRes.body)} | edited=${editedRes.status} ${JSON.stringify(editedRes.body)}`;
+    expect(removedRes.status, diag()).not.toBe(500);
+    expect(editedRes.status, diag()).not.toBe(500);
+    expect(removedRes.status, diag()).toBe(204);
+    expect([200, 404], diag()).toContain(editedRes.status);
+    expect(await testDb.debt.findUnique({ where: { id: debt.id } })).toBeNull();
+  });
+
   it('valores inválidos dão 400', async () => {
     const { user, debt } = await debtScenario();
     expect((await request(app).post('/api/v1/debts').set(user.auth).send({ name: '', creditor: 'x', kind: 'store', originalAmount: 1, since: '2026-01-01' })).status).toBe(400);

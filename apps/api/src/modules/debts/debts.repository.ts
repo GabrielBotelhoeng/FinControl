@@ -172,12 +172,17 @@ export function createDebtsRepository(db: Db) {
       await db.debt.update({ where: { id, userId }, data: fields });
     },
 
-    /** V10: apaga as parcelas pendentes e a dívida; os eventos vão em cascata e os pagamentos ficam sem o vínculo. */
+    /**
+     * V10: apaga as parcelas pendentes e a dívida; os eventos vão em cascata e os pagamentos ficam sem o vínculo.
+     * Trava a dívida primeiro (mesma ordem de `withDebtLock`: dívida, depois parcelas), senão esta exclusão e a
+     * edição de uma parcela esperariam a trava uma da outra em ordem contrária, e o Postgres cancelaria uma (E-003).
+     */
     async delete(userId: string, id: string): Promise<void> {
-      await db.$transaction([
-        db.transaction.deleteMany({ where: { userId, debtId: id, status: 'pending' } }),
-        db.debt.delete({ where: { id, userId } }),
-      ]);
+      await db.$transaction(async (tx) => {
+        await lockAndCheck(tx, userId, id, () => {});
+        await tx.transaction.deleteMany({ where: { userId, debtId: id, status: 'pending' } });
+        await tx.debt.delete({ where: { id, userId } });
+      });
     },
 
     async addValuation(userId: string, debtId: string, check: LockedCheck, v: { date: DateOnly; amount: number; note: string | null }): Promise<void> {
