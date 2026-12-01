@@ -63,18 +63,35 @@ export function watchForUpdates({
   window.addEventListener('vite:preloadError', onPreloadError);
   if (!container) return () => window.removeEventListener('vite:preloadError', onPreloadError);
 
-  // A página abriu sob um service worker? Então a próxima troca de controlador é uma versão nova. Sem controlador, a
-  // primeira troca é só a primeira instalação assumindo, exceto na recarga forçada (Shift+F5), em que o SW já está ativo.
-  let controlled = container.controller !== null;
-  void container.getRegistration().then(
-    (registration) => {
-      if (registration?.active) controlled = true;
-    },
-    () => {},
-  );
+  // Versão nova = um worker que já existia foi substituído por outro. `known` é o worker atual: o controlador, se a página
+  // abriu sob um; senão, o ativo do registro (recarga forçada, Shift+F5) ou nenhum (primeira instalação). Sem controlador,
+  // ele só se sabe quando o `getRegistration()` responde, e as trocas que chegarem antes esperam essa resposta: a decisão
+  // compara workers, não depende da ordem entre a resposta e o `controllerchange`. Se a resposta já trouxer o worker que
+  // assumiu, não há aviso: ou é a primeira instalação, ou a página veio da rede (Shift+F5) e já roda esse código.
+  let known: ServiceWorker | null | undefined = container.controller ?? undefined;
+  const queued: ServiceWorker[] = [];
+  const decide = (next: ServiceWorker) => {
+    if (known && known !== next) announce();
+    known = next;
+  };
+  if (known === undefined) {
+    void container
+      .getRegistration()
+      .then(
+        (registration) => registration?.active ?? null,
+        () => null,
+      )
+      .then((active) => {
+        if (known !== undefined) return;
+        known = active;
+        for (const next of queued.splice(0)) decide(next);
+      });
+  }
   const onControllerChange = () => {
-    if (controlled) announce();
-    controlled = true;
+    const next = container.controller;
+    if (!next) return;
+    if (known === undefined) queued.push(next);
+    else decide(next);
   };
   const check = () => {
     container

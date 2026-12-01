@@ -21,8 +21,8 @@ function fakeContainer({ controller = false, active = false }: { controller?: bo
     addEventListener: events.addEventListener.bind(events),
     removeEventListener: events.removeEventListener.bind(events),
   };
-  const changeController = () => {
-    container.controller = {} as ServiceWorker;
+  const changeController = (worker = {} as ServiceWorker) => {
+    container.controller = worker;
     events.dispatchEvent(new Event('controllerchange'));
   };
   return { container: container as unknown as ServiceWorkerContainer, update, changeController };
@@ -88,6 +88,54 @@ describe('watchForUpdates', () => {
     expect(seen).toHaveBeenCalledTimes(1);
     sw.changeController();
     expect(seen).toHaveBeenCalledTimes(2);
+  });
+
+  /** Sem controlador, com a resposta do `getRegistration()` na mão do teste, para escolher a ordem dos eventos. */
+  function racingContainer() {
+    const sw = fakeContainer();
+    let answer!: (registration: unknown) => void;
+    (sw.container as unknown as { getRegistration: () => Promise<unknown> }).getRegistration = () =>
+      new Promise((done) => {
+        answer = done;
+      });
+    return { ...sw, answer: (registration: unknown) => answer(registration) };
+  }
+
+  it('recarga forçada com a troca chegando antes da resposta do registro: decide depois da resposta, sem depender da ordem', async () => {
+    const sw = racingContainer();
+    stop = watchForUpdates({ container: sw.container });
+    onUpdateAvailable(seen);
+    sw.changeController();
+    expect(seen).not.toHaveBeenCalled();
+    sw.answer({ active: {} }); // o worker antigo, outro objeto
+    await flush();
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it('primeira instalação com a resposta do registro chegando depois da ativação (já com o worker novo): não avisa', async () => {
+    const sw = racingContainer();
+    stop = watchForUpdates({ container: sw.container });
+    onUpdateAvailable(seen);
+    const first = {} as ServiceWorker;
+    sw.answer({ active: first });
+    await flush();
+    // A troca é para o mesmo worker que o registro já mostrava ativo.
+    sw.changeController(first);
+    expect(seen).not.toHaveBeenCalled();
+    sw.changeController();
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it('primeira instalação com a troca chegando antes da resposta (registro ainda vazio): não avisa; a próxima troca avisa', async () => {
+    const sw = racingContainer();
+    stop = watchForUpdates({ container: sw.container });
+    onUpdateAvailable(seen);
+    sw.changeController();
+    sw.answer(undefined);
+    await flush();
+    expect(seen).not.toHaveBeenCalled();
+    sw.changeController();
+    expect(seen).toHaveBeenCalledTimes(1);
   });
 
   it('quem se inscreve depois do aviso recebe na hora', () => {
