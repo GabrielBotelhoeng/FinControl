@@ -9,7 +9,8 @@ import { openSite } from './helpers';
  * qual service worker a controla. O arquivo original volta depois de cada teste.
  */
 const SW_FILE = '../apps/web/dist/sw.js';
-const original = readFileSync(SW_FILE, 'utf8');
+// Lido no beforeAll da suíte do service worker: no topo do arquivo, listar os testes (--list) sem a build daria ENOENT.
+let original = '';
 
 function publishNewRevision() {
   writeFileSync(
@@ -45,6 +46,9 @@ const notice = (page: Page) => page.getByRole('status').filter({ hasText: 'Nova 
 
 test.describe('com o service worker', () => {
   test.use({ serviceWorkers: 'allow' });
+  test.beforeAll(() => {
+    original = readFileSync(SW_FILE, 'utf8');
+  });
   test.afterEach(() => writeFileSync(SW_FILE, original));
 
   test('site público: a primeira instalação não avisa; a versão nova, ao voltar para a aba, avisa', async ({ page }) => {

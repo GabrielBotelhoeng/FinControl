@@ -3,6 +3,7 @@ import {
   RELOAD_GUARD_KEY,
   UPDATE_CHECK_INTERVAL_MS,
   clearReloadGuard,
+  dismissUpdate,
   onUpdateAvailable,
   reloadOnce,
   resetUpdateStateForTests,
@@ -74,6 +75,19 @@ describe('watchForUpdates', () => {
     await flush();
     sw.changeController();
     expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it('aviso fechado: outro pedaço que falha não o traz de volta; uma versão nova de fato traz', () => {
+    const sw = fakeContainer({ controller: true });
+    stop = watchForUpdates({ container: sw.container });
+    onUpdateAvailable(seen);
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(seen).toHaveBeenCalledTimes(1);
+    dismissUpdate();
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(seen).toHaveBeenCalledTimes(1);
+    sw.changeController();
+    expect(seen).toHaveBeenCalledTimes(2);
   });
 
   it('quem se inscreve depois do aviso recebe na hora', () => {

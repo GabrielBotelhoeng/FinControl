@@ -11,9 +11,20 @@ export const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 export const RELOAD_GUARD_KEY = 'fincontrol-recarga-versao';
 
 let available = false;
+// Separado de `available`: um pedaço antigo que falha depois de a pessoa fechar o aviso não o traz de volta; só uma
+// versão nova de fato (a troca do controlador) traz.
+let dismissed = false;
 const listeners = new Set<() => void>();
 
 function announce() {
+  available = true;
+  dismissed = false;
+  for (const listener of listeners) listener();
+}
+
+/** Um pedaço que não carregou: avisa, exceto se a pessoa já fechou o aviso (o service worker não mudou desde então). */
+function announceChunkFailure() {
+  if (dismissed) return;
   available = true;
   for (const listener of listeners) listener();
 }
@@ -30,10 +41,12 @@ export function onUpdateAvailable(listener: () => void): () => void {
 /** A pessoa dispensou o aviso: ele não volta ao remontar o app, só com a próxima versão nova. */
 export function dismissUpdate() {
   available = false;
+  dismissed = true;
 }
 
 export function resetUpdateStateForTests() {
   available = false;
+  dismissed = false;
   listeners.clear();
 }
 
@@ -46,7 +59,7 @@ export function watchForUpdates({
   container = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined,
 }: { container?: ServiceWorkerContainer } = {}): () => void {
   // O erro segue o caminho dele (a tela de erro das rotas); aqui só se mostra o aviso.
-  const onPreloadError = () => announce();
+  const onPreloadError = () => announceChunkFailure();
   window.addEventListener('vite:preloadError', onPreloadError);
   if (!container) return () => window.removeEventListener('vite:preloadError', onPreloadError);
 

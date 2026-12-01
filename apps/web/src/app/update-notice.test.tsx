@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Toaster } from 'sonner';
+import { Toaster, toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetUpdateStateForTests, watchForUpdates } from '../lib/pwa-update';
 import { UpdateNotice } from './update-notice';
@@ -32,7 +32,11 @@ describe('UpdateNotice', () => {
     resetUpdateStateForTests();
     stop = watchForUpdates({ container: undefined });
   });
-  afterEach(() => stop());
+  afterEach(() => {
+    stop();
+    // O aviso não tem prazo: sem isto, o sonner o reaproveitaria no teste seguinte.
+    act(() => void toast.dismiss());
+  });
 
   it('sem versão nova, não mostra nada', () => {
     renderWithForm();
@@ -84,7 +88,7 @@ describe('UpdateNotice', () => {
     await waitFor(() => expect(screen.queryByText('Nova versão disponível')).not.toBeInTheDocument());
   });
 
-  it('o aviso fechado não volta quando o app remonta, só com a próxima versão nova', async () => {
+  it('o aviso fechado não volta quando o app remonta nem com outro pedaço que falha', async () => {
     const user = userEvent.setup();
     const { unmount } = render(
       <>
@@ -100,8 +104,10 @@ describe('UpdateNotice', () => {
     // Dá tempo ao sonner de montar qualquer aviso pendente antes de conferir que não há nenhum.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(screen.queryByText('Nova versão disponível')).not.toBeInTheDocument();
+    // O service worker não mudou: um pedaço antigo que falha agora não reabre o aviso (a versão nova está no pwa-update.test).
     preloadError();
-    expect(await screen.findByText('Nova versão disponível')).toBeInTheDocument();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.queryByText('Nova versão disponível')).not.toBeInTheDocument();
   });
 
   it('a região dos avisos tem nome em português', () => {
