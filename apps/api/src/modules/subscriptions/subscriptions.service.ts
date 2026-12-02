@@ -15,6 +15,8 @@ export type SubscriptionsServiceDeps = {
   enforced: boolean;
   courtesyEmails: readonly string[];
   logger: Logger;
+  /** Contas apagadas por rodada (padrão 50); os testes usam um lote menor. */
+  deleteBatch?: number;
 };
 
 export type Access = { plan: EffectivePlan; deleteAt: Date | null };
@@ -98,7 +100,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
           .catch((err: unknown) => deps.logger.error({ err, userId }, 'falha ao avisar o fim da assinatura'));
       }
       const cutoff = new Date(now.getTime() - GRACE_DAYS * DAY_MS);
-      const ids = await deps.repo.expiredBefore(cutoff, DELETE_BATCH);
+      const ids = await deps.repo.expiredBefore(cutoff, deps.deleteBatch ?? DELETE_BATCH);
       let deleted = 0;
       let failed = 0;
       for (const userId of ids) {
@@ -111,6 +113,8 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
         } catch (err) {
           failed += 1;
           deps.logger.error({ err, userId }, 'falha ao apagar conta sem assinatura');
+          // Para o fim da fila: contas que falham sempre não impedem as outras de serem tentadas.
+          await deps.repo.touch(userId).catch((touchErr: unknown) => deps.logger.error({ err: touchErr, userId }, 'falha ao mover a conta para o fim da fila'));
         }
       }
       return { enforced: true, expired: expired.length, deleted, failed };

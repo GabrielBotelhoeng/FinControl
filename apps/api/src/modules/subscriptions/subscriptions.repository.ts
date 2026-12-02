@@ -98,6 +98,10 @@ export function createSubscriptionsRepository(db: Db) {
            OR ("status" = 'active' AND "current_period_end" <= ${now})
         RETURNING "user_id"::text AS "userId", "expired_at" AS "expiredAt"`;
     },
+    /** Manda a conta para o fim da fila da rotina depois de uma falha (CodeRabbit PR #48). */
+    async touch(userId: string): Promise<void> {
+      await db.$executeRaw`UPDATE "subscriptions" SET "updated_at" = now() WHERE "user_id" = ${userId}::uuid`;
+    },
     /** A conta já está lembrada como excluída (passo A da exclusão da rotina, ou a exclusão pedida pela pessoa)? */
     async isRemembered(userId: string): Promise<boolean> {
       return (await db.deletedUser.count({ where: { id: userId } })) > 0;
@@ -109,7 +113,8 @@ export function createSubscriptionsRepository(db: Db) {
     },
     async expiredBefore(cutoff: Date, limit: number): Promise<string[]> {
       const rows = await db.subscription.findMany({
-        where: { status: 'expired', expiredAt: { lt: cutoff } }, select: { userId: true }, orderBy: { expiredAt: 'asc' }, take: limit,
+        // Pela última mudança: quem falhou foi para o fim da fila (`touch`), e o lote nunca trava nas mesmas contas.
+        where: { status: 'expired', expiredAt: { lt: cutoff } }, select: { userId: true }, orderBy: [{ updatedAt: 'asc' }, { userId: 'asc' }], take: limit,
       });
       return rows.map((r) => r.userId);
     },

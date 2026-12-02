@@ -209,4 +209,20 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     expect(second.authAdmin.deleted).toEqual([user.id]);
     expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
   });
+
+  it('contas que falham sempre vão para o fim da fila: a que ficou de fora do lote é processada na rodada seguinte', async () => {
+    const a = await expiredUser();
+    const b = await expiredUser();
+    const c = await expiredUser();
+    const failing = new Set([a.id, b.id]);
+
+    const run1 = routineWith({ failAuthFor: failing, deleteBatch: 2 });
+    expect(await run1.service.runDaily()).toMatchObject({ deleted: 0, failed: 2 });
+    expect(await testDb.profile.findUnique({ where: { id: c.id } })).not.toBeNull();
+
+    const run2 = routineWith({ failAuthFor: failing, deleteBatch: 2 });
+    expect(await run2.service.runDaily()).toMatchObject({ deleted: 1 });
+    expect(run2.authAdmin.deleted).toEqual([c.id]);
+    expect(await testDb.profile.findUnique({ where: { id: c.id } })).toBeNull();
+  });
 });
