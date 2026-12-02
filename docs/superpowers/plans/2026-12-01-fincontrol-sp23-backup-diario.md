@@ -10,6 +10,18 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-01-fincontrol-sp23-backup-diario-design.md` (B1–B7 e critérios de aceite 1–7).
 
+## Desvios da implementação (o código real está no repositório privado)
+
+Este plano descreve o ponto de partida. A implementação mudou nestes pontos, por achados da execução real e da revisão do PR #47; o repositório privado `GabrielBotelhoeng/fincontrol-backups` é a referência:
+
+- **Mesmo instante:** o `backup.sh` abre uma transação `REPEATABLE READ`, exporta o snapshot (`pg_export_snapshot`) e o `pg_dump --snapshot` e as contagens leem dele (`1108953`).
+- **Cópia avulsa:** o `backup-diario` aceita o input opcional `sufixo` (`workflow_dispatch`, só `[a-z0-9-]`, até 40 caracteres). Ele gera `fincontrol-AAAA-MM-DD-<sufixo>.tar.gz.age`, que o `publish.sh` publica como `backup-AAAA-MM-DD-<sufixo>`, sem tocar na Release do dia. A limpeza (`prune.sh`) e a escolha da cópia (`scripts/latest-backup-tag.sh`, usado pelo teste semanal e pelo ensaio) aceitam só `backup-AAAA-MM-DD` exato (`de62bdf`).
+- **Erros da restauração:** o `restore-check.sh` reprova qualquer `pg_restore: error:` fora de `scripts/pg-restore-esperados.txt` (hoje só `schema "public" already exists`), e o `compare-counts.sh` valida cada arquivo com `jq -e 'type == "object"'` antes de comparar (`de62bdf`).
+- **Ensaio agendado:** o `ensaio-restauracao` roda também aos domingos, 09:00 UTC (`de62bdf`).
+- **Logs:** a saída da CLI do Supabase é escondida e as URLs são mascaradas nos erros (`231eab8`).
+- **CLI fixa:** Supabase CLI 3.5.0 (a 3 trocou `config.toml` por `config.jsonc`; o `latest` estourava o limite da API do GitHub) (`995d848`, `994882a`).
+- **Storage:** `scripts/ajustar-data-sql.sh` tira do `data.sql` o bloco de `storage.buckets_vectors`, que a restauração oficial recusa (`7850b4d`).
+
 ## Global Constraints
 
 - Backup diário às 06:00 UTC; guarda 30 dias (B1).
@@ -48,7 +60,7 @@ Repositório privado `fincontrol-backups` (clone local em `C:/Users/botel/OneDri
 | `tests/bin/gh` | `gh` falso para testar `publish.sh` e `prune.sh` sem rede. |
 | `.github/workflows/backup.yml` | Diário. |
 | `.github/workflows/restore-check.yml` | Semanal. |
-| `.github/workflows/ensaio-restauracao.yml` | Manual: ensaio do método oficial de restauração (Task 5). |
+| `.github/workflows/ensaio-restauracao.yml` | Ensaio do método oficial de restauração (Task 5); manual e agendado aos domingos, 09:00 UTC. |
 | `README.md` | O que é, segredos e variáveis, link para o passo a passo. |
 
 Repositório público (floor "SP23 Backup", branch `feat/backup-diario`): `docs/operacao/restaurar-backup.md` (B7) e a seção do sub-projeto 23 no topo de `docs/HANDOFF.md`.
@@ -630,7 +642,7 @@ Esperar terminar (`gh run list --repo GabrielBotelhoeng/fincontrol-backups --wor
 
 - [x] **Step 2: Ensaio de ponta a ponta (critério 7), sem trazer a produção para a máquina**
 
-`.github/workflows/ensaio-restauracao.yml` no repositório privado, só `workflow_dispatch`: instala Supabase CLI, Postgres 17 client, `age` e `jq` (mesmos passos do `backup.yml`); `supabase init && supabase start` (Supabase local no runner); baixa a cópia mais recente; abre com `AGE_KEY` (passo 3 do documento); roda o comando do passo 4 contra o banco do `supabase start` (`postgresql://postgres:postgres@127.0.0.1:54322/postgres`); roda o passo 5. Rodar uma vez (`gh workflow run ensaio-restauracao`); deve ficar verde. Corrigir o documento com qualquer ajuste que o ensaio exigir.
+`.github/workflows/ensaio-restauracao.yml` no repositório privado, com `workflow_dispatch` e, depois da revisão do PR #47, também agendado aos domingos às 09:00 UTC (depois do `teste-de-restauracao`): instala Supabase CLI, Postgres 17 client, `age` e `jq` (mesmos passos do `backup.yml`); `supabase init && supabase start` (Supabase local no runner); baixa a cópia mais recente; abre com `AGE_KEY` (passo 3 do documento); roda o comando do passo 4 contra o banco do `supabase start` (`postgresql://postgres:postgres@127.0.0.1:54322/postgres`); roda o passo 5. Rodar uma vez (`gh workflow run ensaio-restauracao`); deve ficar verde. Corrigir o documento com qualquer ajuste que o ensaio exigir.
 
 - [x] **Step 3: HANDOFF e commits**
 

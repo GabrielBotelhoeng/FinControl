@@ -81,5 +81,6 @@ Este passo a passo foi seguido de ponta a ponta no workflow `ensaio-restauracao`
 ## 6. Depois
 
 - Se o projeto mudou, atualize `DATABASE_URL` (pooler de transação, porta 6543) e `DIRECT_URL` (pooler de sessão, porta 5432) da API na Vercel e faça um novo deploy.
+- Se o projeto mudou, atualize **também o segredo `SUPABASE_DB_URL` do repositório privado** (no seu computador: `gh secret set SUPABASE_DB_URL --repo GabrielBotelhoeng/fincontrol-backups`, colando a URL do pooler de sessão do projeto novo quando ele pedir). Sem isso, o backup diário e o teste semanal continuariam copiando e conferindo o banco **antigo**, e a produção nova ficaria sem backup. Depois, rode o `backup-diario` manualmente e confira que ele fica verde.
 - Apague os arquivos descriptografados (`*.sql`, `verificacao.dump`, `contagens.json`) e o `chave-age.txt` temporário.
 - Registre o incidente e a restauração no `docs/HANDOFF.md`.
