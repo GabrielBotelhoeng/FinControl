@@ -19,6 +19,8 @@ const apiEnv = {
   SUPABASE_SERVICE_ROLE_KEY: 'e2e-service-role-key',
   WEB_ORIGIN: WEB_URL,
   CRON_SECRET: 'e2e-cron-secret-with-at-least-32-chars',
+  // Sub-projeto 24: o E2E roda com as regras dos planos ligadas (contas novas em teste, que é Pro).
+  BILLING_ENFORCED: 'true',
 };
 
 const webEnv = {

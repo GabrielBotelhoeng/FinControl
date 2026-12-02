@@ -2454,7 +2454,7 @@ git commit -m "feat(web): faixa do teste do Pro e tela de bloqueio com baixar da
 - Consumes: tudo das Tasks 1–10.
 - Produces: `currentUserId(page): Promise<string>`, `setPlan(userId, plan: 'essential' | 'pro' | 'expired'): Promise<void>`.
 
-- [ ] **Step 1: Dependência e ambiente**
+- [x] **Step 1: Dependência e ambiente**
 
 Em `e2e/package.json`, `devDependencies`: `"pg": "^8.23.1"` e `"@types/pg": "^8.23.1"`; rode `npm install` na raiz.
 
@@ -2465,7 +2465,7 @@ Em `e2e/playwright.config.ts`, no `apiEnv`:
   BILLING_ENFORCED: 'true',
 ```
 
-- [ ] **Step 2: Ajudantes**
+- [x] **Step 2: Ajudantes**
 
 `e2e/tests/subscription-db.ts`:
 
@@ -2510,7 +2510,7 @@ export async function setPlan(userId: string, plan: 'essential' | 'pro' | 'expir
 }
 ```
 
-- [ ] **Step 3: Testes**
+- [x] **Step 3: Testes**
 
 `e2e/tests/planos.spec.ts`:
 
@@ -2608,15 +2608,15 @@ test('a demo é sempre Pro, sem faixa nem cadeado (P10)', async ({ page }) => {
 
 ("faltam 12 dias": 30 − 18 do `setPlan('expired')`.)
 
-- [ ] **Step 4: Rodar o E2E inteiro**
+- [x] **Step 4: Rodar o E2E inteiro**
 
 Run (raiz, banco local de pé): `npm run test:e2e` — Expected: os testes novos passam e **todos os antigos continuam passando** com a chave ligada (a faixa do teste agora aparece no cabeçalho; se algum teste antigo de layout a 360 px quebrar por isso, conserte o layout da faixa, não o teste).
 
-- [ ] **Step 5: Conferência visual**
+- [x] **Step 5: Conferência visual**
 
 Com `npm run dev:api` (`.env` com `BILLING_ENFORCED=true`) e `npm run dev -w @fincontrol/web`, abra a faixa, o cadeado, a prévia, a tela de planos e a tela de bloqueio a 360, 390 e 1440 px (portais "FinControl Mobile" e "FinControl Desktop" do Maestri ou o Playwright MCP) e guarde as capturas em `docs/screenshots/sp24/`. Siga o `DESIGN.md` (tokens, `tabular-nums` nos números).
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add e2e package-lock.json docs/screenshots/sp24
