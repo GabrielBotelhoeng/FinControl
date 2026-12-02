@@ -6,7 +6,18 @@ export type LaunchResult = { created: number; courtesy: number; trialsStarted: n
 const DRY_RUN = Symbol('dry-run');
 
 /** Data, hora e fuso explícito (`Z` ou `±HH:MM`): o horário do lançamento não pode depender do fuso da máquina. */
-const LAUNCH_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const LAUNCH_AT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+/** O dia e a hora digitados existem? `new Date` aceitaria 2027-02-30 e iria para 2 de março (CodeRabbit PR #48). */
+function existsAsTyped(m: RegExpMatchArray): boolean {
+  const [year, month, day, hour, minute, second = '0', offsetHour = '0', offsetMinute = '0'] = m.slice(1);
+  const y = Number(year);
+  const mo = Number(month);
+  const d = Number(day);
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  const sameDay = date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d;
+  return sameDay && Number(hour) < 24 && Number(minute) < 60 && Number(second) < 60 && Number(offsetHour) < 24 && Number(offsetMinute) < 60;
+}
 
 /**
  * Argumentos do comando de lançamento. No `--apply`, o horário vem de `--launch-at` (ISO) e é obrigatório: rodar de novo
@@ -19,11 +30,10 @@ export function parseLaunchArgs(argv: readonly string[], now: Date): { apply: bo
     if (apply) throw new Error('Informe --launch-at=<data e hora ISO> junto com --apply (o mesmo horário em todas as rodadas).');
     return { apply, launchAt: now };
   }
-  if (!LAUNCH_AT.test(raw)) {
-    throw new Error(`--launch-at precisa de data, hora e fuso explícito (ex.: 2027-01-10T12:00:00-03:00): ${raw}`);
-  }
+  const match = raw.match(LAUNCH_AT);
+  if (!match) throw new Error(`--launch-at precisa de data, hora e fuso explícito (ex.: 2027-01-10T12:00:00-03:00): ${raw}`);
   const launchAt = new Date(raw);
-  if (Number.isNaN(launchAt.getTime())) throw new Error(`--launch-at inválido: ${raw}`);
+  if (!existsAsTyped(match) || Number.isNaN(launchAt.getTime())) throw new Error(`--launch-at com data ou hora que não existe: ${raw}`);
   return { apply, launchAt };
 }
 

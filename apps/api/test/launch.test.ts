@@ -90,5 +90,14 @@ describe('comando de lançamento (P12, critério 9)', () => {
     expect(() => parseLaunchArgs(['--apply', '--launch-at=2027-01-10'], now)).toThrow(/fuso/);
     expect(() => parseLaunchArgs(['--launch-at=2027-01-10T12:00:00'], now)).toThrow(/fuso/);
   });
+
+  it('o --launch-at recusa datas que não existem, em vez de pular para o mês seguinte (CodeRabbit PR #48)', () => {
+    const now = new Date('2027-01-09T00:00:00Z');
+    expect(() => parseLaunchArgs(['--apply', '--launch-at=2027-02-30T12:00:00-03:00'], now)).toThrow(/--launch-at/);
+    expect(() => parseLaunchArgs(['--apply', '--launch-at=2027-04-31T12:00:00Z'], now)).toThrow(/--launch-at/);
+    expect(() => parseLaunchArgs(['--apply', '--launch-at=2027-02-29T12:00:00Z'], now)).toThrow(/--launch-at/);
+    expect(() => parseLaunchArgs(['--apply', '--launch-at=2027-01-10T25:00:00Z'], now)).toThrow(/--launch-at/);
+    expect(parseLaunchArgs(['--apply', '--launch-at=2028-02-29T12:00:00Z'], now).launchAt).toEqual(new Date('2028-02-29T12:00:00Z'));
+  });
 });
 
