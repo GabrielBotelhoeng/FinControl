@@ -135,6 +135,26 @@ describe('GET /me/subscription', () => {
   });
 });
 
+describe('saída da cortesia (P8, P9)', () => {
+  beforeEach(resetDb);
+
+  it('saiu da cortesia, apagou a conta e recriou com o mesmo e-mail: não ganha um segundo teste (CodeRabbit PR #48)', async () => {
+    const outside = buildTestApp({ config: { ...config, COURTESY_EMAILS: [] } }).app;
+    const first = await newUser({ email: 'cortesia@fincontrol.dev' });
+    await request(app).get('/api/v1/me').set(first.auth).expect(200);
+    expect(await row(first.id)).toMatchObject({ status: 'courtesy' });
+
+    const left = await request(outside).get('/api/v1/me/subscription').set(first.auth).expect(200);
+    expect(left.body).toMatchObject({ status: 'trial', trialDaysLeft: 7 });
+    expect(await testDb.trialHistory.count({ where: { emailHash: emailHash('cortesia@fincontrol.dev') } })).toBe(1);
+
+    await request(outside).delete('/api/v1/me').set(first.auth).expect(204);
+    const again = await newUser({ email: 'cortesia@fincontrol.dev' });
+    await request(outside).get('/api/v1/me').set(again.auth).expect(200);
+    expect(await row(again.id)).toMatchObject({ status: 'expired', expiredAt: FIXED_NOW });
+  });
+});
+
 describe('GET /me/export (LGPD, "Baixar meus dados")', () => {
   beforeEach(resetDb);
 

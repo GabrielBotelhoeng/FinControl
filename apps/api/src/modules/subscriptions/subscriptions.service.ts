@@ -44,7 +44,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     }
     if (!listed && sub.status === 'courtesy') {
       const trialEndsAt = trialEndFrom(now);
-      await deps.repo.leaveCourtesy(claims.userId, trialEndsAt);
+      await deps.repo.leaveCourtesy(claims.userId, email, trialEndsAt, now);
       deps.logger.info({ userId: claims.userId }, 'conta saiu da lista de cortesia e voltou ao teste');
       return { ...sub, status: 'trial', trialEndsAt };
     }

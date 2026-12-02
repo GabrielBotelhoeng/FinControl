@@ -64,9 +64,15 @@ export function createSubscriptionsRepository(db: Db) {
     async setCourtesy(userId: string): Promise<void> {
       await db.subscription.update({ where: { userId }, data: { status: 'courtesy', ...NO_DATES } });
     },
-    /** Saiu da lista de cortesia (P8): volta a um teste de 7 dias, sem bloquear na hora (sem apagar nada por engano). */
-    async leaveCourtesy(userId: string, trialEndsAt: Date): Promise<void> {
-      await db.subscription.updateMany({ where: { userId, status: 'courtesy' }, data: { status: 'trial', ...NO_DATES, trialEndsAt } });
+    /**
+     * Saiu da lista de cortesia (P8): volta a um teste de 7 dias, sem bloquear na hora (sem apagar nada por engano). O
+     * e-mail entra no histórico (P9): apagar e recriar a conta não dá um segundo teste (CodeRabbit PR #48).
+     */
+    async leaveCourtesy(userId: string, email: string, trialEndsAt: Date, now: Date): Promise<void> {
+      await db.$transaction(async (tx) => {
+        await tx.trialHistory.createMany({ data: [{ emailHash: emailHash(email), usedAt: now }], skipDuplicates: true });
+        await tx.subscription.updateMany({ where: { userId, status: 'courtesy' }, data: { status: 'trial', ...NO_DATES, trialEndsAt } });
+      });
     },
     /** Teste ou período pago que acabou vira `expired`, com o momento em que acabou (a carência conta daí). */
     expireDue(now: Date): Promise<{ userId: string; expiredAt: Date }[]> {
