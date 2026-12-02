@@ -50,7 +50,7 @@ import { createTransactionsService } from '../modules/transactions/transactions.
 import type { AppDeps } from './deps';
 
 export function buildContainer(deps: AppDeps) {
-  const provisioner = createProvisioner(deps.db);
+  const provisioner = createProvisioner(deps.db, { clock: deps.clock, courtesyEmails: deps.config.COURTESY_EMAILS });
   const profile = createProfileService({ repo: createProfileRepository(deps.db), provisioner, authAdmin: deps.authAdmin });
   const accountsRepo = createAccountsRepository(deps.db);
   const accounts = createAccountsService({ repo: accountsRepo, clock: deps.clock });

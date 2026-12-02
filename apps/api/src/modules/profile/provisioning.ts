@@ -3,6 +3,7 @@ import { UnauthorizedError } from '../../http/errors';
 import { isUniqueViolation } from '../../infra/prisma-errors';
 import type { AuthClaims } from '../../infra/token-verifier';
 import { DEFAULT_CATEGORIES } from './default-categories';
+import { createInitialSubscription } from '../subscriptions/subscriptions.repository';
 
 export type Provisioner = { ensure(claims: AuthClaims): Promise<void>; forget(userId: string): void };
 
@@ -17,8 +18,8 @@ export async function lockProfile(tx: DbClient, userId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('profile'), hashtext(${userId}))`;
 }
 
-/** Cria o perfil e as categorias padrão no primeiro acesso. É idempotente e seguro com requisições concorrentes. */
-export function createProvisioner(db: Db): Provisioner {
+/** Cria o perfil, as categorias padrão e a assinatura (sub-projeto 24) no primeiro acesso. Idempotente e seguro com requisições concorrentes. */
+export function createProvisioner(db: Db, opts: { clock: () => Date; courtesyEmails: readonly string[] }): Provisioner {
   const known = new Set<string>();
   return {
     async ensure(claims) {
@@ -34,6 +35,7 @@ export function createProvisioner(db: Db): Provisioner {
             if (await tx.profile.findUnique({ where: { id: claims.userId }, select: { id: true } })) return;
             await tx.profile.create({ data: { id: claims.userId, name: displayName(claims), isDemo: claims.isAnonymous } });
             await tx.category.createMany({ data: DEFAULT_CATEGORIES.map((c) => ({ ...c, userId: claims.userId })) });
+            await createInitialSubscription(tx, claims, { now: opts.clock(), courtesyEmails: opts.courtesyEmails });
           });
         } catch (err) {
           if (!isUniqueViolation(err)) throw err;

@@ -529,7 +529,7 @@ git commit -m "feat(api): plano efetivo calculado na hora, com teste, carência 
 - Consumes: `trialEndFrom`, `SubscriptionState` (Task 2); `db.subscription`, `db.trialHistory` (Task 1).
 - Produces: `emailHash(email: string): string`; `createInitialSubscription(tx: DbClient, claims: Pick<AuthClaims, 'userId' | 'email' | 'isAnonymous'>, opts: { now: Date; courtesyEmails: readonly string[] }): Promise<void>`; `createSubscriptionsRepository(db: Db)` com `find(userId): Promise<SubscriptionState | null>`, `ensureLegacy(userId, email: string | null, now: Date): Promise<void>`, `setCourtesy(userId)`, `leaveCourtesy(userId, trialEndsAt: Date)`, `proDataCounts(userId): Promise<ProDataCountsDTO>` (os dois da rotina entram na Task 6); `type SubscriptionsRepository`; `createProvisioner(db, opts: { clock: () => Date; courtesyEmails: readonly string[] })`.
 
-- [ ] **Step 1: Testes**
+- [x] **Step 1: Testes**
 
 `apps/api/test/subscriptions.test.ts`:
 
@@ -589,11 +589,11 @@ describe('assinatura na criação da conta (sub-projeto 24)', () => {
 });
 ```
 
-- [ ] **Step 2: Ver falhar**
+- [x] **Step 2: Ver falhar**
 
 Run (em `apps/api`): `npx vitest run test/subscriptions.test.ts` — Expected: FAIL (módulo `subscriptions.repository` não existe).
 
-- [ ] **Step 3: Repositório**
+- [x] **Step 3: Repositório**
 
 `apps/api/src/modules/subscriptions/subscriptions.repository.ts`:
 
@@ -679,7 +679,7 @@ export function createSubscriptionsRepository(db: Db) {
 export type SubscriptionsRepository = ReturnType<typeof createSubscriptionsRepository>;
 ```
 
-- [ ] **Step 4: Provisionamento**
+- [x] **Step 4: Provisionamento**
 
 Em `apps/api/src/modules/profile/provisioning.ts`:
 
@@ -706,11 +706,11 @@ Em `apps/api/src/http/container.ts`:
   const provisioner = createProvisioner(deps.db, { clock: deps.clock, courtesyEmails: deps.config.COURTESY_EMAILS });
 ```
 
-- [ ] **Step 5: Ver passar**
+- [x] **Step 5: Ver passar**
 
 Run: `npx vitest run test/subscriptions.test.ts` — Expected: PASS. Depois `npm test -w @fincontrol/api` (raiz) — Expected: tudo passa.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add apps/api/src/modules/subscriptions apps/api/src/modules/profile/provisioning.ts apps/api/src/http/container.ts apps/api/test/subscriptions.test.ts

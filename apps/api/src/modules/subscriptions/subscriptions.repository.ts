@@ -1,0 +1,79 @@
+import { createHash } from 'node:crypto';
+import type { ProDataCountsDTO } from '@fincontrol/shared';
+import { trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import type { Prisma } from '../../generated/prisma/client';
+import type { Db, DbClient } from '../../infra/prisma';
+import type { AuthClaims } from '../../infra/token-verifier';
+
+/** P9: o mesmo hash do SQL da migration (sha256 de lower(trim(email)), em hex). */
+export const emailHash = (email: string): string => createHash('sha256').update(email.trim().toLowerCase(), 'utf8').digest('hex');
+
+const normalize = (email: string | null): string | null => email?.trim().toLowerCase() || null;
+
+const SELECT = { status: true, plan: true, billingCycle: true, trialEndsAt: true, currentPeriodEnd: true, expiredAt: true } as const;
+
+const NO_DATES = { plan: null, billingCycle: null, trialEndsAt: null, currentPeriodEnd: null, expiredAt: null } as const;
+
+/**
+ * A linha da conta nova (P3, P8, P9), na mesma transação que cria o perfil. Cortesia pela lista; senão, o teste de
+ * 7 dias se o e-mail nunca testou; se já testou, nasce bloqueada. A demo não tem linha (P10).
+ */
+export async function createInitialSubscription(
+  tx: DbClient,
+  claims: Pick<AuthClaims, 'userId' | 'email' | 'isAnonymous'>,
+  opts: { now: Date; courtesyEmails: readonly string[] },
+): Promise<void> {
+  if (claims.isAnonymous) return;
+  const email = normalize(claims.email);
+  let data: Prisma.SubscriptionCreateManyInput;
+  if (email && opts.courtesyEmails.includes(email)) {
+    data = { userId: claims.userId, status: 'courtesy' };
+  } else {
+    // `skipDuplicates` + `count`: duas contas com o mesmo e-mail ao mesmo tempo não ganham dois testes.
+    const firstTrial =
+      email === null ||
+      (await tx.trialHistory.createMany({ data: [{ emailHash: emailHash(email), usedAt: opts.now }], skipDuplicates: true })).count === 1;
+    data = firstTrial
+      ? { userId: claims.userId, status: 'trial', trialEndsAt: trialEndFrom(opts.now) }
+      : { userId: claims.userId, status: 'expired', expiredAt: opts.now };
+  }
+  await tx.subscription.createMany({ data: [data], skipDuplicates: true });
+}
+
+export function createSubscriptionsRepository(db: Db) {
+  return {
+    find(userId: string): Promise<SubscriptionState | null> {
+      return db.subscription.findUnique({ where: { userId }, select: SELECT });
+    },
+    /**
+     * Conta criada antes deste sub-projeto e sem linha (entre a migration e o deploy): mesmo tratamento do
+     * preenchimento da migration (P12), teste "a partir do lançamento" e o e-mail no histórico (P9).
+     */
+    async ensureLegacy(userId: string, email: string | null, now: Date): Promise<void> {
+      const normalized = normalize(email);
+      await db.$transaction(async (tx) => {
+        if (normalized) await tx.trialHistory.createMany({ data: [{ emailHash: emailHash(normalized), usedAt: now }], skipDuplicates: true });
+        await tx.subscription.createMany({ data: [{ userId, status: 'trial', trialEndsAt: null }], skipDuplicates: true });
+      });
+    },
+    async setCourtesy(userId: string): Promise<void> {
+      await db.subscription.update({ where: { userId }, data: { status: 'courtesy', ...NO_DATES } });
+    },
+    /** Saiu da lista de cortesia (P8): volta a um teste de 7 dias, sem bloquear na hora (sem apagar nada por engano). */
+    async leaveCourtesy(userId: string, trialEndsAt: Date): Promise<void> {
+      await db.subscription.updateMany({ where: { userId, status: 'courtesy' }, data: { status: 'trial', ...NO_DATES, trialEndsAt } });
+    },
+    /** Prévia do upgrade (P7): só contagens. */
+    async proDataCounts(userId: string): Promise<ProDataCountsDTO> {
+      const [assets, debts, loans, transactions] = await Promise.all([
+        db.asset.count({ where: { userId } }),
+        db.debt.count({ where: { userId } }),
+        db.loan.count({ where: { userId } }),
+        db.transaction.count({ where: { userId } }),
+      ]);
+      return { assets, debts, loans, transactions };
+    },
+  };
+}
+
+export type SubscriptionsRepository = ReturnType<typeof createSubscriptionsRepository>;
