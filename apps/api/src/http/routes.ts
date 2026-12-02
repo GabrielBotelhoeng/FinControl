@@ -21,11 +21,13 @@ import { reportsRouter } from '../modules/reports/reports.routes';
 import { notificationsRouter } from '../modules/notifications/notifications.routes';
 import { pushRouter } from '../modules/push/push.routes';
 import { profileRouter } from '../modules/profile/profile.routes';
+import { subscriptionRouter } from '../modules/subscriptions/subscriptions.routes';
 import { transactionsRouter } from '../modules/transactions/transactions.routes';
 import type { Container } from './container';
 
 export function registerRoutes(api: Router, c: Container, opts: { rateLimitEnabled: boolean }): void {
-  api.use('/me', profileRouter(c.profile));
+  api.use('/me/subscription', subscriptionRouter(c.subscriptions));
+  api.use('/me', profileRouter(c.profile, c.dataExport, c.clock));
   api.use('/accounts', accountsRouter(c.accounts));
   api.use('/categories', categoriesRouter(c.categories));
   api.use('/transactions', transactionsRouter(c.transactions));

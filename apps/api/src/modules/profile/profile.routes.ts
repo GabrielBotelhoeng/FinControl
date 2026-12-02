@@ -1,10 +1,11 @@
-import { updateProfileSchema } from '@fincontrol/shared';
+import { todayInSaoPaulo, updateProfileSchema } from '@fincontrol/shared';
 import { Router } from 'express';
 import { authOf } from '../../http/auth';
 import { parse } from '../../http/validate';
+import type { DataExporter } from './data-export';
 import type { ProfileService } from './profile.service';
 
-export function profileRouter(service: ProfileService): Router {
+export function profileRouter(service: ProfileService, dataExport: DataExporter, clock: () => Date): Router {
   const r = Router();
   r.get('/', async (_req, res) => {
     res.json(await service.get(authOf(res)));
@@ -15,6 +16,11 @@ export function profileRouter(service: ProfileService): Router {
   r.delete('/', async (_req, res) => {
     await service.deleteAccount(authOf(res).userId);
     res.status(204).end();
+  });
+  r.get('/export', async (_req, res) => {
+    const filename = `fincontrol-meus-dados-${todayInSaoPaulo(clock())}.json`;
+    res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="${filename}"` });
+    res.send(await dataExport.export(authOf(res).userId));
   });
   return r;
 }

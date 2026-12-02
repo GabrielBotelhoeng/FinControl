@@ -729,7 +729,7 @@ git commit -m "feat(api): conta nova com 7 dias de teste do Pro, cortesia por e-
 - Consumes: Tasks 2 e 3.
 - Produces: `interface Notifier { subscriptionExpired(input: { userId: string; deleteAt: Date }): Promise<void> }`, `silentNotifier`; `AppDeps.notifier?: Notifier`; `createSubscriptionsService(deps: { repo: SubscriptionsRepository; profile: Pick<ProfileService, 'deleteAccount'>; notifier: Notifier; clock: () => Date; enforced: boolean; courtesyEmails: readonly string[]; logger: Logger })` com `access(claims): Promise<Access>` (`Access = { plan: EffectivePlan; deleteAt: Date | null }`) e `summary(claims): Promise<SubscriptionDTO>`; `type SubscriptionsService`; `container.subscriptions`, `container.dataExport`, `container.clock`; `subscriptionRouter(service)`; `createDataExporter(db).export(userId): Promise<string>`; `profileRouter(service, dataExport, clock)`.
 
-- [ ] **Step 1: Testes**
+- [x] **Step 1: Testes**
 
 No fim de `apps/api/test/subscriptions.test.ts`:
 
@@ -805,11 +805,11 @@ describe('GET /me/export (LGPD, "Baixar meus dados")', () => {
 
 (Se o `POST /assets` exigir outro formato, copie o corpo usado em `apps/api/test/assets.test.ts`; o que importa é existir 1 bem. Se o campo do saldo inicial da conta tiver outro nome no modelo Prisma, troque `initialBalance` no `expect`.)
 
-- [ ] **Step 2: Ver falhar**
+- [x] **Step 2: Ver falhar**
 
 Run: `npx vitest run test/subscriptions.test.ts` — Expected: FAIL com 404 em `/me/subscription` e `/me/export`.
 
-- [ ] **Step 3: Porta dos avisos e serviço**
+- [x] **Step 3: Porta dos avisos e serviço**
 
 `apps/api/src/infra/notifier.ts`:
 
@@ -932,7 +932,7 @@ export function subscriptionRouter(service: Pick<SubscriptionsService, 'summary'
 }
 ```
 
-- [ ] **Step 4: Exportação dos dados**
+- [x] **Step 4: Exportação dos dados**
 
 `apps/api/src/modules/profile/data-export.ts`:
 
@@ -998,7 +998,7 @@ e, antes do `return r;`:
   });
 ```
 
-- [ ] **Step 5: Container e rotas**
+- [x] **Step 5: Container e rotas**
 
 Em `apps/api/src/http/container.ts`, imports:
 
@@ -1034,11 +1034,11 @@ e troque a primeira linha de `registerRoutes` por (a assinatura antes do perfil)
   api.use('/me', profileRouter(c.profile, c.dataExport, c.clock));
 ```
 
-- [ ] **Step 6: Ver passar**
+- [x] **Step 6: Ver passar**
 
 Run: `npx vitest run test/subscriptions.test.ts` e depois `npm test -w @fincontrol/api` na raiz — Expected: PASS em tudo.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add apps/api/src apps/api/test/subscriptions.test.ts
