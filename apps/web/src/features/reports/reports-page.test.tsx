@@ -197,6 +197,30 @@ describe('ReportsPage', () => {
     expect(client.download).toHaveBeenCalledWith('/reports/export.csv', expect.anything());
   });
 
+  it('E-005 (sub-projeto 24): no Essencial, a evolução das dívidas fica atrás do cadeado, com a prévia; no Pro, aparece', async () => {
+    const essential = fakeApi({
+      'GET /reports': reportFixture(),
+      'GET /me/subscription': {
+        ...PRO_SUBSCRIPTION,
+        plan: 'essential',
+        status: 'active',
+        enforced: true,
+        proData: { assets: 0, debts: 2, loans: 1, transactions: 12 },
+      },
+    });
+    const { unmount } = renderApp(<ReportsPage />, { api: essential });
+    const heading = await screen.findByRole('heading', { name: /Evolução das dívidas.*plano Pro/ });
+    const panel = heading.parentElement!;
+    expect(within(panel).getByRole('link', { name: 'Fazer upgrade' })).toHaveAttribute('href', '/planos');
+    expect(within(panel).getByText('Suas 2 dívidas continuam guardadas. No Pro, está tudo lá.')).toBeInTheDocument();
+    expect(within(panel).queryByText(/no fim de/)).not.toBeInTheDocument();
+    unmount();
+
+    renderApp(<ReportsPage />, { api: api() });
+    const proHeading = await screen.findByRole('heading', { name: 'Evolução das dívidas' });
+    expect(within(proHeading.parentElement!).getByText(/no fim de/)).toBeInTheDocument();
+  });
+
   it('falha no download mostra a mensagem da API e libera os botões', async () => {
     const client = fakeApi({
       'GET /reports/export': () => new ApiError(422, 'Não processável', 'O relatório vai só até o mês atual.'),

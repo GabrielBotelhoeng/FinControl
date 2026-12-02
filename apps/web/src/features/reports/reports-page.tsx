@@ -291,6 +291,7 @@ export default function ReportsPage() {
   const [mode, setMode] = useState<PeriodMode>('mes');
   const [month, setMonth] = useState<YearMonth>(current);
   const [year, setYear] = useState(currentYear);
+  const locked = useProLocked();
   const { from, to } = periodRange(mode, month, year, current);
   const report = useReport(from, to);
   const r = report.data;
@@ -353,11 +354,26 @@ export default function ReportsPage() {
               <MonthlyChart data={r.monthly} />
             </Panel>
             <Panel className="p-5 sm:p-6">
-              <h2 className="font-display text-lg font-semibold tracking-tight">Evolução das dívidas</h2>
-              <p className="mb-4 text-xs text-muted">
-                {`${formatBRL(r.debts.at(-1)?.total ?? 0)} no fim de ${formatMonthShort(to)}: cartões com parcelas futuras e saldo devedor dos empréstimos.`}
-              </p>
-              <DebtChart data={r.debts} />
+              <h2 className="flex items-center gap-2 font-display text-lg font-semibold tracking-tight">
+                Evolução das dívidas
+                {locked && (
+                  <>
+                    <Lock aria-hidden className="h-4 w-4 text-muted" strokeWidth={2} />
+                    <span className="sr-only">(plano Pro)</span>
+                  </>
+                )}
+              </h2>
+              {/* E-005 (P6): empréstimos e credores são do Pro; no Essencial, a prévia no lugar dos números. */}
+              {locked ? (
+                <UpgradePreview feature="debts" asDialog />
+              ) : (
+                <>
+                  <p className="mb-4 text-xs text-muted">
+                    {`${formatBRL(r.debts.at(-1)?.total ?? 0)} no fim de ${formatMonthShort(to)}: cartões com parcelas futuras e saldo devedor dos empréstimos.`}
+                  </p>
+                  <DebtChart data={r.debts} />
+                </>
+              )}
             </Panel>
           </div>
 
