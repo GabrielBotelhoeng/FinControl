@@ -36,6 +36,17 @@ export function createProfileService(deps: { repo: ProfileRepository; provisione
         throw err;
       }
     },
+    /**
+     * Exclusão sem ninguém olhando (rotina diária das assinaturas, sub-projeto 24): o Auth primeiro, depois os dados.
+     * Se o Auth falha, nada foi apagado e a linha `expired` da assinatura continua lá: a próxima rotina tenta de novo.
+     * Se os dados falham depois do Auth, também: na volta, o Auth responde 404 (tratado como sucesso) e os dados saem.
+     * Assim o login nunca fica para trás sem ninguém para encontrá-lo (LGPD, CodeRabbit PR #48).
+     */
+    async deleteAccountAuthFirst(userId: string): Promise<void> {
+      await deps.authAdmin.deleteUser(userId);
+      await deps.repo.delete(userId);
+      deps.provisioner.forget(userId);
+    },
   };
 }
 

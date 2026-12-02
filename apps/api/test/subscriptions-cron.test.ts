@@ -69,6 +69,18 @@ describe('rotina diária das assinaturas (critério 4)', () => {
     expect((await run(on.app).expect(200)).body).toMatchObject({ deleted: 1, failed: 1 });
   });
 
+  it('se o Auth falha, nada se perde: a próxima rotina encontra a conta de novo e apaga o login e os dados (LGPD, CodeRabbit PR #48)', async () => {
+    const id = await account({ status: 'expired', expiredAt: ago(40) });
+    on.authAdmin.failNext = true;
+    expect((await run(on.app).expect(200)).body).toMatchObject({ deleted: 0, failed: 1 });
+    expect(on.authAdmin.deleted).not.toContain(id);
+
+    expect((await run(on.app).expect(200)).body).toMatchObject({ deleted: 1, failed: 0 });
+    expect(on.authAdmin.deleted).toContain(id);
+    expect(await testDb.profile.findUnique({ where: { id } })).toBeNull();
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).not.toBeNull();
+  });
+
   it('com a chave desligada, não faz nada', async () => {
     const id = await account({ status: 'expired', expiredAt: ago(60) });
     expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 0, failed: 0 });

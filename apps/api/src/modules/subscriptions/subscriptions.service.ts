@@ -8,7 +8,7 @@ import type { SubscriptionsRepository } from './subscriptions.repository';
 
 export type SubscriptionsServiceDeps = {
   repo: SubscriptionsRepository;
-  profile: Pick<ProfileService, 'deleteAccount'>;
+  profile: Pick<ProfileService, 'deleteAccountAuthFirst'>;
   notifier: Notifier;
   clock: () => Date;
   enforced: boolean;
@@ -95,7 +95,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
       let failed = 0;
       for (const userId of ids) {
         try {
-          await deps.profile.deleteAccount(userId);
+          await deps.profile.deleteAccountAuthFirst(userId);
           deleted += 1;
           // Só o id: nada de e-mail ou nome no log (spec, rotina diária).
           deps.logger.info({ userId }, 'conta apagada depois de 30 dias sem assinatura');
