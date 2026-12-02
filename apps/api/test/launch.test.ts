@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DAY_MS } from '../src/domain/plans';
-import { prepareLaunch } from '../src/modules/subscriptions/launch';
+import { parseLaunchArgs, prepareLaunch } from '../src/modules/subscriptions/launch';
 import { buildTestApp, FIXED_NOW } from './helpers/app';
 import { newUser } from './helpers/auth';
 import { resetDb, testDb } from './helpers/db';
@@ -30,7 +30,7 @@ describe('comando de lançamento (P12, critério 9)', () => {
     const paid = await account({ status: 'active', plan: 'pro', billingCycle: 'monthly', currentPeriodEnd: new Date(LAUNCH.getTime() + DAY_MS) });
     const demo = await account(null, { isAnonymous: true });
 
-    const result = await prepareLaunch(testDb, { now: LAUNCH, courtesyUserIds: [courtesy] });
+    const result = await prepareLaunch(testDb, { launchAt: LAUNCH, courtesyUserIds: [courtesy] });
 
     const launchEnd = new Date(LAUNCH.getTime() + 7 * DAY_MS);
     expect(result).toEqual({ created: 1, courtesy: 1, trialsStarted: 3, graceRestarted: 0 });
@@ -45,15 +45,39 @@ describe('comando de lançamento (P12, critério 9)', () => {
 
   it('quem já estava bloqueado antes do lançamento (P9 com a chave desligada) tem a carência contada do lançamento', async () => {
     const blocked = await account({ status: 'expired', expiredAt: FIXED_NOW });
-    expect((await prepareLaunch(testDb, { now: LAUNCH, courtesyUserIds: [] })).graceRestarted).toBe(1);
+    expect((await prepareLaunch(testDb, { launchAt: LAUNCH, courtesyUserIds: [] })).graceRestarted).toBe(1);
     expect(await sub(blocked)).toMatchObject({ status: 'expired', expiredAt: LAUNCH });
   });
 
   it('dry-run conta, mas não grava nada; rodar duas vezes não muda o resultado', async () => {
     const id = await account({ trialEndsAt: null });
-    expect((await prepareLaunch(testDb, { now: LAUNCH, courtesyUserIds: [], dryRun: true })).trialsStarted).toBe(1);
+    expect((await prepareLaunch(testDb, { launchAt: LAUNCH, courtesyUserIds: [], dryRun: true })).trialsStarted).toBe(1);
     expect(await sub(id)).toMatchObject({ trialEndsAt: null });
-    await prepareLaunch(testDb, { now: LAUNCH, courtesyUserIds: [] });
-    expect(await prepareLaunch(testDb, { now: LAUNCH, courtesyUserIds: [] })).toEqual({ created: 0, courtesy: 0, trialsStarted: 0, graceRestarted: 0 });
+    await prepareLaunch(testDb, { launchAt: LAUNCH, courtesyUserIds: [] });
+    expect(await prepareLaunch(testDb, { launchAt: LAUNCH, courtesyUserIds: [] })).toEqual({ created: 0, courtesy: 0, trialsStarted: 0, graceRestarted: 0 });
+  });
+
+  it('o horário do lançamento vem do --launch-at: obrigatório no --apply, o mesmo em qualquer rodada (CodeRabbit PR #48)', () => {
+    const iso = '2027-01-10T12:00:00.000Z';
+    const first = parseLaunchArgs(['--apply', `--launch-at=${iso}`], new Date('2027-01-10T12:05:00Z'));
+    const again = parseLaunchArgs(['--apply', `--launch-at=${iso}`], new Date('2027-01-25T08:00:00Z'));
+    expect(first).toEqual({ apply: true, launchAt: new Date(iso) });
+    expect(again).toEqual(first);
+    expect(() => parseLaunchArgs(['--apply'], new Date())).toThrow(/--launch-at/);
+    expect(() => parseLaunchArgs(['--apply', '--launch-at=amanhã'], new Date())).toThrow(/--launch-at/);
+    const now = new Date('2027-01-09T00:00:00Z');
+    expect(parseLaunchArgs([], now)).toEqual({ apply: false, launchAt: now });
+  });
+
+  it('rodar de novo dias depois, com o mesmo --launch-at, não dá mais teste nem mais carência a ninguém', async () => {
+    const id = await account({ trialEndsAt: null });
+    await prepareLaunch(testDb, { launchAt: LAUNCH, courtesyUserIds: [] });
+    // Dez dias depois: o teste dado no lançamento acabou e a conta foi expirada pela rotina.
+    await testDb.subscription.update({ where: { userId: id }, data: { status: 'expired', expiredAt: new Date(LAUNCH.getTime() + 7 * DAY_MS) } });
+    const late = await account({ trialEndsAt: new Date(LAUNCH.getTime() + 2 * DAY_MS) });
+    await testDb.subscription.update({ where: { userId: late }, data: { trialEndsAt: new Date(LAUNCH.getTime() + 9 * DAY_MS) } });
+
+    expect(await prepareLaunch(testDb, { launchAt: LAUNCH, courtesyUserIds: [] })).toEqual({ created: 0, courtesy: 0, trialsStarted: 0, graceRestarted: 0 });
+    expect(await sub(id)).toMatchObject({ status: 'expired', expiredAt: new Date(LAUNCH.getTime() + 7 * DAY_MS) });
   });
 });

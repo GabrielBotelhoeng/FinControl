@@ -6,14 +6,30 @@ export type LaunchResult = { created: number; courtesy: number; trialsStarted: n
 const DRY_RUN = Symbol('dry-run');
 
 /**
+ * Argumentos do comando de lançamento. No `--apply`, o horário vem de `--launch-at` (ISO) e é obrigatório: rodar de novo
+ * dias depois, com o mesmo horário, não muda nada (CodeRabbit PR #48). Sem `--apply` (dry-run), o padrão é agora.
+ */
+export function parseLaunchArgs(argv: readonly string[], now: Date): { apply: boolean; launchAt: Date } {
+  const apply = argv.includes('--apply');
+  const raw = argv.find((a) => a.startsWith('--launch-at='))?.slice('--launch-at='.length);
+  if (raw === undefined) {
+    if (apply) throw new Error('Informe --launch-at=<data e hora ISO> junto com --apply (o mesmo horário em todas as rodadas).');
+    return { apply, launchAt: now };
+  }
+  const launchAt = new Date(raw);
+  if (Number.isNaN(launchAt.getTime())) throw new Error(`--launch-at inválido: ${raw}`);
+  return { apply, launchAt };
+}
+
+/**
  * Passo do lançamento (P12), rodado pelo sub-projeto D antes de ligar BILLING_ENFORCED, tudo numa transação:
  * 1. cria a linha `trial` (data nula) de quem não tem, menos a demo;
  * 2. marca a cortesia (P8) de quem está na lista, mesmo sem ter entrado depois da migration;
- * 3. dá 7 dias a partir do lançamento a todo `trial` com data nula ou já vencida;
+ * 3. dá 7 dias a partir do lançamento a todo `trial` com data nula ou vencida até o lançamento;
  * 4. quem já estava `expired` (P9 com a chave desligada) tem a carência de 30 dias contada do lançamento, para a
  *    rotina não apagar no primeiro dia uma conta que nunca viu o bloqueio.
  */
-export async function prepareLaunch(db: Db, opts: { now: Date; courtesyUserIds: readonly string[]; dryRun?: boolean }): Promise<LaunchResult> {
+export async function prepareLaunch(db: Db, opts: { launchAt: Date; courtesyUserIds: readonly string[]; dryRun?: boolean }): Promise<LaunchResult> {
   const run = async (tx: DbClient): Promise<LaunchResult> => {
     const created = await tx.$executeRaw`
       INSERT INTO "subscriptions" ("user_id", "status", "trial_ends_at", "updated_at")
@@ -31,12 +47,12 @@ export async function prepareLaunch(db: Db, opts: { now: Date; courtesyUserIds: 
           ).count;
     const trialsStarted = (
       await tx.subscription.updateMany({
-        where: { status: 'trial', OR: [{ trialEndsAt: null }, { trialEndsAt: { lte: opts.now } }] },
-        data: { trialEndsAt: trialEndFrom(opts.now) },
+        where: { status: 'trial', OR: [{ trialEndsAt: null }, { trialEndsAt: { lte: opts.launchAt } }] },
+        data: { trialEndsAt: trialEndFrom(opts.launchAt) },
       })
     ).count;
     const graceRestarted = (
-      await tx.subscription.updateMany({ where: { status: 'expired', expiredAt: { lt: opts.now } }, data: { expiredAt: opts.now } })
+      await tx.subscription.updateMany({ where: { status: 'expired', expiredAt: { lt: opts.launchAt } }, data: { expiredAt: opts.launchAt } })
     ).count;
     return { created, courtesy, trialsStarted, graceRestarted };
   };
