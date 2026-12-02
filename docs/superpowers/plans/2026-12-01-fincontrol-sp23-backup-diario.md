@@ -256,9 +256,16 @@ if [ "$SUPABASE_DUMP" = "1" ]; then
   supabase db dump --db-url "$DB_URL" -f "$work/data.sql" --data-only --use-copy
   files=(roles.sql schema.sql data.sql "${files[@]}")
 fi
-# Dump de verificação (public + auth), usado pelo teste semanal de restauração (B5).
-pg_dump "$DB_URL" --format=custom --no-owner --no-privileges --schema=public --schema=auth --file "$work/verificacao.dump"
-psql "$DB_URL" -X -q -t -A -v ON_ERROR_STOP=1 -f "$here/counts.sql" > "$work/contagens.json"
+# Dump de verificação (public + auth) e contagens do MESMO instante do banco (B5): uma sessão psql aberta
+# exporta o snapshot (BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT pg_export_snapshot()); o
+# pg_dump lê dele com --snapshot e as contagens rodam na mesma transação. Sem isso, um cadastro no meio do
+# backup desencontra contagem e dump (achado no ensaio de 2026-12-02; implementado no commit 1108953 do privado).
+coproc SNAP { psql "$DB_URL" -X -q -t -A -v ON_ERROR_STOP=1; }
+echo 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT pg_export_snapshot();' >&"${SNAP[1]}"
+read -r -t 120 snapshot <&"${SNAP[0]}"
+pg_dump "$DB_URL" --snapshot="$snapshot" --format=custom --no-owner --no-privileges --schema=public --schema=auth --file "$work/verificacao.dump"
+printf '\i %s\n' "$here/counts.sql" >&"${SNAP[1]}"; read -r -t 600 counts <&"${SNAP[0]}"
+printf '%s\n' "$counts" > "$work/contagens.json"; echo 'COMMIT;' >&"${SNAP[1]}"
 
 for f in "${files[@]}"; do
   [ -s "$work/$f" ] || { echo "Arquivo vazio no backup: $f" >&2; exit 1; }
@@ -577,10 +584,10 @@ jobs:
 Gerar a chave fora de qualquer repositório e entregar ao usuário sem passar pelo chat:
 
 ```bash
-mkdir -p C:/Users/botel/Desktop/chave-backup-fincontrol
-age-keygen -o C:/Users/botel/Desktop/chave-backup-fincontrol/chave-age.txt
-gh variable set AGE_RECIPIENT --repo GabrielBotelhoeng/fincontrol-backups --body "$(age-keygen -y C:/Users/botel/Desktop/chave-backup-fincontrol/chave-age.txt)"
-gh secret set AGE_KEY --repo GabrielBotelhoeng/fincontrol-backups < C:/Users/botel/Desktop/chave-backup-fincontrol/chave-age.txt
+mkdir -p <pasta-fora-do-onedrive>  # fora do OneDrive e de qualquer repositório
+age-keygen -o <pasta-fora-do-onedrive>/chave-age.txt
+gh variable set AGE_RECIPIENT --repo GabrielBotelhoeng/fincontrol-backups --body "$(age-keygen -y <pasta-fora-do-onedrive>/chave-age.txt)"
+gh secret set AGE_KEY --repo GabrielBotelhoeng/fincontrol-backups < <pasta-fora-do-onedrive>/chave-age.txt
 ```
 
 Avisar o Orquestrador para pedir ao usuário: (1) copiar o conteúdo de `chave-age.txt` para o gerenciador de senhas e apagar a pasta; (2) gravar `SUPABASE_DB_URL` (pooler de **sessão**, porta 5432, usuário `postgres.ojywswdjhjmwnfhalntl`, com a senha do banco) com `! gh secret set SUPABASE_DB_URL --repo GabrielBotelhoeng/fincontrol-backups`, que pede o valor no terminal dele. Esperar a confirmação antes do Step 7.

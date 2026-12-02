@@ -2,17 +2,19 @@
 
 _Sub-projeto 23 (B7). Não há nenhum segredo neste arquivo: URLs e chaves aparecem como `<...>`._
 
-O banco de produção (Supabase, projeto `fincontrol`, Postgres 17) é copiado todo dia às 06:00 UTC (03:00 de Brasília) pelo repositório privado `GabrielBotelhoeng/fincontrol-backups`. Cada cópia é criptografada com `age` e fica 30 dias como asset de uma Release `backup-AAAA-MM-DD`. Aos domingos, um teste automático restaura a cópia mais recente num Postgres temporário e confere as contagens.
+O banco de produção (Supabase, projeto `fincontrol`, Postgres 17) é copiado todo dia às 06:00 UTC (03:00 de Brasília) pelo repositório privado `GabrielBotelhoeng/fincontrol-backups`. Cada cópia é criptografada com `age` e fica 30 dias como asset de uma Release `backup-AAAA-MM-DD`. Aos domingos, um teste automático restaura a cópia diária mais recente num Postgres temporário e confere as contagens, e o `ensaio-restauracao` segue este passo a passo (trio da CLI) num Supabase local do GitHub.
 
 ## 1. Quando usar
 
 - Perda ou corrupção de dados em produção (migration ruim, exclusão por engano, incidente do provedor).
 - **Sempre com aprovação do usuário.** A restauração nunca é automática.
-- Antes de restaurar por cima da produção, guarde o estado atual: rode o workflow `backup-diario` manualmente (`gh workflow run backup-diario --repo GabrielBotelhoeng/fincontrol-backups`) e espere ficar verde.
+- Antes de restaurar por cima da produção, guarde o estado atual numa **cópia avulsa**, que não substitui a do dia (a cópia diária boa continua intacta): `gh workflow run backup-diario --repo GabrielBotelhoeng/fincontrol-backups -f sufixo=pre-restauracao` e espere ficar verde. Ela vira a Release `backup-AAAA-MM-DD-pre-restauracao`, fica fora da limpeza dos 30 dias e do teste semanal; apague-a à mão quando não precisar mais (`gh release delete backup-AAAA-MM-DD-pre-restauracao --cleanup-tag --repo GabrielBotelhoeng/fincontrol-backups`).
 
 ## Ferramentas
 
-`gh` (logado numa conta com acesso ao repositório privado), `age`, `tar`, `psql` 17 e `jq`. No Windows, sem essas ferramentas, use um container: `docker run --rm -it -v "$PWD":/w -w /w postgres:17 bash` e, dentro dele, `apt-get update && apt-get install -y age jq`.
+**No seu computador** (fora de qualquer container): `gh` logado numa conta com acesso ao repositório privado e `git`. É com eles que você baixa a cópia (passo 2) e clona os scripts (passo 4); o container do Postgres não tem `gh` nem acesso à sua conta.
+
+**Para abrir, restaurar e conferir** (passos 3 a 5): `age`, `tar`, `psql` 17 e `jq`. No Windows, sem essas ferramentas, use um container **montando a pasta onde você já baixou a cópia e clonou os scripts**: `docker run --rm -it -v "$PWD":/w -w /w postgres:17 bash` e, dentro dele, `apt-get update && apt-get install -y age jq`.
 
 ## 2. Baixar
 
@@ -21,7 +23,7 @@ gh release list --repo GabrielBotelhoeng/fincontrol-backups
 gh release download backup-AAAA-MM-DD --pattern '*.age' --repo GabrielBotelhoeng/fincontrol-backups
 ```
 
-Trabalhe numa pasta temporária **fora** de qualquer repositório e fora do OneDrive.
+Rode no seu computador, numa pasta temporária **fora** de qualquer repositório e fora do OneDrive.
 
 ## 3. Abrir
 
@@ -35,7 +37,7 @@ Saem cinco arquivos: `roles.sql`, `schema.sql`, `data.sql` (formato oficial da C
 
 ## 4. Restaurar num projeto Supabase (novo ou o mesmo)
 
-Antes, clone os scripts do repositório privado (`gh repo clone GabrielBotelhoeng/fincontrol-backups`) e ajuste o `data.sql`:
+Antes, no seu computador, clone os scripts do repositório privado na mesma pasta da cópia (`gh repo clone GabrielBotelhoeng/fincontrol-backups`); depois, já no container se for o caso, ajuste o `data.sql`:
 
 ```bash
 fincontrol-backups/scripts/ajustar-data-sql.sh data.sql
