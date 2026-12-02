@@ -1552,7 +1552,7 @@ git commit -m "feat(api): rotina diária que expira assinaturas e apaga contas b
 - Consumes: `trialEndFrom` (Task 2); tabelas da Task 1.
 - Produces: `prepareLaunch(db: Db, opts: { now: Date; courtesyUserIds: readonly string[]; dryRun?: boolean }): Promise<LaunchResult>` com `LaunchResult = { created: number; courtesy: number; trialsStarted: number; graceRestarted: number }`.
 
-- [ ] **Step 1: Testes**
+- [x] **Step 1: Testes**
 
 `apps/api/test/launch.test.ts`:
 
@@ -1618,11 +1618,11 @@ describe('comando de lançamento (P12, critério 9)', () => {
 });
 ```
 
-- [ ] **Step 2: Ver falhar**
+- [x] **Step 2: Ver falhar**
 
 Run (em `apps/api`): `npx vitest run test/launch.test.ts` — Expected: FAIL (módulo `launch` não existe).
 
-- [ ] **Step 3: Implementar**
+- [x] **Step 3: Implementar**
 
 `apps/api/src/modules/subscriptions/launch.ts`:
 
@@ -1715,11 +1715,11 @@ try {
 
 Em `apps/api/tsconfig.json`, inclua a pasta: `"include": ["src", "test", "scripts", "vitest.config.ts", "prisma.config.ts"]`.
 
-- [ ] **Step 4: Ver passar**
+- [x] **Step 4: Ver passar**
 
 Run: `npx vitest run test/launch.test.ts` e `npm run typecheck` (raiz) — Expected: PASS e sem erros. **Não** rode o script contra produção.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/api/src/modules/subscriptions/launch.ts apps/api/scripts apps/api/tsconfig.json apps/api/test/launch.test.ts
