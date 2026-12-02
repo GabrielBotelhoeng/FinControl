@@ -12,16 +12,20 @@ const KEY = ['assistant', 'config'];
 /**
  * O assistente é do Pro (sub-projeto 24, E-004): a configuração só é buscada depois de saber o plano, e nunca no
  * Essencial nem com a conta bloqueada (a API responderia 402). Se a assinatura não carregar, busca (a API decide).
+ * Fora do Pro, a configuração que já estava em cache também não volta: quem caiu para o Essencial com a tela aberta
+ * deixa de ver a entrada do assistente na hora (CodeRabbit PR #48).
  */
 export function useAssistantConfig() {
   const api = useApi();
   const subscription = useSubscription();
   const plan = subscription.data?.plan;
-  return useQuery({
+  const allowed = !subscription.isPending && plan !== 'essential' && plan !== 'blocked';
+  const query = useQuery({
     queryKey: KEY,
     queryFn: () => api.get<AssistantConfigDTO>('/assistant/config'),
-    enabled: !subscription.isPending && plan !== 'essential' && plan !== 'blocked',
+    enabled: allowed,
   });
+  return allowed ? query : { ...query, data: undefined };
 }
 
 export function useConsent() {

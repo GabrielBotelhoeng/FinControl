@@ -41,6 +41,17 @@ describe('DashboardPage', () => {
     expect(screen.queryByRole('link', { name: 'Perguntar ao assistente' })).not.toBeInTheDocument();
   });
 
+  it('caiu para o Essencial com a tela aberta: o atalho do assistente some, mesmo com a configuração em cache (CodeRabbit PR #48)', async () => {
+    let subscription = PRO_SUBSCRIPTION;
+    const api = fakeApi(routes({ 'GET /me/subscription': () => subscription, 'GET /assistant/config': { enabled: true, allowed: true, consented: false } }));
+    const { queryClient } = renderApp(<DashboardPage />, { api });
+    expect(await screen.findByRole('link', { name: 'Perguntar ao assistente' })).toBeInTheDocument();
+
+    subscription = { ...PRO_SUBSCRIPTION, status: 'active', plan: 'essential', enforced: true };
+    await queryClient.invalidateQueries({ queryKey: ['subscription'] });
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Perguntar ao assistente' })).not.toBeInTheDocument());
+  });
+
   it('A12: o atalho do assistente aparece só para quem pode usar', async () => {
     const { unmount } = renderApp(<DashboardPage />, { api: fakeApi(routes()) });
     await screen.findByLabelText('Saldo total');
