@@ -51,7 +51,7 @@ Fontes: context7 `/websites/mercadopago_br_developers_pt` e `/mercadopago/sdk-no
 4. **Duas assinaturas ao mesmo tempo** (dois toques em "Assinar", ou duas abas). Esperado: só uma assinatura é criada no Mercado Pago; a segunda requisição espera a primeira (trava da conta durante a chamada) e recebe "Sua conta já tem um plano"; o teste de 7 dias é dado uma vez só, e quem tinha direito a ele não perde. Teste na Task 5.
 5. **Mercado Pago fora do ar no meio do aviso.** Esperado: 500, o evento fica sem `processed_at`, e o reenvio do Mercado Pago processa normalmente (não é tratado como repetido). Teste na Task 8.
 
-**Ponto de atenção para decisão** (não é bug; é o que a spec diz): no fim do teste e em cada renovação, `effectivePlan` bloqueia **no instante** do fim do período. Só que o Mercado Pago cobra "no dia" (`start_date`/`next_payment_date`), e o aviso chega depois. Além disso, se a cobrança for recusada, ele tenta de novo por alguns dias (M6). Do jeito que a spec está, a pessoa pode ver a tela de bloqueio por algumas horas no 8º dia, até o aviso chegar, e fica bloqueada durante as novas tentativas. A recomendação é uma tolerância de cobrança (ex.: 3 dias) para assinatura no cartão não cancelada. O plano **não** implementa isso sem a decisão do usuário.
+**Tolerância de cobrança (decisão do usuário, 2026-12-02, aprovada junto com o plano):** o Mercado Pago cobra "no dia" e o aviso chega depois, e ele tenta de novo quando a cobrança é recusada (M6). Por isso, a assinatura do cartão em vigor (`trial` ou `active`, com `payment_method = card`, `provider_ref` e `canceled_at` nulo) só bloqueia **3 dias** (`BILLING_GRACE_DAYS`) depois de `trial_ends_at`/`current_period_end`. Pix e assinatura cancelada bloqueiam no instante, como antes. A carência de 30 dias para apagar a conta conta a partir do fim da tolerância. Testes na Task 2 (`effectivePlan` e `deleteAtOf`) e na Task 4 (rotina diária).
 
 ---
 
@@ -357,7 +357,7 @@ git commit -m "feat(api): estado aguardando pagamento, colunas da cobrança e ta
 
 **Interfaces:**
 - Produces (shared): `SubscriptionStatus` com `'incomplete'`; `PaymentMethod = 'card' | 'pix'`; `PLAN_PRICES_CENTS: Record<PaidPlan, Record<BillingCycle, number>>`; `CYCLE_MONTHS: Record<BillingCycle, 1 | 12>`; `planFromPrice(cents: number | null, months: number | null): { plan: PaidPlan; cycle: BillingCycle } | null`; `BillingDTO`; `SubscriptionDTO.billing: BillingDTO | null`; `PixChargeDTO`; `subscribeSchema`, `pixSchema`, `changePlanSchema`, `cardSchema` e os tipos `SubscribeInput`, `PixInput`, `ChangePlanInput`, `CardInput`.
-- Produces (API): `SubscriptionState` com `createdAt?`, `providerRef?`, `paymentMethod?`, `cardLast4?`, `pendingPlan?`, `pendingCycle?`, `canceledAt?`; `addMonthsUtc(d: Date, months: number): Date`; `PIX_RENEWAL_NOTICE_DAYS = 7`.
+- Produces (API): `SubscriptionState` com `createdAt?`, `providerRef?`, `paymentMethod?`, `cardLast4?`, `pendingPlan?`, `pendingCycle?`, `canceledAt?`; `addMonthsUtc(d: Date, months: number): Date`; `PIX_RENEWAL_NOTICE_DAYS = 7`; `BILLING_GRACE_DAYS = 3`; `cardGraceApplies(sub): boolean` (a Task 4 usa o mesmo critério no SQL da rotina diária).
 
 - [ ] **Step 1: Testes do shared**
 
@@ -513,9 +513,34 @@ describe('incomplete e meses (sub-projeto 25)', () => {
     expect(addMonthsUtc(new Date('2028-02-29T00:00:00Z'), 12)).toEqual(new Date('2029-02-28T00:00:00Z'));
   });
 });
+
+describe('tolerância de cobrança de 3 dias (decisão do usuário, 2026-12-02)', () => {
+  const card = { paymentMethod: 'card' as const, providerRef: 'pre_1', canceledAt: null };
+  const HOUR = 60 * 60 * 1000;
+
+  it('cartão em vigor: acesso até 2 dias e 23 h depois do fim; bloqueado aos 3 dias', () => {
+    const active = (end: Date) => sub({ status: 'active', plan: 'pro', currentPeriodEnd: end, ...card });
+    expect(effectivePlan(active(at(-(2 * DAY_MS + 23 * HOUR))), NOW, true)).toBe('pro');
+    expect(effectivePlan(active(at(-3 * DAY_MS)), NOW, true)).toBe('blocked');
+    const trial = (end: Date) => sub({ status: 'trial', trialEndsAt: end, ...card });
+    expect(effectivePlan(trial(at(-(2 * DAY_MS + 23 * HOUR))), NOW, true)).toBe('pro');
+    expect(effectivePlan(trial(at(-3 * DAY_MS)), NOW, true)).toBe('blocked');
+  });
+
+  it('cancelada e Pix bloqueiam no fim do período, como antes', () => {
+    expect(effectivePlan(sub({ status: 'active', plan: 'pro', currentPeriodEnd: NOW, ...card, canceledAt: at(-DAY_MS) }), NOW, true)).toBe('blocked');
+    expect(effectivePlan(sub({ status: 'active', plan: 'pro', currentPeriodEnd: NOW, paymentMethod: 'pix', providerRef: 'ORD1' }), NOW, true)).toBe('blocked');
+    expect(effectivePlan(sub({ status: 'trial', trialEndsAt: NOW }), NOW, true)).toBe('blocked');
+  });
+
+  it('a carência de 30 dias para apagar conta a partir do fim da tolerância', () => {
+    const s = sub({ status: 'active', plan: 'pro', currentPeriodEnd: at(-4 * DAY_MS), ...card });
+    expect(deleteAtOf(s, NOW, true)).toEqual(at(-4 * DAY_MS + 3 * DAY_MS + 30 * DAY_MS));
+  });
+});
 ```
 
-Run: `npx vitest run src/domain/plans.test.ts` — Expected: FAIL (`addMonthsUtc` não existe; `incomplete` não tem caso no `switch`).
+Run: `npx vitest run src/domain/plans.test.ts` — Expected: FAIL (`addMonthsUtc` não existe; `incomplete` não tem caso no `switch`; sem tolerância).
 
 - [ ] **Step 5: Implementar no domínio**
 
@@ -544,11 +569,38 @@ export type SubscriptionState = {
 };
 ```
 
-No `accessEndsAt`, acrescente o caso:
+Troque o `accessEndsAt` inteiro (tolerância de cobrança, decisão do usuário de 2026-12-02):
 
 ```ts
+/**
+ * Tolerância de cobrança (sub-projeto 25, decisão do usuário): o Mercado Pago cobra "no dia" e o aviso chega depois, e
+ * tenta de novo quando a cobrança é recusada (M6). A assinatura do cartão em vigor só bloqueia 3 dias depois do fim.
+ */
+export const BILLING_GRACE_DAYS = 3;
+
+/** Assinatura do cartão em vigor: `trial`/`active`, com a assinatura do Mercado Pago e não cancelada. */
+export const cardGraceApplies = (sub: SubscriptionState): boolean =>
+  (sub.status === 'trial' || sub.status === 'active') && sub.paymentMethod === 'card' && !!sub.providerRef && !sub.canceledAt;
+
+/**
+ * Até quando a conta tem acesso (ou desde quando não tem, no `expired`/`incomplete`). Nulo = sem fim. Com a
+ * tolerância de cobrança, o fim do teste ou do período vale 3 dias depois; a carência de 30 dias conta daí.
+ */
+export function accessEndsAt(sub: SubscriptionState): Date | null {
+  const grace = (end: Date | null) => (end && cardGraceApplies(sub) ? new Date(end.getTime() + BILLING_GRACE_DAYS * DAY_MS) : end);
+  switch (sub.status) {
     case 'incomplete':
       return sub.createdAt ?? null;
+    case 'trial':
+      return grace(sub.trialEndsAt);
+    case 'active':
+      return grace(sub.currentPeriodEnd);
+    case 'expired':
+      return sub.expiredAt;
+    case 'courtesy':
+      return null;
+  }
+}
 ```
 
 No `effectivePlan`, troque a linha do `expired`:
@@ -1315,6 +1367,51 @@ No mesmo repositório, troque `stillExpiredBefore` e `expiredBefore`:
       });
       return rows.map((r) => r.userId);
     },
+```
+
+A rotina diária respeita a tolerância de cobrança (Task 2): a assinatura do cartão em vigor só vira `expired` 3 dias depois do fim, e o `expired_at` é o fim da tolerância (a carência de 30 dias conta daí). Troque o `expireDue` (importe `BILLING_GRACE_DAYS` de `../../domain/plans`):
+
+```ts
+    /**
+     * Teste ou período pago que acabou vira `expired`, com o momento em que o acesso acabou (a carência conta daí).
+     * Assinatura do cartão em vigor: só depois da tolerância de cobrança (sub-projeto 25), como no `effectivePlan`.
+     */
+    expireDue(now: Date): Promise<{ userId: string; expiredAt: Date }[]> {
+      return db.$queryRaw<{ userId: string; expiredAt: Date }[]>`
+        WITH due AS (
+          SELECT "user_id",
+                 CASE WHEN "status" = 'trial' THEN "trial_ends_at" ELSE "current_period_end" END
+                   + CASE WHEN "payment_method" = 'card' AND "provider_ref" IS NOT NULL AND "canceled_at" IS NULL
+                          THEN make_interval(days => ${BILLING_GRACE_DAYS}::int) ELSE interval '0' END AS "ends_at"
+          FROM "subscriptions"
+          WHERE ("status" = 'trial' AND "trial_ends_at" IS NOT NULL) OR ("status" = 'active' AND "current_period_end" IS NOT NULL)
+        )
+        UPDATE "subscriptions" s
+        SET "status" = 'expired', "expired_at" = due."ends_at", "plan" = NULL, "billing_cycle" = NULL, "updated_at" = now()
+        FROM due
+        WHERE s."user_id" = due."user_id" AND due."ends_at" <= ${now}
+        RETURNING s."user_id"::text AS "userId", s."expired_at" AS "expiredAt"`;
+    },
+```
+
+E o teste, em `apps/api/test/subscriptions-cron.test.ts`:
+
+```ts
+  it('tolerância de cobrança: cartão em vigor só expira 3 dias depois do fim; cancelado expira no fim', async () => {
+    const live = await newUser({ email: 'tolerancia@fincontrol.dev' });
+    const gone = await newUser({ email: 'cancelado@fincontrol.dev' });
+    for (const u of [live, gone]) await request(app).get('/api/v1/me').set(u.auth).expect(200);
+    const end = new Date(FIXED_NOW.getTime() - 2 * DAY_MS);
+    const base = { status: 'active' as const, plan: 'pro' as const, billingCycle: 'monthly' as const, currentPeriodEnd: end, paymentMethod: 'card' as const };
+    await testDb.subscription.update({ where: { userId: live.id }, data: { ...base, providerRef: 'pre_1' } });
+    await testDb.subscription.update({ where: { userId: gone.id }, data: { ...base, providerRef: 'pre_2', canceledAt: end } });
+    await request(app).get('/api/v1/internal/cron/subscriptions').set({ Authorization: `Bearer ${config.CRON_SECRET}` }).expect(200);
+    expect(await testDb.subscription.findUnique({ where: { userId: live.id } })).toMatchObject({ status: 'active' });
+    expect(await testDb.subscription.findUnique({ where: { userId: gone.id } })).toMatchObject({ status: 'expired', expiredAt: end });
+    await testDb.subscription.update({ where: { userId: live.id }, data: { currentPeriodEnd: new Date(FIXED_NOW.getTime() - 3 * DAY_MS) } });
+    await request(app).get('/api/v1/internal/cron/subscriptions').set({ Authorization: `Bearer ${config.CRON_SECRET}` }).expect(200);
+    expect(await testDb.subscription.findUnique({ where: { userId: live.id } })).toMatchObject({ status: 'expired', expiredAt: FIXED_NOW });
+  });
 ```
 
 No `load` do serviço, a conta `incomplete` já lembrada como excluída também recebe 401 (mesmo motivo do `expired`):
