@@ -1738,7 +1738,7 @@ git commit -m "feat(api): comando de lançamento das assinaturas, testado e em d
 - Consumes: `SubscriptionDTO` (Task 2), `GET /me/subscription` (Task 4).
 - Produces: `ApiError.code: string | null`; opção `onPaymentRequired?: () => void` em `createApiClient`; `SUBSCRIPTION_KEY = ['subscription']`; `useSubscription()`; `useProLocked(): boolean`; `type ProFeature = 'assistant' | 'netWorth' | 'debts' | 'loans' | 'exports'`; `PRO_SUBSCRIPTION: SubscriptionDTO` em `test/fakes.ts` (rota padrão do `fakeApi`).
 
-- [ ] **Step 1: Teste do cliente**
+- [x] **Step 1: Teste do cliente**
 
 Em `apps/web/src/lib/api-client.test.ts`, um caso novo (importe `vi` e `ApiError` se o arquivo ainda não importa):
 
@@ -1761,7 +1761,7 @@ Em `apps/web/src/lib/api-client.test.ts`, um caso novo (importe `vi` e `ApiError
 
 Run (em `apps/web`): `npx vitest run src/lib/api-client.test.ts` — Expected: FAIL (`code` indefinido).
 
-- [ ] **Step 2: Implementar no cliente**
+- [x] **Step 2: Implementar no cliente**
 
 Em `apps/web/src/lib/api-client.ts`:
 
@@ -1821,7 +1821,7 @@ Em `apps/web/src/app/providers.tsx`, no `createApiClient({...})`, depois de `onU
 
 Run: `npx vitest run src/lib/api-client.test.ts` — Expected: PASS.
 
-- [ ] **Step 3: Hook e fixture**
+- [x] **Step 3: Hook e fixture**
 
 `apps/web/src/features/subscription/api.ts`:
 
@@ -1869,11 +1869,11 @@ export function fakeApi(overrides: Record<string, Handler | unknown> = {}) {
 
 (o resto da função continua usando `routes`).
 
-- [ ] **Step 4: Rodar a suíte da web**
+- [x] **Step 4: Rodar a suíte da web**
 
 Run (raiz): `npm test -w @fincontrol/web` e `npm run typecheck` — Expected: tudo passa. Se algum teste antigo contar as chamadas de `api.get` (`toHaveBeenCalledTimes`) numa tela dentro do `AppShell`, a busca da assinatura soma uma: troque a contagem por `toHaveBeenCalledWith` da rota que o teste confere.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/web/src/lib apps/web/src/app/providers.tsx apps/web/src/features/subscription/api.ts apps/web/src/test/fakes.ts
