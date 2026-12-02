@@ -335,7 +335,7 @@ git commit -m "feat(api): tabelas de assinatura e histórico de teste, com o pre
 - Produces (shared): `SubscriptionStatus`, `PaidPlan`, `EffectivePlan`, `BillingCycle`, `ProDataCountsDTO`, `SubscriptionDTO`, `PLAN_REQUIRED = 'plan_required'`, `SUBSCRIPTION_EXPIRED = 'subscription_expired'`.
 - Produces (API): `type SubscriptionState`, `TRIAL_DAYS = 7`, `GRACE_DAYS = 30`, `DAY_MS`, `accessEndsAt(sub): Date | null`, `effectivePlan(sub: SubscriptionState | null, now: Date, enforced: boolean): EffectivePlan`, `deleteAtOf(sub, now, enforced): Date | null`, `daysLeft(until: Date, now: Date): number`, `trialEndFrom(now: Date): Date`.
 
-- [ ] **Step 1: Tipos compartilhados**
+- [x] **Step 1: Tipos compartilhados**
 
 `packages/shared/src/schemas/subscription.ts`:
 
@@ -373,7 +373,7 @@ export const SUBSCRIPTION_EXPIRED = 'subscription_expired';
 
 Em `packages/shared/src/schemas/index.ts`, acrescente `export * from './subscription';` junto dos outros `export *`.
 
-- [ ] **Step 2: Testes da função pura**
+- [x] **Step 2: Testes da função pura**
 
 `apps/api/src/domain/plans.test.ts`:
 
@@ -442,11 +442,11 @@ describe('deleteAtOf e daysLeft', () => {
 });
 ```
 
-- [ ] **Step 3: Ver falhar**
+- [x] **Step 3: Ver falhar**
 
 Run (em `apps/api`): `npx vitest run src/domain/plans.test.ts` — Expected: FAIL (módulo `./plans` não existe).
 
-- [ ] **Step 4: Implementar**
+- [x] **Step 4: Implementar**
 
 `apps/api/src/domain/plans.ts`:
 
@@ -506,11 +506,11 @@ export const daysLeft = (until: Date, now: Date): number => Math.max(0, Math.cei
 export const trialEndFrom = (now: Date): Date => new Date(now.getTime() + TRIAL_DAYS * DAY_MS);
 ```
 
-- [ ] **Step 5: Ver passar**
+- [x] **Step 5: Ver passar**
 
 Run: `npx vitest run src/domain/plans.test.ts` e `npm run typecheck` (raiz) — Expected: PASS e sem erros.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add packages/shared/src/schemas apps/api/src/domain/plans.ts apps/api/src/domain/plans.test.ts
