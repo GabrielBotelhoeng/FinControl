@@ -5,6 +5,9 @@ export type LaunchResult = { created: number; courtesy: number; trialsStarted: n
 
 const DRY_RUN = Symbol('dry-run');
 
+/** Data, hora e fuso explícito (`Z` ou `±HH:MM`): o horário do lançamento não pode depender do fuso da máquina. */
+const LAUNCH_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
 /**
  * Argumentos do comando de lançamento. No `--apply`, o horário vem de `--launch-at` (ISO) e é obrigatório: rodar de novo
  * dias depois, com o mesmo horário, não muda nada (CodeRabbit PR #48). Sem `--apply` (dry-run), o padrão é agora.
@@ -15,6 +18,9 @@ export function parseLaunchArgs(argv: readonly string[], now: Date): { apply: bo
   if (raw === undefined) {
     if (apply) throw new Error('Informe --launch-at=<data e hora ISO> junto com --apply (o mesmo horário em todas as rodadas).');
     return { apply, launchAt: now };
+  }
+  if (!LAUNCH_AT.test(raw)) {
+    throw new Error(`--launch-at precisa de data, hora e fuso explícito (ex.: 2027-01-10T12:00:00-03:00): ${raw}`);
   }
   const launchAt = new Date(raw);
   if (Number.isNaN(launchAt.getTime())) throw new Error(`--launch-at inválido: ${raw}`);

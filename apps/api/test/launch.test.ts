@@ -80,4 +80,15 @@ describe('comando de lançamento (P12, critério 9)', () => {
     expect(await prepareLaunch(testDb, { launchAt: LAUNCH, courtesyUserIds: [] })).toEqual({ created: 0, courtesy: 0, trialsStarted: 0, graceRestarted: 0 });
     expect(await sub(id)).toMatchObject({ status: 'expired', expiredAt: new Date(LAUNCH.getTime() + 7 * DAY_MS) });
   });
+
+  it('o --launch-at exige o fuso explícito (Z ou ±HH:MM), para o horário não depender da máquina (CodeRabbit PR #48)', () => {
+    const now = new Date('2027-01-09T00:00:00Z');
+    expect(parseLaunchArgs(['--apply', '--launch-at=2027-01-10T12:00:00-03:00'], now).launchAt).toEqual(new Date('2027-01-10T15:00:00Z'));
+    expect(parseLaunchArgs(['--apply', '--launch-at=2027-01-10T15:00:00Z'], now).launchAt).toEqual(new Date('2027-01-10T15:00:00Z'));
+    expect(parseLaunchArgs(['--launch-at=2027-01-10T12:00-03:00'], now).launchAt).toEqual(new Date('2027-01-10T15:00:00Z'));
+    expect(() => parseLaunchArgs(['--apply', '--launch-at=2027-01-10T12:00:00'], now)).toThrow(/fuso/);
+    expect(() => parseLaunchArgs(['--apply', '--launch-at=2027-01-10'], now)).toThrow(/fuso/);
+    expect(() => parseLaunchArgs(['--launch-at=2027-01-10T12:00:00'], now)).toThrow(/fuso/);
+  });
 });
+
