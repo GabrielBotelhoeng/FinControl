@@ -1,7 +1,8 @@
-import type { Db, DbClient } from '../../infra/prisma';
+import type { Db } from '../../infra/prisma';
 import { UnauthorizedError } from '../../http/errors';
 import { isUniqueViolation } from '../../infra/prisma-errors';
 import type { AuthClaims } from '../../infra/token-verifier';
+import { lockProfile } from '../../infra/profile-lock';
 import { DEFAULT_CATEGORIES } from './default-categories';
 import { createInitialSubscription } from '../subscriptions/subscriptions.repository';
 
@@ -13,10 +14,7 @@ function displayName(claims: AuthClaims): string {
   return 'Visitante';
 }
 
-/** Trava por usuário, até o fim da transação, compartilhada pela criação e pela exclusão do perfil. */
-export async function lockProfile(tx: DbClient, userId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('profile'), hashtext(${userId}))`;
-}
+export { lockProfile };
 
 /** Cria o perfil, as categorias padrão e a assinatura (sub-projeto 24) no primeiro acesso. Idempotente e seguro com requisições concorrentes. */
 export function createProvisioner(db: Db, opts: { clock: () => Date; courtesyEmails: readonly string[] }): Provisioner {

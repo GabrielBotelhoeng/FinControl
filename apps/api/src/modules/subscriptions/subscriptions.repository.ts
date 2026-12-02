@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import type { ProDataCountsDTO } from '@fincontrol/shared';
+import type { ProDataCountsDTO, SubscriptionStatus } from '@fincontrol/shared';
 import { trialEndFrom, type SubscriptionState } from '../../domain/plans';
 import type { Prisma } from '../../generated/prisma/client';
 import type { Db, DbClient } from '../../infra/prisma';
+import { lockProfile } from '../../infra/profile-lock';
 import type { AuthClaims } from '../../infra/token-verifier';
 
 /** P9: o mesmo hash do SQL da migration (sha256 de lower(trim(email)), em hex). */
@@ -61,8 +62,16 @@ export function createSubscriptionsRepository(db: Db) {
         await tx.subscription.createMany({ data: [{ userId, status: 'trial', trialEndsAt: null }], skipDuplicates: true });
       });
     },
-    async setCourtesy(userId: string): Promise<void> {
-      await db.subscription.update({ where: { userId }, data: { status: 'courtesy', ...NO_DATES } });
+    /**
+     * Vira cortesia (P8) só se o estado ainda for o lido (`from`), sob a trava do perfil que a rotina diária também pega
+     * antes de apagar (CodeRabbit PR #48). Devolve se gravou.
+     */
+    async setCourtesy(userId: string, from: SubscriptionStatus): Promise<boolean> {
+      return db.$transaction(async (tx) => {
+        await lockProfile(tx, userId);
+        const { count } = await tx.subscription.updateMany({ where: { userId, status: from }, data: { status: 'courtesy', ...NO_DATES } });
+        return count === 1;
+      });
     },
     /**
      * Saiu da lista de cortesia (P8): volta a um teste de 7 dias, sem bloquear na hora (sem apagar nada por engano). O
@@ -70,6 +79,7 @@ export function createSubscriptionsRepository(db: Db) {
      */
     async leaveCourtesy(userId: string, email: string, trialEndsAt: Date, now: Date): Promise<void> {
       await db.$transaction(async (tx) => {
+        await lockProfile(tx, userId);
         await tx.trialHistory.createMany({ data: [{ emailHash: emailHash(email), usedAt: now }], skipDuplicates: true });
         await tx.subscription.updateMany({ where: { userId, status: 'courtesy' }, data: { status: 'trial', ...NO_DATES, trialEndsAt } });
       });
@@ -84,6 +94,11 @@ export function createSubscriptionsRepository(db: Db) {
         WHERE ("status" = 'trial' AND "trial_ends_at" <= ${now})
            OR ("status" = 'active' AND "current_period_end" <= ${now})
         RETURNING "user_id"::text AS "userId", "expired_at" AS "expiredAt"`;
+    },
+    /** Releitura dentro da transação da exclusão: ainda `expired` e com a carência vencida antes de `cutoff`? */
+    async stillExpiredBefore(tx: DbClient, userId: string, cutoff: Date): Promise<boolean> {
+      const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, expiredAt: true } });
+      return sub?.status === 'expired' && sub.expiredAt !== null && sub.expiredAt < cutoff;
     },
     async expiredBefore(cutoff: Date, limit: number): Promise<string[]> {
       const rows = await db.subscription.findMany({

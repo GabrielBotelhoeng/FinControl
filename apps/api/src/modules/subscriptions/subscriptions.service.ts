@@ -8,7 +8,7 @@ import type { SubscriptionsRepository } from './subscriptions.repository';
 
 export type SubscriptionsServiceDeps = {
   repo: SubscriptionsRepository;
-  profile: Pick<ProfileService, 'deleteAccountAuthFirst'>;
+  profile: Pick<ProfileService, 'deleteAccountAuthFirstIf'>;
   notifier: Notifier;
   clock: () => Date;
   enforced: boolean;
@@ -39,8 +39,11 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     if (!sub || !email) return sub;
     const listed = deps.courtesyEmails.includes(email);
     if (listed && sub.status !== 'courtesy') {
-      await deps.repo.setCourtesy(claims.userId);
-      return { status: 'courtesy', plan: null, billingCycle: null, trialEndsAt: null, currentPeriodEnd: null, expiredAt: null };
+      // Só grava se o estado não mudou desde a leitura (ex.: a rotina apagou a conta no meio); senão, vale o que está lá.
+      if (await deps.repo.setCourtesy(claims.userId, sub.status)) {
+        return { status: 'courtesy', plan: null, billingCycle: null, trialEndsAt: null, currentPeriodEnd: null, expiredAt: null };
+      }
+      return deps.repo.find(claims.userId);
     }
     if (!listed && sub.status === 'courtesy') {
       const trialEndsAt = trialEndFrom(now);
@@ -90,12 +93,14 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
           .subscriptionExpired({ userId, deleteAt: new Date(expiredAt.getTime() + GRACE_DAYS * DAY_MS) })
           .catch((err: unknown) => deps.logger.error({ err, userId }, 'falha ao avisar o fim da assinatura'));
       }
-      const ids = await deps.repo.expiredBefore(new Date(now.getTime() - GRACE_DAYS * DAY_MS), DELETE_BATCH);
+      const cutoff = new Date(now.getTime() - GRACE_DAYS * DAY_MS);
+      const ids = await deps.repo.expiredBefore(cutoff, DELETE_BATCH);
       let deleted = 0;
       let failed = 0;
       for (const userId of ids) {
         try {
-          await deps.profile.deleteAccountAuthFirst(userId);
+          // Confere de novo sob a trava: quem virou cortesia (ou pagou) desde a seleção fica (CodeRabbit PR #48).
+          if (!(await deps.profile.deleteAccountAuthFirstIf(userId, (tx) => deps.repo.stillExpiredBefore(tx, userId, cutoff)))) continue;
           deleted += 1;
           // Só o id: nada de e-mail ou nome no log (spec, rotina diária).
           deps.logger.info({ userId }, 'conta apagada depois de 30 dias sem assinatura');

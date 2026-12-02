@@ -1,6 +1,7 @@
 import { notificationPrefs, type ProfileDTO, type ThemePreference, type UpdateProfileInput } from '@fincontrol/shared';
 import { NotFoundError } from '../../http/errors';
 import type { AuthAdmin } from '../../infra/auth-admin';
+import type { DbClient } from '../../infra/prisma';
 import type { AuthClaims } from '../../infra/token-verifier';
 import type { ProfileRepository } from './profile.repository';
 import type { Provisioner } from './provisioning';
@@ -40,12 +41,13 @@ export function createProfileService(deps: { repo: ProfileRepository; provisione
      * Exclusão sem ninguém olhando (rotina diária das assinaturas, sub-projeto 24): o Auth primeiro, depois os dados.
      * Se o Auth falha, nada foi apagado e a linha `expired` da assinatura continua lá: a próxima rotina tenta de novo.
      * Se os dados falham depois do Auth, também: na volta, o Auth responde 404 (tratado como sucesso) e os dados saem.
-     * Assim o login nunca fica para trás sem ninguém para encontrá-lo (LGPD, CodeRabbit PR #48).
+     * Assim o login nunca fica para trás sem ninguém para encontrá-lo (LGPD, CodeRabbit PR #48). Tudo sob a trava do
+     * perfil e só se `stillDue` ainda confirmar: uma conta que virou cortesia no meio não é apagada. Devolve se apagou.
      */
-    async deleteAccountAuthFirst(userId: string): Promise<void> {
-      await deps.authAdmin.deleteUser(userId);
-      await deps.repo.delete(userId);
-      deps.provisioner.forget(userId);
+    async deleteAccountAuthFirstIf(userId: string, stillDue: (tx: DbClient) => Promise<boolean>): Promise<boolean> {
+      const deleted = await deps.repo.deleteIf(userId, stillDue, () => deps.authAdmin.deleteUser(userId));
+      if (deleted) deps.provisioner.forget(userId);
+      return deleted;
     },
   };
 }

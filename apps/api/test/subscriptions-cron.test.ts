@@ -5,6 +5,14 @@ import { DAY_MS } from '../src/domain/plans';
 import type { Notifier } from '../src/infra/notifier';
 import { buildTestApp, FIXED_NOW } from './helpers/app';
 import { newUser } from './helpers/auth';
+import { silentNotifier } from '../src/infra/notifier';
+import { createLogger } from '../src/infra/logger';
+import { createProfileRepository } from '../src/modules/profile/profile.repository';
+import { createProfileService } from '../src/modules/profile/profile.service';
+import { createProvisioner } from '../src/modules/profile/provisioning';
+import { createSubscriptionsRepository } from '../src/modules/subscriptions/subscriptions.repository';
+import { createSubscriptionsService } from '../src/modules/subscriptions/subscriptions.service';
+import { fakeAuthAdmin } from './helpers/fakes';
 import { resetDb, testDb } from './helpers/db';
 
 const SECRET = process.env.CRON_SECRET!;
@@ -92,3 +100,49 @@ describe('rotina diária das assinaturas (critério 4)', () => {
     expect((await request(on.app).post('/api/v1/internal/cron/subscriptions').set('Authorization', 'Bearer errado')).status).toBe(401);
   });
 });
+
+describe('corrida entre a cortesia e a exclusão (CodeRabbit PR #48)', () => {
+  beforeEach(resetDb);
+
+  /** A rotina de verdade, com o repositório real; `afterSelect` roda entre a seleção das contas e a exclusão. */
+  function routine(afterSelect: (ids: string[]) => Promise<void>) {
+    const authAdmin = fakeAuthAdmin();
+    const clock = () => FIXED_NOW;
+    const profile = createProfileService({
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock, courtesyEmails: [] }), authAdmin,
+    });
+    const real = createSubscriptionsRepository(testDb);
+    const repo = {
+      ...real,
+      async expiredBefore(cutoff: Date, limit: number) {
+        const ids = await real.expiredBefore(cutoff, limit);
+        await afterSelect(ids);
+        return ids;
+      },
+    };
+    const service = createSubscriptionsService({
+      repo, profile, notifier: silentNotifier, clock, enforced: true, courtesyEmails: [], logger: createLogger('silent'),
+    });
+    return { service, authAdmin, real };
+  }
+
+  it('a conta vira cortesia entre a seleção e a exclusão: não é apagada e o Auth nem é chamado', async () => {
+    const id = await account({ status: 'expired', expiredAt: ago(40) });
+    const { service, authAdmin, real } = routine(async (ids) => {
+      expect(ids).toEqual([id]);
+      await real.setCourtesy(id, 'expired');
+    });
+    expect(await service.runDaily()).toMatchObject({ deleted: 0, failed: 0 });
+    expect(authAdmin.deleted).toEqual([]);
+    expect(await testDb.profile.findUnique({ where: { id } })).not.toBeNull();
+    expect(await testDb.subscription.findUnique({ where: { userId: id } })).toMatchObject({ status: 'courtesy' });
+  });
+
+  it('a cortesia só é gravada se o estado ainda for o que foi lido', async () => {
+    const id = await account({ status: 'expired', expiredAt: ago(40) });
+    const real = createSubscriptionsRepository(testDb);
+    await real.setCourtesy(id, 'trial');
+    expect(await testDb.subscription.findUnique({ where: { userId: id } })).toMatchObject({ status: 'expired' });
+  });
+});
+
