@@ -43,6 +43,8 @@ for (const size of SIZES) {
 
       await setPlan(await currentUserId(page), 'essential');
       await page.goto('/');
+      // O painel carregou de verdade antes de conferir que o patrimônio não está nele.
+      await expect(page.getByLabel('Saldo total')).toBeVisible();
       await expect(page.getByText(/Patrimônio líquido:/)).toHaveCount(0);
       await expect(await menuLink(page, /Patrimônio.*plano Pro/)).toBeVisible();
       await page.goto('/patrimonio');
@@ -88,5 +90,7 @@ test('a demo é sempre Pro, sem faixa nem cadeado (P10)', async ({ page }) => {
   await expect(page.getByText('Criar conta de verdade')).toBeVisible();
   await expect(page.getByText(/Teste do Pro/)).toHaveCount(0);
   await page.goto('/patrimonio');
+  // A página do patrimônio abriu com os números antes de conferir que a prévia do cadeado não está nela.
+  await expect(page.getByLabel('Patrimônio líquido hoje')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Patrimônio é do plano Pro' })).toHaveCount(0);
 });
