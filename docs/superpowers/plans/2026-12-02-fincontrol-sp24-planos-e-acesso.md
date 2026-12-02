@@ -1892,7 +1892,7 @@ git commit -m "feat(web): estado da assinatura e reação ao 402 da API (sub-pro
 - Consumes: `useSubscription`, `useProLocked`, `ProFeature`, `PRO_SUBSCRIPTION` (Task 8); `PLANS`, `yearlyPerMonthCents` de `features/site/pricing.ts`.
 - Produces: `PRO_COPY: Record<ProFeature, Copy>`; `<UpgradePreview feature={ProFeature} asDialog? />`; `<ProOnly feature={ProFeature}>`; `PlansPage` (default export) na rota `/planos`; `NavItem.pro?: true`.
 
-- [ ] **Step 1: Testes**
+- [x] **Step 1: Testes**
 
 `apps/web/src/features/subscription/subscription.test.tsx`:
 
@@ -1972,7 +1972,7 @@ Em `apps/web/src/features/reports/reports-page.test.tsx`, um caso novo (use o me
 
 Run (em `apps/web`): `npx vitest run src/features/subscription src/features/reports` — Expected: FAIL (componentes não existem).
 
-- [ ] **Step 2: Prévia**
+- [x] **Step 2: Prévia**
 
 `apps/web/src/features/subscription/upgrade-preview.tsx`:
 
@@ -2066,7 +2066,7 @@ export function ProOnly({ feature, children }: { feature: ProFeature; children: 
 }
 ```
 
-- [ ] **Step 3: Tela de planos**
+- [x] **Step 3: Tela de planos**
 
 `apps/web/src/features/subscription/plans-page.tsx`:
 
@@ -2117,7 +2117,7 @@ export default function PlansPage() {
 
 (Confira a prop do `PageHeader` em `components/ui/page-header.tsx`; se o título tiver outro nome, use o dele.)
 
-- [ ] **Step 4: Menu, rotas e relatórios**
+- [x] **Step 4: Menu, rotas e relatórios**
 
 `apps/web/src/app/nav.tsx`: no tipo, `export type NavItem = { to: string; label: string; icon: LucideIcon; tone: string; bar?: true; pro?: true };` e acrescente `pro: true` nos itens `/emprestimos`, `/dividas`, `/patrimonio` e `/assistente`.
 
@@ -2189,11 +2189,11 @@ e no fim do fragmento:
       )}
 ```
 
-- [ ] **Step 5: Ver passar**
+- [x] **Step 5: Ver passar**
 
 Run (em `apps/web`): `npx vitest run src/features/subscription src/features/reports src/app` — Expected: PASS. Depois `npm test -w @fincontrol/web`, `npm run lint` e `npm run typecheck` na raiz.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add apps/web/src

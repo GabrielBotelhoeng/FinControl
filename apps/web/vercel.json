@@ -76,6 +76,10 @@
     {
       "source": "/perfil",
       "destination": "/app.html"
+    },
+    {
+      "source": "/planos",
+      "destination": "/app.html"
     }
   ],
   "headers": [

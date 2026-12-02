@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api-client';
-import { fakeApi } from '../../test/fakes';
+import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
 import { renderApp } from '../../test/render';
 import ReportsPage from './reports-page';
 
@@ -173,6 +173,28 @@ describe('ReportsPage', () => {
     expect(names).toEqual(['fincontrol-lancamentos-2026-11.csv', 'fincontrol-relatorio-2026-11.pdf', 'fincontrol-analise-2026-11.xlsx']);
     expect(createObjectURL).toHaveBeenCalledTimes(3);
     click.mockRestore();
+  });
+
+  it('no Essencial, PDF e Excel têm cadeado e abrem a prévia; o CSV continua (sub-projeto 24)', async () => {
+    const client = fakeApi({
+      'GET /reports/export': () => new Blob(['conteúdo'], { type: 'text/csv' }),
+      'GET /reports': reportFixture(),
+      'GET /me/subscription': {
+        ...PRO_SUBSCRIPTION,
+        plan: 'essential',
+        status: 'active',
+        enforced: true,
+        proData: { assets: 0, debts: 0, loans: 0, transactions: 12 },
+      },
+    });
+    renderApp(<ReportsPage />, { api: client });
+    await userEvent.click(await screen.findByRole('button', { name: /Baixar PDF.*plano Pro/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Exportar relatórios é do plano Pro' });
+    expect(within(dialog).getByText('Seus 12 lançamentos viram um relatório em PDF e uma planilha com as análises.')).toBeInTheDocument();
+    expect(client.download).not.toHaveBeenCalledWith('/reports/export.pdf', expect.anything());
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: 'Baixar CSV' }));
+    expect(client.download).toHaveBeenCalledWith('/reports/export.csv', expect.anything());
   });
 
   it('falha no download mostra a mensagem da API e libera os botões', async () => {

@@ -1,4 +1,4 @@
-import { LayoutGrid, Plus, Sparkles } from 'lucide-react';
+import { LayoutGrid, Lock, Plus, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { Button } from '../components/ui/button';
@@ -8,6 +8,7 @@ import { Logo } from '../components/ui/logo';
 import { useAuth } from '../features/auth/auth-context';
 import { cn } from '../lib/cn';
 import { NotificationBell } from '../features/notifications/bell';
+import { useProLocked } from '../features/subscription/api';
 import { TransactionForm } from '../features/transactions/transaction-form';
 import { BAR_ITEMS, isInMore, MORE_ITEMS, NAV_ITEMS } from './nav';
 
@@ -38,21 +39,34 @@ const tabClass = (active: boolean) =>
     active ? 'bg-primary-soft text-text' : 'text-muted hover:text-text',
   );
 
+/** Cadeado do Pro no menu (sub-projeto 24, P7); o leitor de tela ouve "plano Pro". */
+function ProMark({ show, className }: { show: boolean; className?: string }) {
+  if (!show) return null;
+  return (
+    <>
+      <Lock aria-hidden className={cn('h-3.5 w-3.5 text-muted', className)} strokeWidth={2} />
+      <span className="sr-only">(plano Pro)</span>
+    </>
+  );
+}
+
 /** Folha "Mais" do celular (sub-projeto 16, L6): as telas fora da barra, cada uma num quadrado colorido. */
 function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const locked = useProLocked();
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Mais">
       <nav aria-label="Mais telas">
         <ul className="grid grid-cols-3 gap-2.5">
-          {MORE_ITEMS.map(({ to, label, icon, tone }) => (
+          {MORE_ITEMS.map(({ to, label, icon, tone, pro }) => (
             <li key={to}>
               <Link
                 to={to}
                 onClick={() => onOpenChange(false)}
-                className="flex h-full flex-col items-center gap-2 rounded-[20px] bg-surface-2 px-2 pb-3 pt-3.5 text-center text-xs font-semibold leading-tight transition-colors hover:bg-primary-soft"
+                className="relative flex h-full flex-col items-center gap-2 rounded-[20px] bg-surface-2 px-2 pb-3 pt-3.5 text-center text-xs font-semibold leading-tight transition-colors hover:bg-primary-soft"
               >
                 <IconTile icon={icon} color={tone} size="lg" />
                 {label}
+                <ProMark show={locked && !!pro} className="absolute right-2.5 top-2.5" />
               </Link>
             </li>
           ))}
@@ -64,6 +78,7 @@ function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
 
 export function AppShell() {
   const { isDemo } = useAuth();
+  const locked = useProLocked();
   const { pathname } = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
   const [newTransaction, setNewTransaction] = useState(false);
@@ -82,7 +97,7 @@ export function AppShell() {
       <aside className="sticky top-0 hidden h-dvh flex-col gap-10 overflow-y-auto border-r border-border px-5 py-7 md:flex">
         <Logo />
         <nav aria-label="Principal" className="grid gap-1">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+          {NAV_ITEMS.map(({ to, label, icon: Icon, pro }) => (
             <NavLink
               key={to}
               to={to}
@@ -96,6 +111,7 @@ export function AppShell() {
             >
               <Icon aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
               {label}
+              <ProMark show={locked && !!pro} className="ml-auto" />
             </NavLink>
           ))}
         </nav>
