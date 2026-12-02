@@ -2625,7 +2625,9 @@ git commit -m "test(e2e): planos com a chave ligada no celular e no computador, 
 
 ---
 
-### Task 12: Site com Essencial e Pro, sem "Grátis" (critério 7)
+### Task 12: Site com Essencial e Pro, sem "Grátis" (critério 7) — ADIADA para o sub-projeto do lançamento
+
+> **Decisão do usuário (2026-12-02):** esta tarefa NÃO é executada no sub-projeto 24. O site só passa a anunciar os planos pagos e o teste de 7 dias quando a cobrança existir (sub-projeto D), para não prometer um teste que, com `BILLING_ENFORCED` desligada, viraria Pro sem prazo. O texto abaixo fica como referência para o sub-projeto D.
 
 **Files:**
 - Modify: `apps/web/src/features/site/pricing.ts`, `apps/web/src/features/site/plans.tsx`, `apps/web/src/features/site/faq-data.ts`, `apps/web/src/features/site/hero.tsx`, `apps/web/src/features/site/final-cta.tsx`, `apps/web/src/features/site/marquee.tsx`, `apps/web/index.html`, `apps/web/src/features/site/seo.test.ts`, `apps/web/src/features/site/plans-faq.test.tsx`, `apps/web/src/features/site/hero-marquee.test.tsx`, `e2e/tests/site.spec.ts`
