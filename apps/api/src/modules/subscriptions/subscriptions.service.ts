@@ -1,5 +1,5 @@
 import type { EffectivePlan, SubscriptionDTO } from '@fincontrol/shared';
-import { daysLeft, deleteAtOf, effectivePlan, trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, trialEndFrom, type SubscriptionState } from '../../domain/plans';
 import type { Logger } from '../../infra/logger';
 import type { Notifier } from '../../infra/notifier';
 import type { AuthClaims } from '../../infra/token-verifier';
@@ -17,6 +17,9 @@ export type SubscriptionsServiceDeps = {
 };
 
 export type Access = { plan: EffectivePlan; deleteAt: Date | null };
+
+/** Lote pequeno por execução: cada exclusão também chama o Supabase Auth, e a função tem tempo limitado. */
+const DELETE_BATCH = 50;
 
 export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
   /** A linha da conta, criada se faltar (P12) e alinhada com a lista de cortesia (P8). `null` = demo (P10). */
@@ -70,6 +73,34 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
         enforced: deps.enforced,
         proData: plan === 'essential' ? await deps.repo.proDataCounts(claims.userId) : null,
       };
+    },
+
+    /** Rotina diária (P4): expira quem terminou e apaga quem está bloqueado há mais de 30 dias. Desligada, não faz nada. */
+    async runDaily(): Promise<{ enforced: boolean; expired: number; deleted: number; failed: number }> {
+      if (!deps.enforced) return { enforced: false, expired: 0, deleted: 0, failed: 0 };
+      const now = deps.clock();
+      const expired = await deps.repo.expireDue(now);
+      for (const { userId, expiredAt } of expired) {
+        // P5: a porta fica pronta; um aviso que falha nunca impede a rotina.
+        await deps.notifier
+          .subscriptionExpired({ userId, deleteAt: new Date(expiredAt.getTime() + GRACE_DAYS * DAY_MS) })
+          .catch((err: unknown) => deps.logger.error({ err, userId }, 'falha ao avisar o fim da assinatura'));
+      }
+      const ids = await deps.repo.expiredBefore(new Date(now.getTime() - GRACE_DAYS * DAY_MS), DELETE_BATCH);
+      let deleted = 0;
+      let failed = 0;
+      for (const userId of ids) {
+        try {
+          await deps.profile.deleteAccount(userId);
+          deleted += 1;
+          // Só o id: nada de e-mail ou nome no log (spec, rotina diária).
+          deps.logger.info({ userId }, 'conta apagada depois de 30 dias sem assinatura');
+        } catch (err) {
+          failed += 1;
+          deps.logger.error({ err, userId }, 'falha ao apagar conta sem assinatura');
+        }
+      }
+      return { enforced: true, expired: expired.length, deleted, failed };
     },
   };
 }

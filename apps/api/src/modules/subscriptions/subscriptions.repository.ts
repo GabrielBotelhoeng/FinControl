@@ -63,6 +63,23 @@ export function createSubscriptionsRepository(db: Db) {
     async leaveCourtesy(userId: string, trialEndsAt: Date): Promise<void> {
       await db.subscription.updateMany({ where: { userId, status: 'courtesy' }, data: { status: 'trial', ...NO_DATES, trialEndsAt } });
     },
+    /** Teste ou período pago que acabou vira `expired`, com o momento em que acabou (a carência conta daí). */
+    expireDue(now: Date): Promise<{ userId: string; expiredAt: Date }[]> {
+      return db.$queryRaw<{ userId: string; expiredAt: Date }[]>`
+        UPDATE "subscriptions"
+        SET "status" = 'expired',
+            "expired_at" = CASE WHEN "status" = 'trial' THEN "trial_ends_at" ELSE "current_period_end" END,
+            "plan" = NULL, "billing_cycle" = NULL, "updated_at" = now()
+        WHERE ("status" = 'trial' AND "trial_ends_at" <= ${now})
+           OR ("status" = 'active' AND "current_period_end" <= ${now})
+        RETURNING "user_id"::text AS "userId", "expired_at" AS "expiredAt"`;
+    },
+    async expiredBefore(cutoff: Date, limit: number): Promise<string[]> {
+      const rows = await db.subscription.findMany({
+        where: { status: 'expired', expiredAt: { lt: cutoff } }, select: { userId: true }, orderBy: { expiredAt: 'asc' }, take: limit,
+      });
+      return rows.map((r) => r.userId);
+    },
     /** Prévia do upgrade (P7): só contagens. */
     async proDataCounts(userId: string): Promise<ProDataCountsDTO> {
       const [assets, debts, loans, transactions] = await Promise.all([

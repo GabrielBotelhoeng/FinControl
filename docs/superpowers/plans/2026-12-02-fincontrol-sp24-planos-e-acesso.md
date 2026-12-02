@@ -1351,7 +1351,7 @@ git commit -m "feat(api): bloqueio sem assinatura, rotas do Pro com 402 e painel
 - Consumes: `GRACE_DAYS`, `DAY_MS` (Task 2); `profile.deleteAccount` (já existe); `Notifier` (Task 4).
 - Produces: `repo.expireDue(now: Date): Promise<{ userId: string; expiredAt: Date }[]>`, `repo.expiredBefore(cutoff: Date, limit: number): Promise<string[]>`; `service.runDaily(): Promise<{ enforced: boolean; expired: number; deleted: number; failed: number }>`; rota `GET|POST /api/v1/internal/cron/subscriptions`.
 
-- [ ] **Step 1: Testes**
+- [x] **Step 1: Testes**
 
 `apps/api/test/subscriptions-cron.test.ts`:
 
@@ -1440,11 +1440,11 @@ describe('rotina diária das assinaturas (critério 4)', () => {
 });
 ```
 
-- [ ] **Step 2: Ver falhar**
+- [x] **Step 2: Ver falhar**
 
 Run (em `apps/api`): `npx vitest run test/subscriptions-cron.test.ts` — Expected: FAIL com 404 na rota.
 
-- [ ] **Step 3: Repositório**
+- [x] **Step 3: Repositório**
 
 No objeto de `createSubscriptionsRepository`:
 
@@ -1468,7 +1468,7 @@ No objeto de `createSubscriptionsRepository`:
     },
 ```
 
-- [ ] **Step 4: Serviço**
+- [x] **Step 4: Serviço**
 
 Em `subscriptions.service.ts`, importe `DAY_MS` e `GRACE_DAYS` de `../../domain/plans`, declare no topo do arquivo:
 
@@ -1509,7 +1509,7 @@ e acrescente ao objeto devolvido:
     },
 ```
 
-- [ ] **Step 5: Rota e agenda**
+- [x] **Step 5: Rota e agenda**
 
 Em `apps/api/src/modules/demo/cron.routes.ts`, importe `import type { SubscriptionsService } from '../subscriptions/subscriptions.service';`, acrescente `subscriptions: Pick<SubscriptionsService, 'runDaily'>` ao tipo de `deps` e, antes do `return r;`:
 
@@ -1529,11 +1529,11 @@ Em `apps/api/src/http/app.ts`, passe `subscriptions: container.subscriptions` no
     { "path": "/api/v1/internal/cron/subscriptions", "schedule": "0 9 * * *" }
 ```
 
-- [ ] **Step 6: Ver passar**
+- [x] **Step 6: Ver passar**
 
 Run: `npx vitest run test/subscriptions-cron.test.ts` e `npm test -w @fincontrol/api` (raiz) — Expected: PASS.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add apps/api/src apps/api/vercel.json apps/api/test/subscriptions-cron.test.ts
