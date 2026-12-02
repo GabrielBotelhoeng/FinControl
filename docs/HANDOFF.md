@@ -1,6 +1,17 @@
 # HANDOFF — FinControl
 
-_Atualizado em 2026-11-26 (sub-projeto 21, faixas iguais em X e molduras realistas)._
+_Atualizado em 2026-12-02 (sub-projeto 23, backup diário criptografado do banco)._
+
+## Sub-projeto 23: backup diário criptografado do banco (2026-12-01/02, branch feat/backup-diario)
+
+- **Spec e plano:** `docs/superpowers/specs/2026-12-01-fincontrol-sp23-backup-diario-design.md` (B1–B7, critérios 1–7) e `docs/superpowers/plans/2026-12-01-fincontrol-sp23-backup-diario.md`. Sem migration, sem API, sem web. Motivo: o Supabase gratuito não tem backup automático.
+- **Onde fica:** repositório **privado** `GabrielBotelhoeng/fincontrol-backups` (criação aprovada pelo usuário). Este repositório público não recebe segredo, URL de banco, dump nem log de backup; aqui ficam só a spec, o plano e o passo a passo `docs/operacao/restaurar-backup.md`.
+- **Workflows (GitHub Actions do privado):** `backup-diario` às 06:00 UTC (03:00 de Brasília): `supabase db dump` (roles, schema, data), `pg_dump` de verificação de `public` + `auth` e contagens do **mesmo instante** do banco (snapshot exportado), tudo num `.tar.gz` criptografado com `age`, publicado como asset da Release `backup-AAAA-MM-DD`; Releases com mais de 30 dias são apagadas. `teste-de-restauracao` aos domingos às 08:00 UTC: baixa a última cópia, descriptografa, restaura num Postgres 17 temporário e confere as contagens. `ensaio-restauracao` (manual): segue o passo a passo oficial num Supabase local do runner e confere contra o próprio `data.sql`. Falha em workflow agendado avisa o dono por e-mail.
+- **Segredos e variáveis do privado:** `SUPABASE_DB_URL` (pooler de sessão, porta 5432), `AGE_KEY` (chave privada, só para o teste de restauração), variável `AGE_RECIPIENT` (chave pública). A chave privada também vai para o gerenciador de senhas do usuário (anotação "FinControl backup - chave age"); sem ela ninguém abre as cópias.
+- **Execução real (2026-12-02):** backup verde (cópia de ~1 MB), teste de restauração verde (22 tabelas conferidas), ensaio verde (22 tabelas iguais às do `data.sql`); segunda execução no mesmo dia substituiu o arquivo; uma Release de teste `backup-2026-10-01` foi apagada com a tag; nenhuma URL, host do banco ou chave nos logs.
+- **Achados na execução real:** a CLI do Supabase imprimia o host do pooler no log (agora o `backup.sh` esconde a saída dela e mascara URLs nos erros); `data.sql` e contagens eram lidos em momentos diferentes e um cadastro da demo no meio desencontrava os dois (agora contagens e `verificacao.dump` saem do mesmo snapshot, e o ensaio confere contra o `data.sql`); o restore oficial parava em `storage.buckets_vectors` (tabela de vetores do Storage, caso citado na documentação do Supabase), tirada pelo `scripts/ajustar-data-sql.sh`; a CLI fica fixa na 3.5.0 nos workflows (`latest` consulta a API sem token e já estourou o limite).
+- **Testes locais (privado):** `bash tests/run.sh tests/<teste>.sh` roda num container com `psql` 17, `jq` e `age`, contra Postgres descartáveis nas portas 55432/55433 (nunca a 5435): comparador, contagens, backup (6 cenários: caminho feliz, banco inexistente, chave inválida, log da CLI, erro da CLI, cadastro no meio), restauração (íntegra, contagem adulterada, chave errada), publicação e limpeza, ajuste do `data.sql` e contagem do `data.sql`.
+- **Pendência do usuário:** copiar `C:\Users\botel\chave-backup-fincontrol\chave-age.txt` para o gerenciador de senhas e depois apagar a pasta.
 
 ## Sub-projeto 21: faixas iguais em X e molduras realistas (2026-11-25/26, branch feat/site-faixas-e-molduras)
 

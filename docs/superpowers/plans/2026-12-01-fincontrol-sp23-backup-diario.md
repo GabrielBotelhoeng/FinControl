@@ -65,7 +65,7 @@ Ferramentas na máquina para os testes locais (Git Bash): Docker, `psql`/`pg_dum
 **Interfaces:**
 - Produces: `psql "$URL" -X -q -t -A -v ON_ERROR_STOP=1 -f scripts/counts.sql` imprime uma linha JSON `{"auth.identities": N, "auth.users": N, "public.<tabela>": N, ...}`. `scripts/compare-counts.sh <esperado.json> <obtido.json>` → exit 0 se iguais (ordem das chaves não importa); exit 1 e `diff` na saída de erro se não.
 
-- [ ] **Step 1: Criar o repositório privado e o clone**
+- [x] **Step 1: Criar o repositório privado e o clone**
 
 ```bash
 gh repo create GabrielBotelhoeng/fincontrol-backups --private --description "Backups criptografados do FinControl (sub-projeto 23)"
@@ -74,7 +74,7 @@ git clone https://github.com/GabrielBotelhoeng/fincontrol-backups.git C:/Users/b
 
 Expected: `gh repo view GabrielBotelhoeng/fincontrol-backups --json visibility --jq .visibility` → `PRIVATE`.
 
-- [ ] **Step 2: Escrever o teste do comparador**
+- [x] **Step 2: Escrever o teste do comparador**
 
 `tests/compare-counts.test.sh`:
 
@@ -92,11 +92,11 @@ if "$cmp" "$t/x.json" "$t/nao-existe.json" 2>/dev/null; then echo "FALHOU: arqui
 echo OK
 ```
 
-- [ ] **Step 3: Rodar e ver falhar**
+- [x] **Step 3: Rodar e ver falhar**
 
 Run: `bash tests/compare-counts.test.sh` — Expected: erro porque `scripts/compare-counts.sh` não existe.
 
-- [ ] **Step 4: Implementar o comparador**
+- [x] **Step 4: Implementar o comparador**
 
 `scripts/compare-counts.sh`:
 
@@ -113,7 +113,7 @@ fi
 
 `chmod +x scripts/*.sh tests/*.sh` (e `git update-index --chmod=+x` nos arquivos, por ser Windows). Run: `bash tests/compare-counts.test.sh` — Expected: `OK`.
 
-- [ ] **Step 5: Banco fictício e teste das contagens**
+- [x] **Step 5: Banco fictício e teste das contagens**
 
 `tests/fixtures/seed.sql`:
 
@@ -151,7 +151,7 @@ echo OK
 
 Run: `bash tests/counts.test.sh` — Expected: falha porque `scripts/counts.sql` não existe.
 
-- [ ] **Step 6: Implementar as contagens**
+- [x] **Step 6: Implementar as contagens**
 
 `scripts/counts.sql`:
 
@@ -169,7 +169,7 @@ WHERE t.table_type = 'BASE TABLE'
 
 Run: `bash tests/counts.test.sh` — Expected: `OK`.
 
-- [ ] **Step 7: README e commit**
+- [x] **Step 7: README e commit**
 
 `README.md`: o que é (backups criptografados do FinControl, sub-projeto 23), os segredos (`SUPABASE_DB_URL`, `AGE_KEY`), a variável `AGE_RECIPIENT`, os workflows e "restauração: `docs/operacao/restaurar-backup.md` no repositório FinControl". Nenhum valor real.
 
@@ -188,7 +188,7 @@ git add -A && git commit -m "feat: contagens exatas e comparador do backup (sub-
 - Consumes: `scripts/counts.sql` (Task 1).
 - Produces: `DB_URL=<url> AGE_RECIPIENT=<age1...> OUT_DIR=<dir> [DATE=AAAA-MM-DD] [SUPABASE_DUMP=1|0] scripts/backup.sh` → cria só `"$OUT_DIR/fincontrol-$DATE.tar.gz.age"`. Dentro do tar: `roles.sql`, `schema.sql`, `data.sql` (quando `SUPABASE_DUMP=1`, o padrão), `verificacao.dump` (formato custom do `pg_dump`, `public` + `auth`) e `contagens.json`.
 
-- [ ] **Step 1: Escrever o teste**
+- [x] **Step 1: Escrever o teste**
 
 `tests/backup.test.sh`:
 
@@ -228,11 +228,11 @@ echo OK
 
 O `SUPABASE_DUMP=0` existe porque o `supabase db dump` depende de papéis e schemas do Supabase que um Postgres puro não tem; o trio da CLI é exercitado contra a produção na Task 4 e restaurado no ensaio da Task 5.
 
-- [ ] **Step 2: Rodar e ver falhar**
+- [x] **Step 2: Rodar e ver falhar**
 
 Run: `bash tests/backup.test.sh` — Expected: falha porque `scripts/backup.sh` não existe.
 
-- [ ] **Step 3: Implementar**
+- [x] **Step 3: Implementar**
 
 `scripts/backup.sh`:
 
@@ -275,11 +275,11 @@ fi
 echo "Backup criado: $(basename "$target")"
 ```
 
-- [ ] **Step 4: Rodar e ver passar**
+- [x] **Step 4: Rodar e ver passar**
 
 Run: `bash tests/backup.test.sh` — Expected: `OK` (os três cenários).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add -A && git commit -m "feat: script de backup com pg_dump, contagens e age (sub-projeto 23)" && git push origin main
@@ -296,7 +296,7 @@ git add -A && git commit -m "feat: script de backup com pg_dump, contagens e age
 - Consumes: `scripts/counts.sql`, `scripts/compare-counts.sh` (Task 1); arquivo gerado por `scripts/backup.sh` (Task 2).
 - Produces: `AGE_KEY_FILE=<chave> ARCHIVE=<arquivo.age> CHECK_DB_URL=<postgres vazio> scripts/restore-check.sh` → exit 0 se a restauração bate com as contagens do backup; exit 1 se não (ou se a cópia não abre).
 
-- [ ] **Step 1: Escrever o teste**
+- [x] **Step 1: Escrever o teste**
 
 `tests/restore-check.test.sh`:
 
@@ -339,11 +339,11 @@ fi
 echo OK
 ```
 
-- [ ] **Step 2: Rodar e ver falhar**
+- [x] **Step 2: Rodar e ver falhar**
 
 Run: `bash tests/restore-check.test.sh` — Expected: falha porque `scripts/restore-check.sh` não existe.
 
-- [ ] **Step 3: Implementar**
+- [x] **Step 3: Implementar**
 
 `scripts/restore-check.sh`:
 
@@ -374,11 +374,11 @@ psql "$CHECK_DB_URL" -X -q -t -A -v ON_ERROR_STOP=1 -f "$here/counts.sql" > "$wo
 echo "Restauração conferida: $(jq 'length' "$work/contagens.json") tabelas com as contagens do backup."
 ```
 
-- [ ] **Step 4: Rodar e ver passar**
+- [x] **Step 4: Rodar e ver passar**
 
 Run: `bash tests/restore-check.test.sh` — Expected: `OK`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add -A && git commit -m "feat: teste de restauração com comparação das contagens (sub-projeto 23)" && git push origin main
@@ -395,7 +395,7 @@ git add -A && git commit -m "feat: teste de restauração com comparação das c
 - Consumes: `scripts/backup.sh` (Task 2), `scripts/restore-check.sh` (Task 3).
 - Produces: `scripts/publish.sh <dir>` (Release `backup-AAAA-MM-DD` criada, ou o arquivo substituído se ela já existe); `[KEEP_DAYS=30] [TODAY=AAAA-MM-DD] scripts/prune.sh` (apaga `backup-*` com data anterior a `TODAY - KEEP_DAYS`).
 
-- [ ] **Step 1: `gh` falso e teste**
+- [x] **Step 1: `gh` falso e teste**
 
 `tests/bin/gh` (registra as chamadas em `$GH_LOG`; finge que existem as Releases de `$GH_RELEASES`):
 
@@ -433,11 +433,11 @@ if grep -Eq 'release delete (backup-2026-11-01|backup-2026-11-30|v1.0|backup-tes
 echo OK
 ```
 
-- [ ] **Step 2: Rodar e ver falhar**
+- [x] **Step 2: Rodar e ver falhar**
 
 Run: `bash tests/publish-prune.test.sh` — Expected: falha (scripts ausentes).
 
-- [ ] **Step 3: Implementar publicação e limpeza**
+- [x] **Step 3: Implementar publicação e limpeza**
 
 `scripts/publish.sh`:
 
@@ -472,11 +472,11 @@ gh release list --limit 200 --json tagName --jq '.[].tagName' \
 
 Run: `bash tests/publish-prune.test.sh` — Expected: `OK`.
 
-- [ ] **Step 4: Confirmar a versão do Postgres do Supabase**
+- [x] **Step 4: Confirmar a versão do Postgres do Supabase**
 
 Pedir ao Orquestrador que o usuário rode no terminal dele (a URL não passa pelo chat): `! psql "<URL do pooler de sessão>" -X -t -c 'show server_version'`. Se a versão principal não for 17, trocar `17` pela versão dela em `postgresql-client-17`, `/usr/lib/postgresql/17/bin` e `postgres:17` nos workflows abaixo e em `postgres:17-alpine` nos testes, e rodar os testes de novo.
 
-- [ ] **Step 5: Workflows**
+- [x] **Step 5: Workflows**
 
 `.github/workflows/backup.yml`:
 
@@ -572,7 +572,7 @@ jobs:
             CHECK_DB_URL=postgresql://postgres:verificacao@localhost:5432/postgres scripts/restore-check.sh
 ```
 
-- [ ] **Step 6: Chave e segredos**
+- [x] **Step 6: Chave e segredos**
 
 Gerar a chave fora de qualquer repositório e entregar ao usuário sem passar pelo chat:
 
@@ -585,7 +585,7 @@ gh secret set AGE_KEY --repo GabrielBotelhoeng/fincontrol-backups < C:/Users/bot
 
 Avisar o Orquestrador para pedir ao usuário: (1) copiar o conteúdo de `chave-age.txt` para o gerenciador de senhas e apagar a pasta; (2) gravar `SUPABASE_DB_URL` (pooler de **sessão**, porta 5432, usuário `postgres.ojywswdjhjmwnfhalntl`, com a senha do banco) com `! gh secret set SUPABASE_DB_URL --repo GabrielBotelhoeng/fincontrol-backups`, que pede o valor no terminal dele. Esperar a confirmação antes do Step 7.
 
-- [ ] **Step 7: Commit e primeira execução**
+- [x] **Step 7: Commit e primeira execução**
 
 ```bash
 git add -A && git commit -m "feat: workflows do backup diário e do teste semanal de restauração (sub-projeto 23)" && git push origin main
@@ -594,7 +594,7 @@ gh workflow run backup-diario --repo GabrielBotelhoeng/fincontrol-backups
 
 Esperar terminar (`gh run list --repo GabrielBotelhoeng/fincontrol-backups --workflow backup-diario --limit 1`) e depois `gh workflow run teste-de-restauracao --repo GabrielBotelhoeng/fincontrol-backups`. Expected: os dois verdes; `gh release list --repo GabrielBotelhoeng/fincontrol-backups` mostra `backup-<hoje>`.
 
-- [ ] **Step 8: Conferências na produção**
+- [x] **Step 8: Conferências na produção**
 
 1. **`auth` na cópia (critério 3):** o log do teste de restauração mostra o número de tabelas conferidas, e o `backup.sh` já falha se `auth.users`/`auth.identities` faltarem.
 2. **Segredo em log (Review Focus 5, critério 6):** `gh run view <id> --log --repo GabrielBotelhoeng/fincontrol-backups | grep -Eic 'postgres(ql)?://|AGE-SECRET-KEY'` → `0` nos dois workflows.
@@ -610,7 +610,7 @@ Esperar terminar (`gh run list --repo GabrielBotelhoeng/fincontrol-backups --wor
 - Create: `.github/workflows/ensaio-restauracao.yml` (repositório privado)
 - Modify: `docs/HANDOFF.md` (seção do sub-projeto 23 no topo)
 
-- [ ] **Step 1: Escrever o passo a passo**
+- [x] **Step 1: Escrever o passo a passo**
 
 `docs/operacao/restaurar-backup.md`, sem nenhum valor real:
 
@@ -621,11 +621,11 @@ Esperar terminar (`gh run list --repo GabrielBotelhoeng/fincontrol-backups --wor
 5. **Conferir:** `psql "<URL>" -X -q -t -A -f scripts/counts.sql > restauradas.json` (do repositório privado) e `scripts/compare-counts.sh contagens.json restauradas.json`.
 6. **Depois:** se o projeto mudou, atualizar `DATABASE_URL`/`DIRECT_URL` da API na Vercel; apagar os arquivos descriptografados e a chave temporária.
 
-- [ ] **Step 2: Ensaio de ponta a ponta (critério 7), sem trazer a produção para a máquina**
+- [x] **Step 2: Ensaio de ponta a ponta (critério 7), sem trazer a produção para a máquina**
 
 `.github/workflows/ensaio-restauracao.yml` no repositório privado, só `workflow_dispatch`: instala Supabase CLI, Postgres 17 client, `age` e `jq` (mesmos passos do `backup.yml`); `supabase init && supabase start` (Supabase local no runner); baixa a cópia mais recente; abre com `AGE_KEY` (passo 3 do documento); roda o comando do passo 4 contra o banco do `supabase start` (`postgresql://postgres:postgres@127.0.0.1:54322/postgres`); roda o passo 5. Rodar uma vez (`gh workflow run ensaio-restauracao`); deve ficar verde. Corrigir o documento com qualquer ajuste que o ensaio exigir.
 
-- [ ] **Step 3: HANDOFF e commits**
+- [x] **Step 3: HANDOFF e commits**
 
 Repositório privado: `git add -A && git commit -m "feat: ensaio do método oficial de restauração (sub-projeto 23)" && git push origin main`.
 
