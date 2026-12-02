@@ -16,6 +16,21 @@ function setup(response: Response | Error) {
 }
 
 describe('createApiClient', () => {
+  it('402: lê o `code` do problem+json e avisa onPaymentRequired (sub-projeto 24)', async () => {
+    const onPaymentRequired = vi.fn();
+    const fetchFn = vi.fn(async () =>
+      new Response(JSON.stringify({ title: 'Assinatura necessária', detail: 'Este recurso faz parte do plano Pro.', status: 402, code: 'plan_required', plan: 'pro' }), {
+        status: 402, headers: { 'Content-Type': 'application/problem+json' },
+      }),
+    );
+    const api = createApiClient({ baseUrl: 'http://api', getToken: async () => 't', onUnauthorized: vi.fn(), onPaymentRequired, fetchFn });
+    const err = await api.get('/assets').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).code).toBe('plan_required');
+    expect((err as ApiError).status).toBe(402);
+    expect(onPaymentRequired).toHaveBeenCalledTimes(1);
+  });
+
   it('anexa o Bearer token e serializa a query sem undefined', async () => {
     const { api, fetchFn } = setup(jsonResponse(200, [{ id: 1 }]));
     const data = await api.get('/accounts', { includeArchived: true, q: undefined });

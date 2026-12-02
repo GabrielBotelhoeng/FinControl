@@ -1,0 +1,228 @@
+import request from 'supertest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config/env';
+import { DAY_MS } from '../src/domain/plans';
+import type { Notifier } from '../src/infra/notifier';
+import { buildTestApp, FIXED_NOW } from './helpers/app';
+import { newUser } from './helpers/auth';
+import { silentNotifier } from '../src/infra/notifier';
+import { createLogger } from '../src/infra/logger';
+import { createProfileRepository } from '../src/modules/profile/profile.repository';
+import { createProfileService } from '../src/modules/profile/profile.service';
+import { createProvisioner } from '../src/modules/profile/provisioning';
+import { createSubscriptionsRepository } from '../src/modules/subscriptions/subscriptions.repository';
+import { createSubscriptionsService } from '../src/modules/subscriptions/subscriptions.service';
+import { fakeAuthAdmin } from './helpers/fakes';
+import { resetDb, testDb } from './helpers/db';
+
+const SECRET = process.env.CRON_SECRET!;
+const notified: { userId: string; deleteAt: Date }[] = [];
+const notifier: Notifier = { async subscriptionExpired(input) { notified.push(input); } };
+const on = buildTestApp({ config: { ...loadConfig(), BILLING_ENFORCED: true }, notifier });
+const off = buildTestApp({ config: { ...loadConfig(), BILLING_ENFORCED: false } });
+const ago = (days: number) => new Date(FIXED_NOW.getTime() - days * DAY_MS);
+const ahead = (days: number) => new Date(FIXED_NOW.getTime() + days * DAY_MS);
+const run = (app: typeof on.app) => request(app).get('/api/v1/internal/cron/subscriptions').set('Authorization', `Bearer ${SECRET}`);
+
+async function account(data: object | null, opts: { isAnonymous?: boolean } = {}) {
+  const user = await newUser({ isAnonymous: opts.isAnonymous, email: `cron-${crypto.randomUUID()}@fincontrol.dev` });
+  await request(on.app).get('/api/v1/me').set(user.auth).expect(200);
+  if (data) await testDb.subscription.update({ where: { userId: user.id }, data });
+  return user.id;
+}
+
+describe('rotina diária das assinaturas (critério 4)', () => {
+  beforeEach(async () => {
+    await resetDb();
+    notified.length = 0;
+  });
+
+  it('expira quem terminou o teste ou o período, com a data do fim, e avisa pela porta; não toca no resto', async () => {
+    const trialOver = await account({ trialEndsAt: ago(1) });
+    const paidOver = await account({ status: 'active', plan: 'essential', billingCycle: 'monthly', currentPeriodEnd: ago(2) });
+    const trialOk = await account({ trialEndsAt: ahead(1) });
+    const launchTrial = await account({ trialEndsAt: null });
+    const paidOk = await account({ status: 'active', plan: 'pro', billingCycle: 'yearly', currentPeriodEnd: ahead(10) });
+    const courtesy = await account({ status: 'courtesy', trialEndsAt: null });
+
+    expect((await run(on.app).expect(200)).body).toMatchObject({ enforced: true, expired: 2, deleted: 0 });
+    const status = async (userId: string) => testDb.subscription.findUnique({ where: { userId } });
+    expect(await status(trialOver)).toMatchObject({ status: 'expired', expiredAt: ago(1), plan: null });
+    expect(await status(paidOver)).toMatchObject({ status: 'expired', expiredAt: ago(2), plan: null, billingCycle: null });
+    expect(await status(trialOk)).toMatchObject({ status: 'trial' });
+    expect(await status(launchTrial)).toMatchObject({ status: 'trial', trialEndsAt: null });
+    expect(await status(paidOk)).toMatchObject({ status: 'active' });
+    expect(await status(courtesy)).toMatchObject({ status: 'courtesy' });
+    expect(notified.map((n) => n.userId).sort()).toEqual([trialOver, paidOver].sort());
+    expect(notified.find((n) => n.userId === trialOver)?.deleteAt).toEqual(ahead(29));
+  });
+
+  it('apaga só contas expiradas há mais de 30 dias (29 fica, 31 sai), pela exclusão de conta de sempre', async () => {
+    const day29 = await account({ status: 'expired', expiredAt: ago(29) });
+    const day31 = await account({ status: 'expired', expiredAt: ago(31) });
+    const demo = await account(null, { isAnonymous: true });
+
+    expect((await run(on.app).expect(200)).body).toMatchObject({ deleted: 1, failed: 0 });
+    expect(await testDb.profile.findUnique({ where: { id: day29 } })).not.toBeNull();
+    expect(await testDb.profile.findUnique({ where: { id: day31 } })).toBeNull();
+    expect(await testDb.profile.findUnique({ where: { id: demo } })).not.toBeNull();
+    expect(on.authAdmin.deleted).toContain(day31);
+    expect(await testDb.deletedUser.findUnique({ where: { id: day31 } })).not.toBeNull();
+  });
+
+  it('uma exclusão que falha não para as outras', async () => {
+    await account({ status: 'expired', expiredAt: ago(40) });
+    await account({ status: 'expired', expiredAt: ago(35) });
+    on.authAdmin.failNext = true;
+    expect((await run(on.app).expect(200)).body).toMatchObject({ deleted: 1, failed: 1 });
+  });
+
+  it('se o Auth falha, nada se perde: a próxima rotina encontra a conta de novo e apaga o login e os dados (LGPD, CodeRabbit PR #48)', async () => {
+    const id = await account({ status: 'expired', expiredAt: ago(40) });
+    on.authAdmin.failNext = true;
+    expect((await run(on.app).expect(200)).body).toMatchObject({ deleted: 0, failed: 1 });
+    expect(on.authAdmin.deleted).not.toContain(id);
+
+    expect((await run(on.app).expect(200)).body).toMatchObject({ deleted: 1, failed: 0 });
+    expect(on.authAdmin.deleted).toContain(id);
+    expect(await testDb.profile.findUnique({ where: { id } })).toBeNull();
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).not.toBeNull();
+  });
+
+  it('com a chave desligada, não faz nada', async () => {
+    const id = await account({ status: 'expired', expiredAt: ago(60) });
+    expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 0, failed: 0 });
+    expect(await testDb.profile.findUnique({ where: { id } })).not.toBeNull();
+  });
+
+  it('exige o segredo do cron', async () => {
+    expect((await request(on.app).get('/api/v1/internal/cron/subscriptions')).status).toBe(401);
+    expect((await request(on.app).post('/api/v1/internal/cron/subscriptions').set('Authorization', 'Bearer errado')).status).toBe(401);
+  });
+});
+
+describe('corrida entre a cortesia e a exclusão (CodeRabbit PR #48)', () => {
+  beforeEach(resetDb);
+
+  /** A rotina de verdade, com o repositório real; `afterSelect` roda entre a seleção das contas e a exclusão. */
+  function routine(afterSelect: (ids: string[]) => Promise<void>) {
+    const authAdmin = fakeAuthAdmin();
+    const clock = () => FIXED_NOW;
+    const profile = createProfileService({
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock, courtesyEmails: [] }), authAdmin,
+    });
+    const real = createSubscriptionsRepository(testDb);
+    const repo = {
+      ...real,
+      async expiredBefore(cutoff: Date, limit: number) {
+        const ids = await real.expiredBefore(cutoff, limit);
+        await afterSelect(ids);
+        return ids;
+      },
+    };
+    const service = createSubscriptionsService({
+      repo, profile, notifier: silentNotifier, clock, enforced: true, courtesyEmails: [], logger: createLogger('silent'),
+    });
+    return { service, authAdmin, real };
+  }
+
+  it('a conta vira cortesia entre a seleção e a exclusão: não é apagada e o Auth nem é chamado', async () => {
+    const id = await account({ status: 'expired', expiredAt: ago(40) });
+    const { service, authAdmin, real } = routine(async (ids) => {
+      expect(ids).toEqual([id]);
+      await real.setCourtesy(id, 'expired');
+    });
+    expect(await service.runDaily()).toMatchObject({ deleted: 0, failed: 0 });
+    expect(authAdmin.deleted).toEqual([]);
+    expect(await testDb.profile.findUnique({ where: { id } })).not.toBeNull();
+    expect(await testDb.subscription.findUnique({ where: { userId: id } })).toMatchObject({ status: 'courtesy' });
+  });
+
+  it('a cortesia só é gravada se o estado ainda for o que foi lido', async () => {
+    const id = await account({ status: 'expired', expiredAt: ago(40) });
+    const real = createSubscriptionsRepository(testDb);
+    await real.setCourtesy(id, 'trial');
+    expect(await testDb.subscription.findUnique({ where: { userId: id } })).toMatchObject({ status: 'expired' });
+  });
+});
+
+describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3ª rodada)', () => {
+  beforeEach(resetDb);
+
+  type Overrides = { failDataOnce?: boolean; failAuthFor?: Set<string>; deleteBatch?: number };
+
+  /** A rotina real, com falhas injetadas: nos dados (passo C) uma vez, ou no Auth para certas contas, sempre. */
+  function routineWith(o: Overrides = {}) {
+    const deletedInAuth: string[] = [];
+    const authAdmin = {
+      deleted: deletedInAuth,
+      async deleteUser(userId: string) {
+        if (o.failAuthFor?.has(userId)) throw new Error('Supabase Auth indisponível');
+        deletedInAuth.push(userId);
+      },
+    };
+    const realProfileRepo = createProfileRepository(testDb);
+    let failData = o.failDataOnce ?? false;
+    const profileRepo = {
+      ...realProfileRepo,
+      async delete(userId: string, remember?: boolean) {
+        if (failData) {
+          failData = false;
+          throw new Error('banco indisponível no meio da exclusão');
+        }
+        return realProfileRepo.delete(userId, remember);
+      },
+    };
+    const clock = () => FIXED_NOW;
+    const profile = createProfileService({ repo: profileRepo, provisioner: createProvisioner(testDb, { clock, courtesyEmails: [] }), authAdmin });
+    const real = createSubscriptionsRepository(testDb);
+    const service = createSubscriptionsService({
+      repo: real, profile, notifier: silentNotifier, clock, enforced: true, courtesyEmails: [], logger: createLogger('silent'),
+      ...(o.deleteBatch ? { deleteBatch: o.deleteBatch } : {}),
+    });
+    return { service, authAdmin, real };
+  }
+
+  async function expiredUser() {
+    const user = await newUser({ email: `tres-passos-${crypto.randomUUID()}@fincontrol.dev` });
+    await request(on.app).get('/api/v1/me').set(user.auth).expect(200);
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: ago(40) } });
+    return user;
+  }
+
+  it('os dados falham depois do Auth: a conta fica lembrada, o token dela dá 401, não vira cortesia, e a rodada seguinte termina', async () => {
+    const user = await expiredUser();
+    const first = routineWith({ failDataOnce: true });
+    expect(await first.service.runDaily()).toMatchObject({ deleted: 0, failed: 1 });
+    expect(first.authAdmin.deleted).toEqual([user.id]);
+    expect(await testDb.deletedUser.findUnique({ where: { id: user.id } })).not.toBeNull();
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).not.toBeNull();
+
+    // Lembrada: nenhuma requisição passa, nem a da assinatura (que é onde a cortesia seria gravada).
+    expect((await request(on.app).get('/api/v1/me/subscription').set(user.auth)).status).toBe(401);
+    expect((await request(on.app).get('/api/v1/accounts').set(user.auth)).status).toBe(401);
+    expect(await first.real.setCourtesy(user.id, 'expired')).toBe(false);
+    expect(await testDb.subscription.findUnique({ where: { userId: user.id } })).toMatchObject({ status: 'expired' });
+
+    const second = routineWith();
+    expect(await second.service.runDaily()).toMatchObject({ deleted: 1, failed: 0 });
+    expect(second.authAdmin.deleted).toEqual([user.id]);
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it('contas que falham sempre vão para o fim da fila: a que ficou de fora do lote é processada na rodada seguinte', async () => {
+    const a = await expiredUser();
+    const b = await expiredUser();
+    const c = await expiredUser();
+    const failing = new Set([a.id, b.id]);
+
+    const run1 = routineWith({ failAuthFor: failing, deleteBatch: 2 });
+    expect(await run1.service.runDaily()).toMatchObject({ deleted: 0, failed: 2 });
+    expect(await testDb.profile.findUnique({ where: { id: c.id } })).not.toBeNull();
+
+    const run2 = routineWith({ failAuthFor: failing, deleteBatch: 2 });
+    expect(await run2.service.runDaily()).toMatchObject({ deleted: 1 });
+    expect(run2.authAdmin.deleted).toEqual([c.id]);
+    expect(await testDb.profile.findUnique({ where: { id: c.id } })).toBeNull();
+  });
+});

@@ -23,6 +23,8 @@ function ApiFromAuth({ baseUrl, queryClient, children }: { baseUrl: string; quer
           queryClient.clear();
           void signOut();
         },
+        // Sub-projeto 24: venceu o teste ou o plano com a aba aberta; o AppShell redesenha com o estado novo.
+        onPaymentRequired: () => void queryClient.invalidateQueries({ queryKey: ['subscription'] }),
       }),
     [baseUrl, queryClient, getToken, signOut],
   );

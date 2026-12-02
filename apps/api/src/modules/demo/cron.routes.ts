@@ -4,6 +4,7 @@ import { UnauthorizedError } from '../../http/errors';
 import type { BankRatesService } from '../bank-rates/bank-rates.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { PushService } from '../push/push.service';
+import type { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import type { DemoService } from './demo.service';
 
 function safeEqual(a: string, b: string): boolean {
@@ -13,7 +14,7 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 /** Rotas internas chamadas pelo Vercel Cron (GET), com o segredo no header Authorization. */
-export function cronRouter(deps: { secret: string; demo: DemoService; bankRates: BankRatesService; notifications: Pick<NotificationsService, 'purge'>; push: Pick<PushService, 'sendDaily'> }): Router {
+export function cronRouter(deps: { secret: string; demo: DemoService; bankRates: BankRatesService; notifications: Pick<NotificationsService, 'purge'>; push: Pick<PushService, 'sendDaily'>; subscriptions: Pick<SubscriptionsService, 'runDaily'> }): Router {
   const r = Router();
   const guarded =
     (run: () => Promise<unknown>): RequestHandler =>
@@ -33,5 +34,9 @@ export function cronRouter(deps: { secret: string; demo: DemoService; bankRates:
   const sendPush = guarded(() => deps.push.sendDaily());
   r.get('/send-push', sendPush);
   r.post('/send-push', sendPush);
+  // Diário às 06:00 de Brasília (sub-projeto 24): expira e apaga contas sem assinatura.
+  const subscriptions = guarded(() => deps.subscriptions.runDaily());
+  r.get('/subscriptions', subscriptions);
+  r.post('/subscriptions', subscriptions);
   return r;
 }

@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import type { ApiClient } from '../lib/api-client';
+import type { SubscriptionDTO } from '@fincontrol/shared';
 import type { AuthGateway, AuthSession } from '../features/auth/gateway';
 
 export function fakeGateway(initial: AuthSession | null = null) {
@@ -32,8 +33,23 @@ export const signedIn = (isAnonymous = false): AuthSession => ({
 
 type Handler = (path: string, body?: unknown, query?: unknown) => unknown;
 
+/** Assinatura padrão dos testes: Pro, sem faixa nem cadeado (como a chave desligada). */
+export const PRO_SUBSCRIPTION: SubscriptionDTO = {
+  status: 'courtesy',
+  plan: 'pro',
+  billingCycle: null,
+  trialEndsAt: null,
+  trialDaysLeft: null,
+  deleteAt: null,
+  daysUntilDelete: null,
+  enforced: false,
+  proData: null,
+};
+
 /** ApiClient falso: rotas por "MÉTODO /caminho" (prefixo); sem rota lança erro para o teste falhar alto. */
-export function fakeApi(routes: Record<string, Handler | unknown> = {}) {
+export function fakeApi(overrides: Record<string, Handler | unknown> = {}) {
+  // O AppShell e as rotas do Pro sempre pedem a assinatura; quem testa planos troca esta rota.
+  const routes: Record<string, Handler | unknown> = { 'GET /me/subscription': PRO_SUBSCRIPTION, ...overrides };
   const find = (method: string, path: string) => {
     const key = Object.keys(routes)
       .filter((k) => {

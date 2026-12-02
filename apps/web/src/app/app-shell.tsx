@@ -1,15 +1,21 @@
-import { LayoutGrid, Plus, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { LayoutGrid, Lock, Plus, Sparkles } from 'lucide-react';
+import { lazy, Suspense, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { Button } from '../components/ui/button';
 import { Dialog } from '../components/ui/dialog';
 import { IconTile } from '../components/ui/icon-tile';
 import { Logo } from '../components/ui/logo';
+import { ListSkeleton } from '../components/ui/states';
 import { useAuth } from '../features/auth/auth-context';
 import { cn } from '../lib/cn';
 import { NotificationBell } from '../features/notifications/bell';
+import { useProLocked, useSubscription } from '../features/subscription/api';
+import { BlockedScreen } from '../features/subscription/blocked-screen';
+import { TrialBanner } from '../features/subscription/trial-banner';
 import { TransactionForm } from '../features/transactions/transaction-form';
 import { BAR_ITEMS, isInMore, MORE_ITEMS, NAV_ITEMS } from './nav';
+
+const PlansPage = lazy(() => import('../features/subscription/plans-page'));
 
 function DemoBadge() {
   const { signOut } = useAuth();
@@ -38,21 +44,34 @@ const tabClass = (active: boolean) =>
     active ? 'bg-primary-soft text-text' : 'text-muted hover:text-text',
   );
 
+/** Cadeado do Pro no menu (sub-projeto 24, P7); o leitor de tela ouve "plano Pro". */
+function ProMark({ show, className }: { show: boolean; className?: string }) {
+  if (!show) return null;
+  return (
+    <>
+      <Lock aria-hidden className={cn('h-3.5 w-3.5 text-muted', className)} strokeWidth={2} />
+      <span className="sr-only">(plano Pro)</span>
+    </>
+  );
+}
+
 /** Folha "Mais" do celular (sub-projeto 16, L6): as telas fora da barra, cada uma num quadrado colorido. */
 function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const locked = useProLocked();
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Mais">
       <nav aria-label="Mais telas">
         <ul className="grid grid-cols-3 gap-2.5">
-          {MORE_ITEMS.map(({ to, label, icon, tone }) => (
+          {MORE_ITEMS.map(({ to, label, icon, tone, pro }) => (
             <li key={to}>
               <Link
                 to={to}
                 onClick={() => onOpenChange(false)}
-                className="flex h-full flex-col items-center gap-2 rounded-[20px] bg-surface-2 px-2 pb-3 pt-3.5 text-center text-xs font-semibold leading-tight transition-colors hover:bg-primary-soft"
+                className="relative flex h-full flex-col items-center gap-2 rounded-[20px] bg-surface-2 px-2 pb-3 pt-3.5 text-center text-xs font-semibold leading-tight transition-colors hover:bg-primary-soft"
               >
                 <IconTile icon={icon} color={tone} size="lg" />
                 {label}
+                <ProMark show={locked && !!pro} className="absolute right-2.5 top-2.5" />
               </Link>
             </li>
           ))}
@@ -64,6 +83,7 @@ function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
 
 export function AppShell() {
   const { isDemo } = useAuth();
+  const locked = useProLocked();
   const { pathname } = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
   const [newTransaction, setNewTransaction] = useState(false);
@@ -77,12 +97,41 @@ export function AppShell() {
     setNewTransaction(false);
   }
 
+  const subscriptionQuery = useSubscription();
+  const subscription = subscriptionQuery.data;
+  // E-004: nada do app monta (nem as consultas dele) antes de saber se a conta está bloqueada. Com erro, segue: a API
+  // continua barrando.
+  if (subscriptionQuery.isPending) {
+    return (
+      <main aria-busy="true" className="mx-auto w-full max-w-6xl px-5 py-8 md:px-10">
+        <ListSkeleton />
+      </main>
+    );
+  }
+  if (subscription?.plan === 'blocked') {
+    // Bloqueada (P4): só a tela de bloqueio e a de planos, sem o menu do app.
+    if (pathname === '/planos') {
+      return (
+        <main className="mx-auto w-full max-w-4xl px-5 py-8 md:px-10">
+          <Suspense fallback={<ListSkeleton />}>
+            <PlansPage />
+          </Suspense>
+          <Link to="/" className="mt-6 inline-block font-semibold underline underline-offset-2">
+            Voltar
+          </Link>
+        </main>
+      );
+    }
+    return <BlockedScreen subscription={subscription} />;
+  }
+  const trialDays = subscription?.enforced && subscription.status === 'trial' ? subscription.trialDaysLeft : null;
+
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[248px_minmax(0,1fr)]">
       <aside className="sticky top-0 hidden h-dvh flex-col gap-10 overflow-y-auto border-r border-border px-5 py-7 md:flex">
         <Logo />
         <nav aria-label="Principal" className="grid gap-1">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+          {NAV_ITEMS.map(({ to, label, icon: Icon, pro }) => (
             <NavLink
               key={to}
               to={to}
@@ -96,6 +145,7 @@ export function AppShell() {
             >
               <Icon aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
               {label}
+              <ProMark show={locked && !!pro} className="ml-auto" />
             </NavLink>
           ))}
         </nav>
@@ -110,6 +160,11 @@ export function AppShell() {
           {isDemo && (
             <div className="order-last w-full sm:order-none sm:ml-auto sm:w-auto">
               <DemoBadge />
+            </div>
+          )}
+          {trialDays != null && (
+            <div className="order-last w-full sm:order-none sm:w-auto">
+              <TrialBanner days={trialDays} />
             </div>
           )}
           <div className={cn('ml-auto', isDemo && 'sm:ml-0')}>

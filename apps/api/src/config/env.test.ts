@@ -39,4 +39,12 @@ describe('loadConfig', () => {
     expect(config.AI_ALLOWED_EMAILS).toEqual(['ana@x.com', 'bia@y.com']);
     expect(loadConfig({ ...process.env, AI_ALLOWED_EMAILS: undefined }).AI_ALLOWED_EMAILS).toEqual([]);
   });
+
+  it('planos (sub-projeto 24): chave desligada por padrão e lista de cortesia normalizada', () => {
+    expect(loadConfig({ ...process.env, BILLING_ENFORCED: undefined }).BILLING_ENFORCED).toBe(false);
+    expect(loadConfig({ ...process.env, BILLING_ENFORCED: 'true' }).BILLING_ENFORCED).toBe(true);
+    expect(() => loadConfig({ ...process.env, BILLING_ENFORCED: 'sim' })).toThrow(/BILLING_ENFORCED/);
+    expect(loadConfig({ ...process.env, COURTESY_EMAILS: ' Eu@X.com, ,ju@y.com ' }).COURTESY_EMAILS).toEqual(['eu@x.com', 'ju@y.com']);
+    expect(loadConfig({ ...process.env, COURTESY_EMAILS: undefined }).COURTESY_EMAILS).toEqual([]);
+  });
 });

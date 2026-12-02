@@ -1,0 +1,134 @@
+import { createHash } from 'node:crypto';
+import type { ProDataCountsDTO, SubscriptionStatus } from '@fincontrol/shared';
+import { trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import type { Prisma } from '../../generated/prisma/client';
+import type { Db, DbClient } from '../../infra/prisma';
+import { lockProfile } from '../../infra/profile-lock';
+import type { AuthClaims } from '../../infra/token-verifier';
+
+/** P9: o mesmo hash do SQL da migration (sha256 de lower(trim(email)), em hex). */
+export const emailHash = (email: string): string => createHash('sha256').update(email.trim().toLowerCase(), 'utf8').digest('hex');
+
+const normalize = (email: string | null): string | null => email?.trim().toLowerCase() || null;
+
+const SELECT = { status: true, plan: true, billingCycle: true, trialEndsAt: true, currentPeriodEnd: true, expiredAt: true } as const;
+
+const NO_DATES = { plan: null, billingCycle: null, trialEndsAt: null, currentPeriodEnd: null, expiredAt: null } as const;
+
+/**
+ * A linha da conta nova (P3, P8, P9), na mesma transação que cria o perfil. Cortesia pela lista; senão, o teste de
+ * 7 dias se o e-mail nunca testou; se já testou, nasce bloqueada. A demo não tem linha (P10).
+ */
+export async function createInitialSubscription(
+  tx: DbClient,
+  claims: Pick<AuthClaims, 'userId' | 'email' | 'isAnonymous'>,
+  opts: { now: Date; courtesyEmails: readonly string[] },
+): Promise<void> {
+  if (claims.isAnonymous) return;
+  const email = normalize(claims.email);
+  let data: Prisma.SubscriptionCreateManyInput;
+  if (email && opts.courtesyEmails.includes(email)) {
+    data = { userId: claims.userId, status: 'courtesy' };
+  } else {
+    // `skipDuplicates` + `count`: duas contas com o mesmo e-mail ao mesmo tempo não ganham dois testes.
+    const firstTrial =
+      email === null ||
+      (await tx.trialHistory.createMany({ data: [{ emailHash: emailHash(email), usedAt: opts.now }], skipDuplicates: true })).count === 1;
+    data = firstTrial
+      ? { userId: claims.userId, status: 'trial', trialEndsAt: trialEndFrom(opts.now) }
+      : { userId: claims.userId, status: 'expired', expiredAt: opts.now };
+  }
+  await tx.subscription.createMany({ data: [data], skipDuplicates: true });
+}
+
+export function createSubscriptionsRepository(db: Db) {
+  return {
+    find(userId: string): Promise<SubscriptionState | null> {
+      return db.subscription.findUnique({ where: { userId }, select: SELECT });
+    },
+    /** Conta real sem linha com a chave ligada (ex.: demo convertida no mesmo id): a mesma regra da conta nova. */
+    async createInitial(claims: Pick<AuthClaims, 'userId' | 'email' | 'isAnonymous'>, opts: { now: Date; courtesyEmails: readonly string[] }): Promise<void> {
+      await db.$transaction((tx) => createInitialSubscription(tx, claims, opts));
+    },
+    /**
+     * Conta criada antes deste sub-projeto e sem linha, com a chave desligada (entre a migration e o lançamento): mesmo
+     * tratamento do preenchimento da migration (P12), teste "a partir do lançamento" e o e-mail no histórico (P9).
+     * Depois do lançamento isso seria Pro sem fim; por isso só vale com a chave desligada.
+     */
+    async ensureLegacy(userId: string, email: string | null, now: Date): Promise<void> {
+      const normalized = normalize(email);
+      await db.$transaction(async (tx) => {
+        if (normalized) await tx.trialHistory.createMany({ data: [{ emailHash: emailHash(normalized), usedAt: now }], skipDuplicates: true });
+        await tx.subscription.createMany({ data: [{ userId, status: 'trial', trialEndsAt: null }], skipDuplicates: true });
+      });
+    },
+    /**
+     * Vira cortesia (P8) só se o estado ainda for o lido (`from`), sob a trava do perfil que a rotina diária também pega
+     * antes de apagar (CodeRabbit PR #48). Devolve se gravou.
+     */
+    async setCourtesy(userId: string, from: SubscriptionStatus): Promise<boolean> {
+      return db.$transaction(async (tx) => {
+        await lockProfile(tx, userId);
+        // Conta já lembrada pela rotina (passo A da exclusão) não volta como cortesia.
+        if (await tx.deletedUser.findUnique({ where: { id: userId }, select: { id: true } })) return false;
+        const { count } = await tx.subscription.updateMany({ where: { userId, status: from }, data: { status: 'courtesy', ...NO_DATES } });
+        return count === 1;
+      });
+    },
+    /**
+     * Saiu da lista de cortesia (P8): volta a um teste de 7 dias, sem bloquear na hora (sem apagar nada por engano). O
+     * e-mail entra no histórico (P9): apagar e recriar a conta não dá um segundo teste (CodeRabbit PR #48).
+     */
+    async leaveCourtesy(userId: string, email: string, trialEndsAt: Date, now: Date): Promise<void> {
+      await db.$transaction(async (tx) => {
+        await lockProfile(tx, userId);
+        if (await tx.deletedUser.findUnique({ where: { id: userId }, select: { id: true } })) return;
+        await tx.trialHistory.createMany({ data: [{ emailHash: emailHash(email), usedAt: now }], skipDuplicates: true });
+        await tx.subscription.updateMany({ where: { userId, status: 'courtesy' }, data: { status: 'trial', ...NO_DATES, trialEndsAt } });
+      });
+    },
+    /** Teste ou período pago que acabou vira `expired`, com o momento em que acabou (a carência conta daí). */
+    expireDue(now: Date): Promise<{ userId: string; expiredAt: Date }[]> {
+      return db.$queryRaw<{ userId: string; expiredAt: Date }[]>`
+        UPDATE "subscriptions"
+        SET "status" = 'expired',
+            "expired_at" = CASE WHEN "status" = 'trial' THEN "trial_ends_at" ELSE "current_period_end" END,
+            "plan" = NULL, "billing_cycle" = NULL, "updated_at" = now()
+        WHERE ("status" = 'trial' AND "trial_ends_at" <= ${now})
+           OR ("status" = 'active' AND "current_period_end" <= ${now})
+        RETURNING "user_id"::text AS "userId", "expired_at" AS "expiredAt"`;
+    },
+    /** Manda a conta para o fim da fila da rotina depois de uma falha (CodeRabbit PR #48). */
+    async touch(userId: string): Promise<void> {
+      await db.$executeRaw`UPDATE "subscriptions" SET "updated_at" = now() WHERE "user_id" = ${userId}::uuid`;
+    },
+    /** A conta já está lembrada como excluída (passo A da exclusão da rotina, ou a exclusão pedida pela pessoa)? */
+    async isRemembered(userId: string): Promise<boolean> {
+      return (await db.deletedUser.count({ where: { id: userId } })) > 0;
+    },
+    /** Releitura dentro da transação da exclusão: ainda `expired` e com a carência vencida antes de `cutoff`? */
+    async stillExpiredBefore(tx: DbClient, userId: string, cutoff: Date): Promise<boolean> {
+      const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, expiredAt: true } });
+      return sub?.status === 'expired' && sub.expiredAt !== null && sub.expiredAt < cutoff;
+    },
+    async expiredBefore(cutoff: Date, limit: number): Promise<string[]> {
+      const rows = await db.subscription.findMany({
+        // Pela última mudança: quem falhou foi para o fim da fila (`touch`), e o lote nunca trava nas mesmas contas.
+        where: { status: 'expired', expiredAt: { lt: cutoff } }, select: { userId: true }, orderBy: [{ updatedAt: 'asc' }, { userId: 'asc' }], take: limit,
+      });
+      return rows.map((r) => r.userId);
+    },
+    /** Prévia do upgrade (P7): só contagens. */
+    async proDataCounts(userId: string): Promise<ProDataCountsDTO> {
+      const [assets, debts, loans, transactions] = await Promise.all([
+        db.asset.count({ where: { userId } }),
+        db.debt.count({ where: { userId } }),
+        db.loan.count({ where: { userId } }),
+        db.transaction.count({ where: { userId } }),
+      ]);
+      return { assets, debts, loans, transactions };
+    },
+  };
+}
+
+export type SubscriptionsRepository = ReturnType<typeof createSubscriptionsRepository>;

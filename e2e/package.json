@@ -9,7 +9,9 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",
+    "@types/pg": "^8.23.1",
     "jose": "^6.2.17",
+    "pg": "^8.23.1",
     "tsx": "^4.23.15"
   }
 }

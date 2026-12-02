@@ -1,9 +1,10 @@
 import { monthOf, todayInSaoPaulo, type ReportCategoryDTO, type ReportDTO, type ReportTagDTO, type YearMonth } from '@fincontrol/shared';
-import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, FileDown, FileSpreadsheet, FileText, Sparkles } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, FileDown, FileSpreadsheet, FileText, Lock, Sparkles } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
+import { Dialog } from '../../components/ui/dialog';
 import { MonthPicker } from '../../components/ui/month-picker';
 import { PageHeader } from '../../components/ui/page-header';
 import { Panel } from '../../components/ui/panel';
@@ -14,6 +15,8 @@ import { cn } from '../../lib/cn';
 import { formatBRL, formatDate, formatMonthShort } from '../../lib/format';
 import { IconTile } from '../../components/ui/icon-tile';
 import { iconFor } from '../categories/icons';
+import { useProLocked } from '../subscription/api';
+import { PRO_COPY, UpgradePreview } from '../subscription/upgrade-preview';
 import { exportFilename, saveFile, useReport, type ExportKind } from './api';
 import { PERIOD_OPTIONS, periodRange, type PeriodMode } from './period';
 import { DebtChart, MonthlyChart } from './report-charts';
@@ -230,6 +233,8 @@ function YearPicker({ value, onChange, max }: { value: number; onChange: (y: num
 function DownloadButtons({ from, to }: { from: YearMonth; to: YearMonth }) {
   const api = useApi();
   const [busy, setBusy] = useState<ExportKind | null>(null);
+  const locked = useProLocked();
+  const [preview, setPreview] = useState(false);
   const download = async (kind: ExportKind) => {
     setBusy(kind);
     try {
@@ -242,20 +247,39 @@ function DownloadButtons({ from, to }: { from: YearMonth; to: YearMonth }) {
       setBusy(null);
     }
   };
+  // Sub-projeto 24 (P7): no Essencial, PDF e Excel abrem a prévia do Pro em vez de baixar; o CSV continua.
+  const proDownload = (kind: 'pdf' | 'xlsx') => (locked ? setPreview(true) : download(kind));
   return (
     <>
-      <Button variant="secondary" loading={busy === 'pdf'} disabled={busy !== null} onClick={() => download('pdf')}>
+      <Button variant="secondary" loading={busy === 'pdf'} disabled={busy !== null} onClick={() => proDownload('pdf')}>
         <FileText aria-hidden className="h-4 w-4" strokeWidth={1.75} />
         Baixar PDF
+        {locked && (
+          <>
+            <Lock aria-hidden className="h-3.5 w-3.5" strokeWidth={2} />
+            <span className="sr-only">(plano Pro)</span>
+          </>
+        )}
       </Button>
-      <Button variant="secondary" loading={busy === 'xlsx'} disabled={busy !== null} onClick={() => download('xlsx')}>
+      <Button variant="secondary" loading={busy === 'xlsx'} disabled={busy !== null} onClick={() => proDownload('xlsx')}>
         <FileSpreadsheet aria-hidden className="h-4 w-4" strokeWidth={1.75} />
         Baixar Excel
+        {locked && (
+          <>
+            <Lock aria-hidden className="h-3.5 w-3.5" strokeWidth={2} />
+            <span className="sr-only">(plano Pro)</span>
+          </>
+        )}
       </Button>
       <Button variant="secondary" loading={busy === 'csv'} disabled={busy !== null} onClick={() => download('csv')}>
         <FileDown aria-hidden className="h-4 w-4" strokeWidth={1.75} />
         Baixar CSV
       </Button>
+      {preview && (
+        <Dialog open onOpenChange={(o) => !o && setPreview(false)} title={`${PRO_COPY.exports.name} é do plano Pro`}>
+          <UpgradePreview feature="exports" asDialog />
+        </Dialog>
+      )}
     </>
   );
 }
@@ -267,6 +291,7 @@ export default function ReportsPage() {
   const [mode, setMode] = useState<PeriodMode>('mes');
   const [month, setMonth] = useState<YearMonth>(current);
   const [year, setYear] = useState(currentYear);
+  const locked = useProLocked();
   const { from, to } = periodRange(mode, month, year, current);
   const report = useReport(from, to);
   const r = report.data;
@@ -329,11 +354,26 @@ export default function ReportsPage() {
               <MonthlyChart data={r.monthly} />
             </Panel>
             <Panel className="p-5 sm:p-6">
-              <h2 className="font-display text-lg font-semibold tracking-tight">Evolução das dívidas</h2>
-              <p className="mb-4 text-xs text-muted">
-                {`${formatBRL(r.debts.at(-1)?.total ?? 0)} no fim de ${formatMonthShort(to)}: cartões com parcelas futuras e saldo devedor dos empréstimos.`}
-              </p>
-              <DebtChart data={r.debts} />
+              <h2 className="flex items-center gap-2 font-display text-lg font-semibold tracking-tight">
+                Evolução das dívidas
+                {locked && (
+                  <>
+                    <Lock aria-hidden className="h-4 w-4 text-muted" strokeWidth={2} />
+                    <span className="sr-only">(plano Pro)</span>
+                  </>
+                )}
+              </h2>
+              {/* E-005 (P6): empréstimos e credores são do Pro; no Essencial, a prévia no lugar dos números. */}
+              {locked ? (
+                <UpgradePreview feature="debts" asDialog />
+              ) : (
+                <>
+                  <p className="mb-4 text-xs text-muted">
+                    {`${formatBRL(r.debts.at(-1)?.total ?? 0)} no fim de ${formatMonthShort(to)}: cartões com parcelas futuras e saldo devedor dos empréstimos.`}
+                  </p>
+                  <DebtChart data={r.debts} />
+                </>
+              )}
             </Panel>
           </div>
 

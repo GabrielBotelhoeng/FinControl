@@ -7,7 +7,7 @@ import { PALETTE } from '../lib/palette';
  * `tone`: a cor do quadrado do item na folha "Mais" do celular. `bar`: o item fica na barra do celular (sub-projeto 16,
  * L6: Painel, Lançamentos e Contas, com o "+" e o "Mais"); o resto aparece na folha "Mais". Substitui a P9 e a R12.
  */
-export type NavItem = { to: string; label: string; icon: LucideIcon; tone: string; bar?: true };
+export type NavItem = { to: string; label: string; icon: LucideIcon; tone: string; bar?: true; pro?: true };
 
 export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Painel', icon: LayoutDashboard, tone: PALETTE.lime, bar: true },
@@ -15,12 +15,12 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/contas', label: 'Contas', icon: Wallet, tone: PALETTE.grape, bar: true },
   { to: '/planejamento', label: 'Planejamento', icon: Target, tone: PALETTE.tangerine },
   { to: '/calendario', label: 'Calendário', icon: CalendarDays, tone: PALETTE.sky },
-  { to: '/emprestimos', label: 'Empréstimos', icon: Landmark, tone: PALETTE.indigo },
-  { to: '/dividas', label: 'Dívidas', icon: HandCoins, tone: PALETTE.pink },
-  { to: '/patrimonio', label: 'Patrimônio', icon: Gem, tone: PALETTE.grape },
+  { to: '/emprestimos', label: 'Empréstimos', icon: Landmark, tone: PALETTE.indigo, pro: true },
+  { to: '/dividas', label: 'Dívidas', icon: HandCoins, tone: PALETTE.pink, pro: true },
+  { to: '/patrimonio', label: 'Patrimônio', icon: Gem, tone: PALETTE.grape, pro: true },
   { to: '/resumo', label: 'Resumo do mês', icon: Newspaper, tone: PALETTE.banana },
   { to: '/relatorios', label: 'Relatórios', icon: FileChartColumn, tone: PALETTE.teal },
-  { to: '/assistente', label: 'Assistente', icon: Sparkles, tone: PALETTE.lime },
+  { to: '/assistente', label: 'Assistente', icon: Sparkles, tone: PALETTE.lime, pro: true },
   { to: '/categorias', label: 'Categorias', icon: Tags, tone: PALETTE.tangerine },
   { to: '/perfil', label: 'Perfil', icon: UserRound, tone: PALETTE.slate },
 ];

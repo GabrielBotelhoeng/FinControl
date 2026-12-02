@@ -78,6 +78,24 @@ enum AssetKind {
   other
 }
 
+/// Sub-projeto 24: estado da assinatura. O plano efetivo sai de `effectivePlan` (src/domain/plans.ts).
+enum SubscriptionStatus {
+  trial
+  active
+  expired
+  courtesy
+}
+
+enum PaidPlan {
+  essential
+  pro
+}
+
+enum BillingCycle {
+  monthly
+  yearly
+}
+
 enum Frequency {
   weekly
   monthly
@@ -111,6 +129,7 @@ model Profile {
   aiUsage           AiUsage[]
   debts             Debt[]
   assets            Asset[]
+  subscription      Subscription?
 
   @@index([isDemo, createdAt])
   @@map("profiles")
@@ -505,4 +524,33 @@ model DeletedUser {
   deletedAt DateTime @default(now()) @map("deleted_at") @db.Timestamptz
 
   @@map("deleted_users")
+}
+
+/// Assinatura da conta (sub-projeto 24), 1:1 com o perfil. A demo não tem linha (P10: sempre Pro).
+/// `trial_ends_at` nulo num `trial` = "começa no lançamento" (P12), tratado como Pro.
+model Subscription {
+  userId           String             @id @map("user_id") @db.Uuid
+  status           SubscriptionStatus
+  plan             PaidPlan?
+  billingCycle     BillingCycle?      @map("billing_cycle")
+  trialEndsAt      DateTime?          @map("trial_ends_at") @db.Timestamptz
+  currentPeriodEnd DateTime?          @map("current_period_end") @db.Timestamptz
+  expiredAt        DateTime?          @map("expired_at") @db.Timestamptz
+  provider         String?
+  providerRef      String?            @map("provider_ref")
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+  user             Profile            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, expiredAt])
+  @@map("subscriptions")
+}
+
+/// P9: quem já usou o teste, pelo SHA-256 do e-mail (minúsculo, sem espaços). Sobrevive à exclusão da conta e não
+/// guarda o e-mail.
+model TrialHistory {
+  emailHash String   @id @map("email_hash")
+  usedAt    DateTime @default(now()) @map("used_at") @db.Timestamptz
+
+  @@map("trial_history")
 }

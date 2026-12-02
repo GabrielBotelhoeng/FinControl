@@ -4,13 +4,16 @@ export class ApiError extends Error {
   readonly status: number;
   readonly title: string;
   readonly fieldErrors: FieldError[];
+  /** `code` do problem+json, ex.: `plan_required` e `subscription_expired` (sub-projeto 24). */
+  readonly code: string | null;
 
-  constructor(status: number, title: string, message: string, fieldErrors: FieldError[] = []) {
+  constructor(status: number, title: string, message: string, fieldErrors: FieldError[] = [], code: string | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.title = title;
     this.fieldErrors = fieldErrors;
+    this.code = code;
   }
 }
 
@@ -30,6 +33,8 @@ type Options = {
   baseUrl: string;
   getToken: () => Promise<string | null>;
   onUnauthorized: () => void;
+  /** 402 (sub-projeto 24): a assinatura mudou; quem usa o cliente busca o estado de novo. */
+  onPaymentRequired?: () => void;
   fetchFn?: typeof fetch;
 };
 
@@ -46,14 +51,20 @@ function buildUrl(baseUrl: string, path: string, query?: Query): string {
 
 async function toApiError(res: Response): Promise<ApiError> {
   try {
-    const body = (await res.json()) as { title?: string; detail?: string; errors?: FieldError[] };
-    return new ApiError(res.status, body.title ?? 'Erro', body.detail ?? body.title ?? 'Algo deu errado.', body.errors ?? []);
+    const body = (await res.json()) as { title?: string; detail?: string; errors?: FieldError[]; code?: unknown };
+    return new ApiError(
+      res.status,
+      body.title ?? 'Erro',
+      body.detail ?? body.title ?? 'Algo deu errado.',
+      body.errors ?? [],
+      typeof body.code === 'string' ? body.code : null,
+    );
   } catch {
     return new ApiError(res.status, 'Erro', 'Algo deu errado. Tente novamente.');
   }
 }
 
-export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchFn = fetch }: Options): ApiClient {
+export function createApiClient({ baseUrl, getToken, onUnauthorized, onPaymentRequired, fetchFn = fetch }: Options): ApiClient {
   async function send(method: string, path: string, body: unknown, query: Query | undefined, accept: string): Promise<Response> {
     const headers = new Headers({ Accept: accept });
     const token = await getToken();
@@ -72,6 +83,7 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchFn = f
     }
 
     if (res.status === 401) onUnauthorized();
+    if (res.status === 402) onPaymentRequired?.();
     if (!res.ok) throw await toApiError(res);
     return res;
   }

@@ -4,7 +4,8 @@ import { defineConfig, devices } from '@playwright/test';
  * Sobe a pilha inteira: provedor de identidade falso (fake-auth.ts), API real com migrations aplicadas
  * no Postgres de teste e a web buildada como em produção (vite build + preview).
  */
-const AUTH_URL = 'http://localhost:54399';
+// FAKE_AUTH_PORT (o mesmo que o fake-auth.ts lê): o Windows às vezes reserva a faixa da 54399.
+const AUTH_URL = `http://localhost:${process.env.FAKE_AUTH_PORT ?? 54399}`;
 const API_PORT = 3334;
 const WEB_URL = 'http://localhost:4174';
 const DATABASE_URL = process.env.E2E_DATABASE_URL ?? 'postgresql://fincontrol:fincontrol@localhost:5435/fincontrol_test';
@@ -19,6 +20,8 @@ const apiEnv = {
   SUPABASE_SERVICE_ROLE_KEY: 'e2e-service-role-key',
   WEB_ORIGIN: WEB_URL,
   CRON_SECRET: 'e2e-cron-secret-with-at-least-32-chars',
+  // Sub-projeto 24: o E2E roda com as regras dos planos ligadas (contas novas em teste, que é Pro).
+  BILLING_ENFORCED: 'true',
 };
 
 const webEnv = {

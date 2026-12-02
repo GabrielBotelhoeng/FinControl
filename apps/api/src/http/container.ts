@@ -32,6 +32,10 @@ import { createProfileRepository } from '../modules/profile/profile.repository';
 import { createProfileService } from '../modules/profile/profile.service';
 import { createProvisioner } from '../modules/profile/provisioning';
 import { createWebPushSender } from '../infra/push-sender';
+import { silentNotifier } from '../infra/notifier';
+import { createDataExporter } from '../modules/profile/data-export';
+import { createSubscriptionsRepository } from '../modules/subscriptions/subscriptions.repository';
+import { createSubscriptionsService } from '../modules/subscriptions/subscriptions.service';
 import { createPushRepository } from '../modules/push/push.repository';
 import { createPushService } from '../modules/push/push.service';
 import { createNotificationsRepository } from '../modules/notifications/notifications.repository';
@@ -50,8 +54,13 @@ import { createTransactionsService } from '../modules/transactions/transactions.
 import type { AppDeps } from './deps';
 
 export function buildContainer(deps: AppDeps) {
-  const provisioner = createProvisioner(deps.db);
+  const provisioner = createProvisioner(deps.db, { clock: deps.clock, courtesyEmails: deps.config.COURTESY_EMAILS });
   const profile = createProfileService({ repo: createProfileRepository(deps.db), provisioner, authAdmin: deps.authAdmin });
+  const subscriptions = createSubscriptionsService({
+    repo: createSubscriptionsRepository(deps.db), profile, notifier: deps.notifier ?? silentNotifier, clock: deps.clock, logger: deps.logger,
+    enforced: deps.config.BILLING_ENFORCED, courtesyEmails: deps.config.COURTESY_EMAILS,
+  });
+  const dataExport = createDataExporter(deps.db);
   const accountsRepo = createAccountsRepository(deps.db);
   const accounts = createAccountsService({ repo: accountsRepo, clock: deps.clock });
   const categoriesRepo = createCategoriesRepository(deps.db);
@@ -147,7 +156,7 @@ export function buildContainer(deps: AppDeps) {
       ),
   });
   return {
-    provisioner, profile, accountsRepo, accounts, categoriesRepo, categories,
+    provisioner, profile, subscriptions, dataExport, clock: deps.clock, accountsRepo, accounts, categoriesRepo, categories,
     transactionsRepo, validateRefs, recurrencesRepo, recurrences, transactions, dashboard, demo,
     cardsRepo, cards, bankRates, loansRepo, loans, budgets, goalsRepo, goals, debtsReader, debts, assetsRepo, assets, netWorth, calendar, imports, repeated, onboarding, tags, reports,
     notifications, push, assistant,

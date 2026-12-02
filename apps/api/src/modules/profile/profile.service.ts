@@ -1,6 +1,7 @@
 import { notificationPrefs, type ProfileDTO, type ThemePreference, type UpdateProfileInput } from '@fincontrol/shared';
 import { NotFoundError } from '../../http/errors';
 import type { AuthAdmin } from '../../infra/auth-admin';
+import type { DbClient } from '../../infra/prisma';
 import type { AuthClaims } from '../../infra/token-verifier';
 import type { ProfileRepository } from './profile.repository';
 import type { Provisioner } from './provisioning';
@@ -35,6 +36,19 @@ export function createProfileService(deps: { repo: ProfileRepository; provisione
         if (remember) await deps.repo.forgetDeleted(userId);
         throw err;
       }
+    },
+    /**
+     * Exclusão sem ninguém olhando (rotina diária das assinaturas, sub-projeto 24), em três passos (CodeRabbit PR #48):
+     * A) sob a trava do perfil, confere `stillDue` e lembra o id num commit próprio: daí em diante nenhuma requisição
+     *    da conta passa (401) e ela não vira cortesia; B) o Auth (404 = sucesso); C) os dados. Se B ou C falham, a
+     *    assinatura continua `expired` e a próxima rotina retoma do A, que é idempotente. Devolve se apagou.
+     */
+    async deleteAccountAuthFirstIf(userId: string, stillDue: (tx: DbClient) => Promise<boolean>): Promise<boolean> {
+      if (!(await deps.repo.markDeletedIf(userId, stillDue))) return false;
+      await deps.authAdmin.deleteUser(userId);
+      await deps.repo.delete(userId);
+      deps.provisioner.forget(userId);
+      return true;
     },
   };
 }

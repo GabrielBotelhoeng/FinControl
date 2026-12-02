@@ -1,0 +1,172 @@
+import request from 'supertest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config/env';
+import { DAY_MS } from '../src/domain/plans';
+import { emailHash } from '../src/modules/subscriptions/subscriptions.repository';
+import { buildTestApp, FIXED_NOW } from './helpers/app';
+import { newUser, tokenFor } from './helpers/auth';
+import { resetDb, testDb } from './helpers/db';
+
+const config = { ...loadConfig(), BILLING_ENFORCED: true, COURTESY_EMAILS: ['cortesia@fincontrol.dev'] };
+const { app } = buildTestApp({ config });
+const row = (userId: string) => testDb.subscription.findUnique({ where: { userId } });
+
+describe('assinatura na criação da conta (sub-projeto 24)', () => {
+  beforeEach(resetDb);
+
+  it('conta nova começa com 7 dias de teste do Pro e entra no histórico de teste (P3, P9)', async () => {
+    const user = await newUser({ email: 'nova@fincontrol.dev' });
+    await request(app).get('/api/v1/me').set(user.auth).expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'trial', trialEndsAt: new Date(FIXED_NOW.getTime() + 7 * DAY_MS) });
+    expect(await testDb.trialHistory.count({ where: { emailHash: emailHash('nova@fincontrol.dev') } })).toBe(1);
+  });
+
+  it('recriar a conta com o mesmo e-mail (em outra caixa) não dá outro teste (P9, critério 5)', async () => {
+    const first = await newUser({ email: 'repete@fincontrol.dev' });
+    await request(app).get('/api/v1/me').set(first.auth).expect(200);
+    await request(app).delete('/api/v1/me').set(first.auth).expect(204);
+
+    const again = await newUser({ email: ' Repete@FinControl.dev ' });
+    await request(app).get('/api/v1/me').set(again.auth).expect(200);
+    expect(await row(again.id)).toMatchObject({ status: 'expired', expiredAt: FIXED_NOW });
+  });
+
+  it('e-mail da lista de cortesia nasce como cortesia (P8)', async () => {
+    const user = await newUser({ email: 'Cortesia@fincontrol.dev' });
+    await request(app).get('/api/v1/me').set(user.auth).expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'courtesy', trialEndsAt: null });
+  });
+
+  it('a demo não ganha linha (P10)', async () => {
+    const visitor = await newUser({ isAnonymous: true });
+    await request(app).get('/api/v1/me').set(visitor.auth).expect(200);
+    expect(await row(visitor.id)).toBeNull();
+  });
+
+  it('duas requisições ao mesmo tempo no primeiro acesso criam uma linha só', async () => {
+    const id = crypto.randomUUID();
+    const auth = { Authorization: `Bearer ${await tokenFor({ id, email: 'dupla@fincontrol.dev' })}` };
+    await Promise.all([request(app).get('/api/v1/me').set(auth), request(app).get('/api/v1/accounts').set(auth)]);
+    expect(await testDb.subscription.count({ where: { userId: id } })).toBe(1);
+    expect(await row(id)).toMatchObject({ status: 'trial' });
+  });
+});
+
+describe('GET /me/subscription', () => {
+  beforeEach(resetDb);
+
+  it('teste: Pro, dias restantes, sem prévia nem data de exclusão', async () => {
+    const user = await newUser({ email: 'resumo@fincontrol.dev' });
+    const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(res.body).toEqual({
+      status: 'trial', plan: 'pro', billingCycle: null, trialEndsAt: new Date(FIXED_NOW.getTime() + 7 * DAY_MS).toISOString(),
+      trialDaysLeft: 7, deleteAt: null, daysUntilDelete: null, enforced: true, proData: null,
+    });
+  });
+
+  it('Essencial: prévia com as contagens reais do que está guardado (P6, P7)', async () => {
+    const user = await newUser({ email: 'essencial@fincontrol.dev' });
+    await request(app).post('/api/v1/assets').set(user.auth).send({ name: 'Carro', kind: 'vehicle', value: 4000000 }).expect(201);
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'active', plan: 'essential', billingCycle: 'monthly', currentPeriodEnd: new Date(FIXED_NOW.getTime() + 30 * DAY_MS) } });
+    const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(res.body).toMatchObject({ status: 'active', plan: 'essential', billingCycle: 'monthly', proData: { assets: 1, debts: 0, loans: 0, transactions: 0 } });
+  });
+
+  it('bloqueado: data e dias até a exclusão', async () => {
+    const user = await newUser({ email: 'bloqueado@fincontrol.dev' });
+    await request(app).get('/api/v1/me').set(user.auth).expect(200);
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: new Date(FIXED_NOW.getTime() - 2 * DAY_MS) } });
+    const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(res.body).toMatchObject({ plan: 'blocked', deleteAt: new Date(FIXED_NOW.getTime() + 28 * DAY_MS).toISOString(), daysUntilDelete: 28 });
+  });
+
+  it('demo: cortesia implícita, Pro (P10)', async () => {
+    const visitor = await newUser({ isAnonymous: true });
+    const res = await request(app).get('/api/v1/me/subscription').set(visitor.auth).expect(200);
+    expect(res.body).toMatchObject({ status: 'courtesy', plan: 'pro' });
+  });
+
+  // Perfil real sem linha de assinatura e sem histórico: criado antes deste sub-projeto (ou demo convertida no mesmo id).
+  async function profileWithoutSubscription(email: string) {
+    const user = await newUser({ email });
+    await testDb.profile.create({ data: { id: user.id, name: 'Antiga' } });
+    return user;
+  }
+
+  it('chave desligada: conta sem linha ganha o teste "a partir do lançamento" (P12)', async () => {
+    const off = buildTestApp({ config: { ...config, BILLING_ENFORCED: false } }).app;
+    const user = await profileWithoutSubscription('antiga@fincontrol.dev');
+    await request(off).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'trial', trialEndsAt: null });
+  });
+
+  it('chave ligada: conta sem linha segue a regra da conta nova, 7 dias de teste (revisão do Orquestrador)', async () => {
+    const user = await profileWithoutSubscription('sem-linha@fincontrol.dev');
+    const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(res.body).toMatchObject({ status: 'trial', plan: 'pro', trialDaysLeft: 7 });
+    expect(await row(user.id)).toMatchObject({ status: 'trial', trialEndsAt: new Date(FIXED_NOW.getTime() + 7 * DAY_MS) });
+  });
+
+  it('chave ligada: conta sem linha cujo e-mail já testou nasce bloqueada (P9)', async () => {
+    await testDb.trialHistory.create({ data: { emailHash: emailHash('ja-testou@fincontrol.dev') } });
+    const user = await profileWithoutSubscription('ja-testou@fincontrol.dev');
+    const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(res.body).toMatchObject({ plan: 'blocked' });
+    expect(await row(user.id)).toMatchObject({ status: 'expired', expiredAt: FIXED_NOW });
+  });
+
+  it('chave ligada: demo convertida em conta real no mesmo id ganha 7 dias de teste, não Pro sem fim', async () => {
+    const id = crypto.randomUUID();
+    const anonymous = { Authorization: `Bearer ${await tokenFor({ id, isAnonymous: true })}` };
+    await request(app).get('/api/v1/me').set(anonymous).expect(200);
+    expect(await row(id)).toBeNull();
+    const converted = { Authorization: `Bearer ${await tokenFor({ id, email: 'convertida@fincontrol.dev' })}` };
+    const res = await request(app).get('/api/v1/me/subscription').set(converted).expect(200);
+    expect(res.body).toMatchObject({ status: 'trial', plan: 'pro', trialDaysLeft: 7 });
+  });
+
+  it('entrar na lista de cortesia vira cortesia; sair dela volta a 7 dias de teste (P8)', async () => {
+    const user = await newUser({ email: 'cortesia@fincontrol.dev' });
+    await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'courtesy' });
+    const outside = buildTestApp({ config: { ...config, COURTESY_EMAILS: [] } }).app;
+    const res = await request(outside).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(res.body).toMatchObject({ status: 'trial', plan: 'pro', trialDaysLeft: 7 });
+  });
+});
+
+describe('saída da cortesia (P8, P9)', () => {
+  beforeEach(resetDb);
+
+  it('saiu da cortesia, apagou a conta e recriou com o mesmo e-mail: não ganha um segundo teste (CodeRabbit PR #48)', async () => {
+    const outside = buildTestApp({ config: { ...config, COURTESY_EMAILS: [] } }).app;
+    const first = await newUser({ email: 'cortesia@fincontrol.dev' });
+    await request(app).get('/api/v1/me').set(first.auth).expect(200);
+    expect(await row(first.id)).toMatchObject({ status: 'courtesy' });
+
+    const left = await request(outside).get('/api/v1/me/subscription').set(first.auth).expect(200);
+    expect(left.body).toMatchObject({ status: 'trial', trialDaysLeft: 7 });
+    expect(await testDb.trialHistory.count({ where: { emailHash: emailHash('cortesia@fincontrol.dev') } })).toBe(1);
+
+    await request(outside).delete('/api/v1/me').set(first.auth).expect(204);
+    const again = await newUser({ email: 'cortesia@fincontrol.dev' });
+    await request(outside).get('/api/v1/me').set(again.auth).expect(200);
+    expect(await row(again.id)).toMatchObject({ status: 'expired', expiredAt: FIXED_NOW });
+  });
+});
+
+describe('GET /me/export (LGPD, "Baixar meus dados")', () => {
+  beforeEach(resetDb);
+
+  it('baixa um JSON com os dados da própria conta, valores em centavos', async () => {
+    const user = await newUser({ email: 'exporta@fincontrol.dev' });
+    const other = await newUser({ email: 'outra@fincontrol.dev' });
+    await request(app).post('/api/v1/accounts').set(user.auth).send({ name: 'Corrente', type: 'checking', color: '#2563eb', initialBalance: 12345 }).expect(201);
+    await request(app).post('/api/v1/accounts').set(other.auth).send({ name: 'Da outra', type: 'checking', color: '#2563eb', initialBalance: 1 }).expect(201);
+    const res = await request(app).get('/api/v1/me/export').set(user.auth).expect(200);
+    expect(res.headers['content-disposition']).toBe('attachment; filename="fincontrol-meus-dados-2026-11-11.json"');
+    const body = JSON.parse(res.text) as { accounts: { name: string; initialBalance: number }[]; profile: { id: string } };
+    expect(body.profile.id).toBe(user.id);
+    expect(body.accounts).toEqual([expect.objectContaining({ name: 'Corrente', initialBalance: 12345 })]);
+  });
+});
