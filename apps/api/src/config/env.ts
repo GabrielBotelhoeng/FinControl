@@ -29,6 +29,14 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v ? v.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean) : [])),
+  // Sub-projeto 24 (P11): desligada, todos são tratados como Pro e nada é bloqueado (como antes). Em produção só liga
+  // no lançamento (sub-projeto D), porque sem o pagamento ninguém sairia do bloqueio.
+  BILLING_ENFORCED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  // P8: contas com o Pro de cortesia, sem vencimento (mesmo formato de AI_ALLOWED_EMAILS, sem `*`).
+  COURTESY_EMAILS: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean) : [])),
 }).refine(
   (e) => [e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY, e.VAPID_SUBJECT].every((v) => v === undefined) || [e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY, e.VAPID_SUBJECT].every((v) => v !== undefined),
   { message: 'Informe VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY e VAPID_SUBJECT juntas', path: ['VAPID_PUBLIC_KEY'] },

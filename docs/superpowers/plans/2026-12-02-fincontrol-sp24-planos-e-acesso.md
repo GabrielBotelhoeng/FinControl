@@ -81,7 +81,7 @@ Comandos (na raiz do floor `C:/Users/botel/OneDrive/Desktop/.maestri/floors/finc
 **Interfaces:**
 - Produces: `config.BILLING_ENFORCED: boolean`, `config.COURTESY_EMAILS: string[]`; modelos Prisma `db.subscription` (`userId`, `status`, `plan`, `billingCycle`, `trialEndsAt`, `currentPeriodEnd`, `expiredAt`, `provider`, `providerRef`, `createdAt`, `updatedAt`) e `db.trialHistory` (`emailHash`, `usedAt`); enums `SubscriptionStatus`, `PaidPlan`, `BillingCycle`.
 
-- [ ] **Step 1: Teste das variáveis novas**
+- [x] **Step 1: Teste das variáveis novas**
 
 Em `apps/api/src/config/env.test.ts`, dentro do `describe('loadConfig')`:
 
@@ -95,11 +95,11 @@ Em `apps/api/src/config/env.test.ts`, dentro do `describe('loadConfig')`:
   });
 ```
 
-- [ ] **Step 2: Ver falhar**
+- [x] **Step 2: Ver falhar**
 
 Run (em `apps/api`): `npx vitest run src/config/env.test.ts -t "planos"` — Expected: FAIL (`BILLING_ENFORCED` é `undefined`).
 
-- [ ] **Step 3: Implementar no `envSchema`**
+- [x] **Step 3: Implementar no `envSchema`**
 
 Logo depois de `AI_ALLOWED_EMAILS` em `apps/api/src/config/env.ts`:
 
@@ -126,7 +126,7 @@ COURTESY_EMAILS=
 
 Run: `npx vitest run src/config/env.test.ts` — Expected: PASS.
 
-- [ ] **Step 4: Schema do Prisma**
+- [x] **Step 4: Schema do Prisma**
 
 Em `apps/api/prisma/schema.prisma`, depois do `enum AssetKind`:
 
@@ -189,7 +189,7 @@ model TrialHistory {
 }
 ```
 
-- [ ] **Step 5: Migration**
+- [x] **Step 5: Migration**
 
 Gerar a base e trocar o conteúdo pelo SQL abaixo (o nome da pasta fica `20261202120000_planos_e_acesso`; renomeie a pasta gerada se o carimbo for outro):
 
@@ -270,12 +270,12 @@ Em `apps/api/test/helpers/db.ts`, acrescente `"trial_history"` à lista do `TRUN
     'TRUNCATE "transactions", "loans", "bank_rates", "budgets", "goal_contributions", "goals", "recurrence_skips", "recurrences", "categories", "accounts", "profiles", "deleted_users", "trial_history" CASCADE',
 ```
 
-- [ ] **Step 6: Aplicar no banco local e rodar a suíte inteira com a chave desligada**
+- [x] **Step 6: Aplicar no banco local e rodar a suíte inteira com a chave desligada**
 
 Run (em `apps/api`): `npx prisma migrate dev` (aplica no `fincontrol_dev` e gera o client) e depois `npm test -w @fincontrol/api` na raiz.
 Expected: tudo passa, sem mudar nenhum teste existente (critério 3; o teste do `env` novo também).
 
-- [ ] **Step 7: Testar a migration contra a estrutura de produção (critério 8)**
+- [x] **Step 7: Testar a migration contra a estrutura de produção (critério 8)**
 
 Num Postgres 17 descartável (porta 55432; nunca o 5435), com a **estrutura** de produção e dados fictícios. O dump é só de esquema (`--schema-only`): nenhum dado de produção sai do Supabase. A URL vem do arquivo de segredos sem aparecer na tela.
 
@@ -316,7 +316,7 @@ docker stop sp24-mig
 
 Expected: duas linhas `...|trial|t` (Ana e Bia; a demo fica de fora), e os dois hashes do `trial_history` iguais aos dois do Node. Se a tabela `profiles` de produção tiver outra coluna obrigatória sem padrão, inclua-a no `INSERT` fictício (é a estrutura real mandando, não um erro da migration).
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add apps/api/src/config apps/api/.env.example apps/api/prisma apps/api/test/helpers/db.ts
