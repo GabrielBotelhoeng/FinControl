@@ -1,8 +1,10 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Route, Routes } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../../app/app-shell';
+import DashboardPage from '../dashboard/dashboard-page';
 import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
 import { renderApp } from '../../test/render';
 import { formatDayMonth } from './blocked-screen';
@@ -52,6 +54,20 @@ describe('faixa do teste e bloqueio (sub-projeto 24)', () => {
     state = BLOCKED;
     await queryClient.invalidateQueries({ queryKey: ['subscription'] });
     expect(await screen.findByRole('heading', { name: 'Sua assinatura terminou' })).toBeInTheDocument();
+  });
+
+  it('E-004: bloqueada, nenhuma consulta do app sai antes da tela de bloqueio (só a da assinatura)', async () => {
+    const api = fakeApi({ 'GET /me/subscription': BLOCKED });
+    renderApp(
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route index element={<DashboardPage />} />
+        </Route>
+      </Routes>,
+      { api },
+    );
+    expect(await screen.findByRole('heading', { name: 'Sua assinatura terminou' })).toBeInTheDocument();
+    expect(api.get.mock.calls.map(([path]) => path)).toEqual(['/me/subscription']);
   });
 
   it('data no fuso de São Paulo', () => {

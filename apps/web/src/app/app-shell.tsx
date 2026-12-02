@@ -97,7 +97,17 @@ export function AppShell() {
     setNewTransaction(false);
   }
 
-  const subscription = useSubscription().data;
+  const subscriptionQuery = useSubscription();
+  const subscription = subscriptionQuery.data;
+  // E-004: nada do app monta (nem as consultas dele) antes de saber se a conta está bloqueada. Com erro, segue: a API
+  // continua barrando.
+  if (subscriptionQuery.isPending) {
+    return (
+      <main aria-busy="true" className="mx-auto w-full max-w-6xl px-5 py-8 md:px-10">
+        <ListSkeleton />
+      </main>
+    );
+  }
   if (subscription?.plan === 'blocked') {
     // Bloqueada (P4): só a tela de bloqueio e a de planos, sem o menu do app.
     if (pathname === '/planos') {

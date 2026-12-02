@@ -1,8 +1,8 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../lib/api-client';
-import { fakeApi } from '../../test/fakes';
+import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
 import { renderApp } from '../../test/render';
 import DashboardPage from './dashboard-page';
 
@@ -32,6 +32,15 @@ const routes = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('DashboardPage', () => {
+  it('E-004 (sub-projeto 24): no Essencial, o painel não busca a configuração do assistente', async () => {
+    const api = fakeApi(routes({ 'GET /me/subscription': { ...PRO_SUBSCRIPTION, status: 'active', plan: 'essential', enforced: true } }));
+    renderApp(<DashboardPage />, { api });
+    await screen.findByLabelText('Saldo total');
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/me/subscription'));
+    expect(api.get).not.toHaveBeenCalledWith('/assistant/config');
+    expect(screen.queryByRole('link', { name: 'Perguntar ao assistente' })).not.toBeInTheDocument();
+  });
+
   it('A12: o atalho do assistente aparece só para quem pode usar', async () => {
     const { unmount } = renderApp(<DashboardPage />, { api: fakeApi(routes()) });
     await screen.findByLabelText('Saldo total');

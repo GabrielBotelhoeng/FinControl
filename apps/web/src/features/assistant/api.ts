@@ -3,14 +3,25 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ApiError } from '../../lib/api-client';
 import { useApi } from '../../lib/api-context';
+import { useSubscription } from '../subscription/api';
 
 export { validConversation } from './storage';
 
 const KEY = ['assistant', 'config'];
 
+/**
+ * O assistente é do Pro (sub-projeto 24, E-004): a configuração só é buscada depois de saber o plano, e nunca no
+ * Essencial nem com a conta bloqueada (a API responderia 402). Se a assinatura não carregar, busca (a API decide).
+ */
 export function useAssistantConfig() {
   const api = useApi();
-  return useQuery({ queryKey: KEY, queryFn: () => api.get<AssistantConfigDTO>('/assistant/config') });
+  const subscription = useSubscription();
+  const plan = subscription.data?.plan;
+  return useQuery({
+    queryKey: KEY,
+    queryFn: () => api.get<AssistantConfigDTO>('/assistant/config'),
+    enabled: !subscription.isPending && plan !== 'essential' && plan !== 'blocked',
+  });
 }
 
 export function useConsent() {
