@@ -2828,7 +2828,7 @@ git commit -m "feat(site): planos Essencial e Pro com 7 dias grátis do Pro, sem
 **Files:**
 - Modify: `docs/HANDOFF.md`
 
-- [ ] **Step 1: Registrar o sub-projeto**
+- [x] **Step 1: Registrar o sub-projeto**
 
 No topo de `docs/HANDOFF.md`, no mesmo formato das seções dos sub-projetos anteriores, uma seção "Sub-projeto 24 — Planos e acesso" com:
 - o que entrou (assinatura, plano efetivo, 402, rotina diária, porta `Notifier`, comando de lançamento, exportação dos dados, telas, site) e os arquivos principais;
@@ -2838,11 +2838,11 @@ No topo de `docs/HANDOFF.md`, no mesmo formato das seções dos sub-projetos ant
 - **para o sub-projeto D**: rodar `scripts/launch-billing.ts` em dry-run, conferir os números, rodar com `--apply`, e só então ligar `BILLING_ENFORCED=true`;
 - o que o site passa a dizer (preços e "7 dias grátis do Pro") enquanto a cobrança ainda não existe.
 
-- [ ] **Step 2: Verificação final**
+- [x] **Step 2: Verificação final**
 
 Run (raiz): `npm run lint && npm run typecheck && npm test && npm run test:e2e` — Expected: tudo verde. Cole os totais no HANDOFF.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add docs/HANDOFF.md
