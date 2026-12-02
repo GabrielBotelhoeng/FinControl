@@ -93,7 +93,12 @@ export function createReportsService(deps: ReportsServiceDeps) {
     return repo.csvRows(userId, startOfMonth(from), endOfMonth(to));
   }
 
-  async function build(userId: string, from: YearMonth, to: YearMonth): Promise<ReportDTO> {
+  /**
+   * `opts.debts` falso (fora do Pro, sub-projeto 24, P2 e P6): a evolução das dívidas (empréstimos e credores) vem vazia,
+   * sem nem ler as dívidas. Vazia, e não ausente, para a web do Essencial continuar lendo o relatório sem mudança.
+   */
+  async function build(userId: string, from: YearMonth, to: YearMonth, opts: { debts?: boolean } = {}): Promise<ReportDTO> {
+    const withDebts = opts.debts ?? true;
     const period = checkPeriod(from, to);
     const range: [string, string] = [startOfMonth(from), endOfMonth(to)];
     const previousRange: [string, string] = [startOfMonth(period.previousFrom), endOfMonth(period.previousTo)];
@@ -106,7 +111,7 @@ export function createReportsService(deps: ReportsServiceDeps) {
       categoryRows(userId, 'income', range, previousRange, parents),
       repo.monthTotals(userId, startOfMonth(series[0]!), endOfMonth(to)),
       repo.monthTotals(userId, ...previousRange),
-      deps.debts.load(userId),
+      withDebts ? deps.debts.load(userId) : null,
       repo.topExpenses(userId, ...range, TOP_EXPENSES),
       repo.balances(userId, balanceDate),
       repo.totalsByTag(userId, ...range),
@@ -145,7 +150,7 @@ export function createReportsService(deps: ReportsServiceDeps) {
         const t = monthTotals.get(month) ?? { income: 0, expense: 0 };
         return { month, income: t.income, expense: t.expense, net: t.income - t.expense };
       }),
-      debts: series.map((month) => ({ month, ...debtsAt(debtSources, endOfMonth(month)) })),
+      debts: debtSources ? series.map((month) => ({ month, ...debtsAt(debtSources, endOfMonth(month)) })) : [],
       topExpenses,
       balances: { date: balanceDate, items: balances, total: balances.reduce((s, b) => s + b.balance, 0) },
     };

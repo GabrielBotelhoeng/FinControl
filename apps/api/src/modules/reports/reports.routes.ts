@@ -1,6 +1,6 @@
 import { reportQuerySchema } from '@fincontrol/shared';
 import { Router, type Response } from 'express';
-import { requirePro } from '../../http/access';
+import { planOf, requirePro } from '../../http/access';
 import { userIdOf } from '../../http/auth';
 import { parse } from '../../http/validate';
 import { periodSlug, transactionsCsv } from './reports.csv';
@@ -15,7 +15,7 @@ export function reportsRouter(service: ReportsService): Router {
   const r = Router();
   r.get('/', async (req, res) => {
     const { from, to } = parse(reportQuerySchema, req.query);
-    res.json(await service.build(userIdOf(res), from, to));
+    res.json(await service.build(userIdOf(res), from, to, { debts: planOf(res) === 'pro' }));
   });
   r.get('/export.csv', async (req, res) => {
     const { from, to } = parse(reportQuerySchema, req.query);

@@ -93,3 +93,46 @@ describe('BILLING_ENFORCED desligada (critério 3)', () => {
     expect((await request(off).get('/api/v1/dashboard/summary').set(essential.auth)).body).toHaveProperty('netWorth');
   });
 });
+
+describe('relatórios na tela sem a evolução das dívidas fora do Pro (P2, P6)', () => {
+  beforeEach(resetDb);
+
+  const REPORT = '/api/v1/reports?from=2026-09&to=2026-11';
+
+  /** Conta com uma dívida com credor (criada enquanto é Pro), depois levada ao estado pedido. */
+  async function withDebt(app: Express, state: State): Promise<TestUser> {
+    const user = await newUser({ email: `relatorio-${state}-${crypto.randomUUID()}@fincontrol.dev` });
+    await request(app)
+      .post('/api/v1/debts')
+      .set(user.auth)
+      .send({ name: 'Crediário', creditor: 'Loja de Móveis', kind: 'store', originalAmount: 100000, since: '2026-03-10', currentAmount: 130000 })
+      .expect(201);
+    const data = {
+      essential: { status: 'active', plan: 'essential', billingCycle: 'monthly', currentPeriodEnd: later },
+      pro: { status: 'active', plan: 'pro', billingCycle: 'yearly', currentPeriodEnd: later },
+    } as const;
+    if (state === 'essential' || state === 'pro') await testDb.subscription.update({ where: { userId: user.id }, data: data[state] });
+    return user;
+  }
+
+  it('Essencial: o relatório na tela não traz a evolução das dívidas', async () => {
+    const user = await withDebt(enforced, 'essential');
+    const res = await request(enforced).get(REPORT).set(user.auth).expect(200);
+    expect(res.body.debts).toEqual([]);
+    expect(res.body.monthly.length).toBeGreaterThan(0);
+  });
+
+  it.each(['pro', 'trial'] as const)('%s: o relatório traz a evolução das dívidas', async (state) => {
+    const user = await withDebt(enforced, state);
+    const res = await request(enforced).get(REPORT).set(user.auth).expect(200);
+    expect(res.body.debts).toHaveLength(res.body.monthly.length);
+    expect(res.body.debts.at(-1).others).toBe(130000);
+  });
+
+  it('chave desligada: igual a hoje, mesmo com a linha no Essencial', async () => {
+    const user = await withDebt(off, 'essential');
+    const res = await request(off).get(REPORT).set(user.auth).expect(200);
+    expect(res.body.debts).toHaveLength(res.body.monthly.length);
+    expect(res.body.debts.at(-1).others).toBe(130000);
+  });
+});
