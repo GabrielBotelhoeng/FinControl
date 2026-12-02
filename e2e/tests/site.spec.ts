@@ -222,11 +222,11 @@ for (const width of [360, 1440]) {
     for (const f of frames) {
       expect(f.even, f.kind).toBe(true);
       if (f.kind === 'phone') {
-        expect(f.radius).toBeCloseTo(0.125, 2);
+        expect(f.radius).toBeCloseTo(0.165, 2);
         expect(f.border).toBeCloseTo(0.03, 2);
         expect(f.island).toBeCloseTo(0.286, 2);
       } else {
-        expect(f.radius).toBeCloseTo(0.065, 2);
+        expect(f.radius).toBeCloseTo(0.09, 2);
         expect(f.border).toBeCloseTo(0.048, 2);
       }
     }
