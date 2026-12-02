@@ -38,16 +38,17 @@ export function createProfileService(deps: { repo: ProfileRepository; provisione
       }
     },
     /**
-     * Exclusão sem ninguém olhando (rotina diária das assinaturas, sub-projeto 24): o Auth primeiro, depois os dados.
-     * Se o Auth falha, nada foi apagado e a linha `expired` da assinatura continua lá: a próxima rotina tenta de novo.
-     * Se os dados falham depois do Auth, também: na volta, o Auth responde 404 (tratado como sucesso) e os dados saem.
-     * Assim o login nunca fica para trás sem ninguém para encontrá-lo (LGPD, CodeRabbit PR #48). Tudo sob a trava do
-     * perfil e só se `stillDue` ainda confirmar: uma conta que virou cortesia no meio não é apagada. Devolve se apagou.
+     * Exclusão sem ninguém olhando (rotina diária das assinaturas, sub-projeto 24), em três passos (CodeRabbit PR #48):
+     * A) sob a trava do perfil, confere `stillDue` e lembra o id num commit próprio: daí em diante nenhuma requisição
+     *    da conta passa (401) e ela não vira cortesia; B) o Auth (404 = sucesso); C) os dados. Se B ou C falham, a
+     *    assinatura continua `expired` e a próxima rotina retoma do A, que é idempotente. Devolve se apagou.
      */
     async deleteAccountAuthFirstIf(userId: string, stillDue: (tx: DbClient) => Promise<boolean>): Promise<boolean> {
-      const deleted = await deps.repo.deleteIf(userId, stillDue, () => deps.authAdmin.deleteUser(userId));
-      if (deleted) deps.provisioner.forget(userId);
-      return deleted;
+      if (!(await deps.repo.markDeletedIf(userId, stillDue))) return false;
+      await deps.authAdmin.deleteUser(userId);
+      await deps.repo.delete(userId);
+      deps.provisioner.forget(userId);
+      return true;
     },
   };
 }

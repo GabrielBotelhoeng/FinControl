@@ -1,5 +1,6 @@
 import type { EffectivePlan, SubscriptionDTO } from '@fincontrol/shared';
 import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import { UnauthorizedError } from '../../http/errors';
 import type { Logger } from '../../infra/logger';
 import type { Notifier } from '../../infra/notifier';
 import type { AuthClaims } from '../../infra/token-verifier';
@@ -35,6 +36,9 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
       else await deps.repo.ensureLegacy(claims.userId, claims.email, now);
       sub = await deps.repo.find(claims.userId);
     }
+    // Passo A da exclusão da rotina já rodou: o perfil ainda existe, então o provisionamento deixa passar; aqui não
+    // (só contas `expired` pagam a consulta a mais). O `requireActive` chama isto em toda rota autenticada.
+    if (sub?.status === 'expired' && (await deps.repo.isRemembered(claims.userId))) throw new UnauthorizedError();
     const email = claims.email?.trim().toLowerCase() || null;
     if (!sub || !email) return sub;
     const listed = deps.courtesyEmails.includes(email);

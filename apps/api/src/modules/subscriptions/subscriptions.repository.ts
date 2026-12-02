@@ -69,6 +69,8 @@ export function createSubscriptionsRepository(db: Db) {
     async setCourtesy(userId: string, from: SubscriptionStatus): Promise<boolean> {
       return db.$transaction(async (tx) => {
         await lockProfile(tx, userId);
+        // Conta já lembrada pela rotina (passo A da exclusão) não volta como cortesia.
+        if (await tx.deletedUser.findUnique({ where: { id: userId }, select: { id: true } })) return false;
         const { count } = await tx.subscription.updateMany({ where: { userId, status: from }, data: { status: 'courtesy', ...NO_DATES } });
         return count === 1;
       });
@@ -80,6 +82,7 @@ export function createSubscriptionsRepository(db: Db) {
     async leaveCourtesy(userId: string, email: string, trialEndsAt: Date, now: Date): Promise<void> {
       await db.$transaction(async (tx) => {
         await lockProfile(tx, userId);
+        if (await tx.deletedUser.findUnique({ where: { id: userId }, select: { id: true } })) return;
         await tx.trialHistory.createMany({ data: [{ emailHash: emailHash(email), usedAt: now }], skipDuplicates: true });
         await tx.subscription.updateMany({ where: { userId, status: 'courtesy' }, data: { status: 'trial', ...NO_DATES, trialEndsAt } });
       });
@@ -94,6 +97,10 @@ export function createSubscriptionsRepository(db: Db) {
         WHERE ("status" = 'trial' AND "trial_ends_at" <= ${now})
            OR ("status" = 'active' AND "current_period_end" <= ${now})
         RETURNING "user_id"::text AS "userId", "expired_at" AS "expiredAt"`;
+    },
+    /** A conta já está lembrada como excluída (passo A da exclusão da rotina, ou a exclusão pedida pela pessoa)? */
+    async isRemembered(userId: string): Promise<boolean> {
+      return (await db.deletedUser.count({ where: { id: userId } })) > 0;
     },
     /** Releitura dentro da transação da exclusão: ainda `expired` e com a carência vencida antes de `cutoff`? */
     async stillExpiredBefore(tx: DbClient, userId: string, cutoff: Date): Promise<boolean> {

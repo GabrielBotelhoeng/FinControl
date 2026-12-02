@@ -27,22 +27,17 @@ export function createProfileRepository(db: Db) {
       });
     },
     /**
-     * Exclusão da rotina das assinaturas (sub-projeto 24): sob a mesma trava da criação, da exclusão e da cortesia,
-     * confere de novo com `stillDue` e só então roda `beforeDelete` (o Auth) e apaga, lembrando o id. Devolve se apagou.
+     * Passo A da exclusão da rotina das assinaturas (sub-projeto 24): sob a mesma trava da criação, da exclusão e da
+     * cortesia, confere de novo com `stillDue` e, se ainda vale, lembra o id (`deleted_users`) num commit próprio, antes
+     * do Auth e dos dados. Idempotente. Devolve se a conta segue para a exclusão.
      */
-    async deleteIf(userId: string, stillDue: (tx: DbClient) => Promise<boolean>, beforeDelete: () => Promise<void>): Promise<boolean> {
-      // O Auth é uma chamada de rede dentro da transação: mais folga que os 5 s padrão do Prisma.
-      return db.$transaction(
-        async (tx) => {
-          await lockProfile(tx, userId);
-          if (!(await stillDue(tx))) return false;
-          await beforeDelete();
-          await tx.deletedUser.createMany({ data: [{ id: userId }], skipDuplicates: true });
-          await tx.profile.deleteMany({ where: { id: userId } });
-          return true;
-        },
-        { maxWait: 10_000, timeout: 30_000 },
-      );
+    async markDeletedIf(userId: string, stillDue: (tx: DbClient) => Promise<boolean>): Promise<boolean> {
+      return db.$transaction(async (tx) => {
+        await lockProfile(tx, userId);
+        if (!(await stillDue(tx))) return false;
+        await tx.deletedUser.createMany({ data: [{ id: userId }], skipDuplicates: true });
+        return true;
+      });
     },
     /** Desfaz a marca de `delete` quando a exclusão no Auth falha: a pessoa ainda existe e precisa poder voltar. */
     async forgetDeleted(userId: string) {

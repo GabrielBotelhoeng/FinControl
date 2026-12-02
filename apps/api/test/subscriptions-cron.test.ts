@@ -146,3 +146,67 @@ describe('corrida entre a cortesia e a exclusão (CodeRabbit PR #48)', () => {
   });
 });
 
+describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3ª rodada)', () => {
+  beforeEach(resetDb);
+
+  type Overrides = { failDataOnce?: boolean; failAuthFor?: Set<string>; deleteBatch?: number };
+
+  /** A rotina real, com falhas injetadas: nos dados (passo C) uma vez, ou no Auth para certas contas, sempre. */
+  function routineWith(o: Overrides = {}) {
+    const deletedInAuth: string[] = [];
+    const authAdmin = {
+      deleted: deletedInAuth,
+      async deleteUser(userId: string) {
+        if (o.failAuthFor?.has(userId)) throw new Error('Supabase Auth indisponível');
+        deletedInAuth.push(userId);
+      },
+    };
+    const realProfileRepo = createProfileRepository(testDb);
+    let failData = o.failDataOnce ?? false;
+    const profileRepo = {
+      ...realProfileRepo,
+      async delete(userId: string, remember?: boolean) {
+        if (failData) {
+          failData = false;
+          throw new Error('banco indisponível no meio da exclusão');
+        }
+        return realProfileRepo.delete(userId, remember);
+      },
+    };
+    const clock = () => FIXED_NOW;
+    const profile = createProfileService({ repo: profileRepo, provisioner: createProvisioner(testDb, { clock, courtesyEmails: [] }), authAdmin });
+    const real = createSubscriptionsRepository(testDb);
+    const service = createSubscriptionsService({
+      repo: real, profile, notifier: silentNotifier, clock, enforced: true, courtesyEmails: [], logger: createLogger('silent'),
+      ...(o.deleteBatch ? { deleteBatch: o.deleteBatch } : {}),
+    });
+    return { service, authAdmin, real };
+  }
+
+  async function expiredUser() {
+    const user = await newUser({ email: `tres-passos-${crypto.randomUUID()}@fincontrol.dev` });
+    await request(on.app).get('/api/v1/me').set(user.auth).expect(200);
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: ago(40) } });
+    return user;
+  }
+
+  it('os dados falham depois do Auth: a conta fica lembrada, o token dela dá 401, não vira cortesia, e a rodada seguinte termina', async () => {
+    const user = await expiredUser();
+    const first = routineWith({ failDataOnce: true });
+    expect(await first.service.runDaily()).toMatchObject({ deleted: 0, failed: 1 });
+    expect(first.authAdmin.deleted).toEqual([user.id]);
+    expect(await testDb.deletedUser.findUnique({ where: { id: user.id } })).not.toBeNull();
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).not.toBeNull();
+
+    // Lembrada: nenhuma requisição passa, nem a da assinatura (que é onde a cortesia seria gravada).
+    expect((await request(on.app).get('/api/v1/me/subscription').set(user.auth)).status).toBe(401);
+    expect((await request(on.app).get('/api/v1/accounts').set(user.auth)).status).toBe(401);
+    expect(await first.real.setCourtesy(user.id, 'expired')).toBe(false);
+    expect(await testDb.subscription.findUnique({ where: { userId: user.id } })).toMatchObject({ status: 'expired' });
+
+    const second = routineWith();
+    expect(await second.service.runDaily()).toMatchObject({ deleted: 1, failed: 0 });
+    expect(second.authAdmin.deleted).toEqual([user.id]);
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+});
