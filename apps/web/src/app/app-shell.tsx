@@ -1,16 +1,21 @@
 import { LayoutGrid, Lock, Plus, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { Button } from '../components/ui/button';
 import { Dialog } from '../components/ui/dialog';
 import { IconTile } from '../components/ui/icon-tile';
 import { Logo } from '../components/ui/logo';
+import { ListSkeleton } from '../components/ui/states';
 import { useAuth } from '../features/auth/auth-context';
 import { cn } from '../lib/cn';
 import { NotificationBell } from '../features/notifications/bell';
-import { useProLocked } from '../features/subscription/api';
+import { useProLocked, useSubscription } from '../features/subscription/api';
+import { BlockedScreen } from '../features/subscription/blocked-screen';
+import { TrialBanner } from '../features/subscription/trial-banner';
 import { TransactionForm } from '../features/transactions/transaction-form';
 import { BAR_ITEMS, isInMore, MORE_ITEMS, NAV_ITEMS } from './nav';
+
+const PlansPage = lazy(() => import('../features/subscription/plans-page'));
 
 function DemoBadge() {
   const { signOut } = useAuth();
@@ -92,6 +97,25 @@ export function AppShell() {
     setNewTransaction(false);
   }
 
+  const subscription = useSubscription().data;
+  if (subscription?.plan === 'blocked') {
+    // Bloqueada (P4): só a tela de bloqueio e a de planos, sem o menu do app.
+    if (pathname === '/planos') {
+      return (
+        <main className="mx-auto w-full max-w-4xl px-5 py-8 md:px-10">
+          <Suspense fallback={<ListSkeleton />}>
+            <PlansPage />
+          </Suspense>
+          <Link to="/" className="mt-6 inline-block font-semibold underline underline-offset-2">
+            Voltar
+          </Link>
+        </main>
+      );
+    }
+    return <BlockedScreen subscription={subscription} />;
+  }
+  const trialDays = subscription?.enforced && subscription.status === 'trial' ? subscription.trialDaysLeft : null;
+
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[248px_minmax(0,1fr)]">
       <aside className="sticky top-0 hidden h-dvh flex-col gap-10 overflow-y-auto border-r border-border px-5 py-7 md:flex">
@@ -126,6 +150,11 @@ export function AppShell() {
           {isDemo && (
             <div className="order-last w-full sm:order-none sm:ml-auto sm:w-auto">
               <DemoBadge />
+            </div>
+          )}
+          {trialDays != null && (
+            <div className="order-last w-full sm:order-none sm:w-auto">
+              <TrialBanner days={trialDays} />
             </div>
           )}
           <div className={cn('ml-auto', isDemo && 'sm:ml-0')}>

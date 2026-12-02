@@ -2212,7 +2212,7 @@ git commit -m "feat(web): cadeado do Pro no menu e nos relatórios, prévia com 
 - Consumes: `useSubscription` (Task 8), `PlansPage` (Task 9), `DeleteAccountDialog` (`features/profile/delete-account-dialog.tsx`), `saveFile` (`features/reports/api.ts`), `GET /me/export` (Task 4).
 - Produces: `<TrialBanner days={number} />`, `<BlockedScreen subscription={SubscriptionDTO} />`, `formatDayMonth(iso: string): string`.
 
-- [ ] **Step 1: Testes**
+- [x] **Step 1: Testes**
 
 `apps/web/src/features/subscription/blocked.test.tsx`:
 
@@ -2278,7 +2278,7 @@ describe('faixa do teste e bloqueio (sub-projeto 24)', () => {
 
 Run (em `apps/web`): `npx vitest run src/features/subscription/blocked.test.tsx` — Expected: FAIL.
 
-- [ ] **Step 2: Faixa**
+- [x] **Step 2: Faixa**
 
 `apps/web/src/features/subscription/trial-banner.tsx`:
 
@@ -2300,7 +2300,7 @@ export function TrialBanner({ days }: { days: number }) {
 }
 ```
 
-- [ ] **Step 3: Tela de bloqueio**
+- [x] **Step 3: Tela de bloqueio**
 
 `apps/web/src/features/subscription/blocked-screen.tsx`:
 
@@ -2385,7 +2385,7 @@ export function BlockedScreen({ subscription }: { subscription: SubscriptionDTO 
 
 (Confira se o `Button` tem as variantes `secondary`, `danger` e `ghost` em `components/ui/button.tsx`; a tela de perfil já usa `danger` e `ghost`. Confira também se `todayInSaoPaulo` aceita ser chamado sem argumento, como em `reports-page.tsx`.)
 
-- [ ] **Step 4: Ligar no `AppShell`**
+- [x] **Step 4: Ligar no `AppShell`**
 
 Em `apps/web/src/app/app-shell.tsx`, junte `lazy` e `Suspense` ao import de `react` e importe:
 
@@ -2431,11 +2431,11 @@ e no `<header>`, logo antes do `<div className={cn('ml-auto', ...)}>` do sino:
           )}
 ```
 
-- [ ] **Step 5: Ver passar**
+- [x] **Step 5: Ver passar**
 
 Run (em `apps/web`): `npx vitest run src/features/subscription src/app` — Expected: PASS. Depois `npm test -w @fincontrol/web`, `npm run lint`, `npm run typecheck` na raiz.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add apps/web/src
