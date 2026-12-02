@@ -6,6 +6,7 @@ import { AppShell } from '../../app/app-shell';
 import { formatBRL } from '../../lib/format';
 import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
 import { renderApp } from '../../test/render';
+import { APP_PLANS, yearlyPerMonthCents } from './app-plans';
 import PlansPage from './plans-page';
 import { ProOnly } from './pro-only';
 import { PRO_COPY } from './upgrade-preview';
@@ -68,6 +69,15 @@ describe('cadeado do Pro (sub-projeto 24, P7)', () => {
 });
 
 describe('tela de planos (sub-projeto 24, P1)', () => {
+  it('o anual por mês arredonda para cima, para nunca anunciar mais barato do que é (10990 → 916, 19990 → 1666)', async () => {
+    expect(yearlyPerMonthCents({ ...APP_PLANS[0]!, yearlyCents: 10990 })).toBe(916);
+    expect(yearlyPerMonthCents({ ...APP_PLANS[1]!, yearlyCents: 19990 })).toBe(1666);
+    renderApp(<PlansPage />);
+    const essential = await screen.findByRole('listitem', { name: 'Essencial' });
+    expect(norm(essential.textContent)).toContain(norm(`(${formatBRL(916)} por mês)`));
+    expect(norm(screen.getByRole('listitem', { name: 'Pro' }).textContent)).toContain(norm(`(${formatBRL(1666)} por mês)`));
+  });
+
   it('mostra Essencial e Pro com os preços de P1, sem plano grátis, e a contagem do teste', async () => {
     renderApp(<PlansPage />, {
       api: fakeApi({ 'GET /me/subscription': { ...PRO_SUBSCRIPTION, status: 'trial', plan: 'pro', trialDaysLeft: 3, enforced: true } }),

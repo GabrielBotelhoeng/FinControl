@@ -39,5 +39,5 @@ export const APP_PLANS: AppPlan[] = [
   },
 ];
 
-/** Quanto o anual sai por mês (arredondado para baixo, para nunca anunciar mais barato do que é). */
-export const yearlyPerMonthCents = (plan: AppPlan) => Math.floor(plan.yearlyCents / 12);
+/** Quanto o anual sai por mês, arredondado para cima, para nunca anunciar mais barato do que é (R$ 109,90 → R$ 9,16). */
+export const yearlyPerMonthCents = (plan: AppPlan) => Math.ceil(plan.yearlyCents / 12);
