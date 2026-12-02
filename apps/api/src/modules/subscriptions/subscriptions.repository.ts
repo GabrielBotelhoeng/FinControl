@@ -45,9 +45,14 @@ export function createSubscriptionsRepository(db: Db) {
     find(userId: string): Promise<SubscriptionState | null> {
       return db.subscription.findUnique({ where: { userId }, select: SELECT });
     },
+    /** Conta real sem linha com a chave ligada (ex.: demo convertida no mesmo id): a mesma regra da conta nova. */
+    async createInitial(claims: Pick<AuthClaims, 'userId' | 'email' | 'isAnonymous'>, opts: { now: Date; courtesyEmails: readonly string[] }): Promise<void> {
+      await db.$transaction((tx) => createInitialSubscription(tx, claims, opts));
+    },
     /**
-     * Conta criada antes deste sub-projeto e sem linha (entre a migration e o deploy): mesmo tratamento do
-     * preenchimento da migration (P12), teste "a partir do lançamento" e o e-mail no histórico (P9).
+     * Conta criada antes deste sub-projeto e sem linha, com a chave desligada (entre a migration e o lançamento): mesmo
+     * tratamento do preenchimento da migration (P12), teste "a partir do lançamento" e o e-mail no histórico (P9).
+     * Depois do lançamento isso seria Pro sem fim; por isso só vale com a chave desligada.
      */
     async ensureLegacy(userId: string, email: string | null, now: Date): Promise<void> {
       const normalized = normalize(email);

@@ -22,13 +22,17 @@ export type Access = { plan: EffectivePlan; deleteAt: Date | null };
 const DELETE_BATCH = 50;
 
 export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
-  /** A linha da conta, criada se faltar (P12) e alinhada com a lista de cortesia (P8). `null` = demo (P10). */
+  /**
+   * A linha da conta, criada se faltar, e alinhada com a lista de cortesia (P8). `null` = demo (P10). Sem linha: com a
+   * chave ligada, a regra da conta nova (P3, P8, P9); desligada, o teste "a partir do lançamento" (P12).
+   */
   async function load(claims: AuthClaims): Promise<SubscriptionState | null> {
     if (claims.isAnonymous) return null;
     const now = deps.clock();
     let sub = await deps.repo.find(claims.userId);
     if (!sub) {
-      await deps.repo.ensureLegacy(claims.userId, claims.email, now);
+      if (deps.enforced) await deps.repo.createInitial(claims, { now, courtesyEmails: deps.courtesyEmails });
+      else await deps.repo.ensureLegacy(claims.userId, claims.email, now);
       sub = await deps.repo.find(claims.userId);
     }
     const email = claims.email?.trim().toLowerCase() || null;

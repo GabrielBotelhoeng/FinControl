@@ -86,12 +86,43 @@ describe('GET /me/subscription', () => {
     expect(res.body).toMatchObject({ status: 'courtesy', plan: 'pro' });
   });
 
-  it('conta antiga sem linha ganha o teste "a partir do lançamento" (P12)', async () => {
-    const user = await newUser({ email: 'antiga@fincontrol.dev' });
-    await request(app).get('/api/v1/me').set(user.auth).expect(200);
-    await testDb.subscription.delete({ where: { userId: user.id } });
+  // Perfil real sem linha de assinatura e sem histórico: criado antes deste sub-projeto (ou demo convertida no mesmo id).
+  async function profileWithoutSubscription(email: string) {
+    const user = await newUser({ email });
+    await testDb.profile.create({ data: { id: user.id, name: 'Antiga' } });
+    return user;
+  }
+
+  it('chave desligada: conta sem linha ganha o teste "a partir do lançamento" (P12)', async () => {
+    const off = buildTestApp({ config: { ...config, BILLING_ENFORCED: false } }).app;
+    const user = await profileWithoutSubscription('antiga@fincontrol.dev');
+    await request(off).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'trial', trialEndsAt: null });
+  });
+
+  it('chave ligada: conta sem linha segue a regra da conta nova, 7 dias de teste (revisão do Orquestrador)', async () => {
+    const user = await profileWithoutSubscription('sem-linha@fincontrol.dev');
     const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
-    expect(res.body).toMatchObject({ status: 'trial', plan: 'pro', trialEndsAt: null, trialDaysLeft: null });
+    expect(res.body).toMatchObject({ status: 'trial', plan: 'pro', trialDaysLeft: 7 });
+    expect(await row(user.id)).toMatchObject({ status: 'trial', trialEndsAt: new Date(FIXED_NOW.getTime() + 7 * DAY_MS) });
+  });
+
+  it('chave ligada: conta sem linha cujo e-mail já testou nasce bloqueada (P9)', async () => {
+    await testDb.trialHistory.create({ data: { emailHash: emailHash('ja-testou@fincontrol.dev') } });
+    const user = await profileWithoutSubscription('ja-testou@fincontrol.dev');
+    const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(res.body).toMatchObject({ plan: 'blocked' });
+    expect(await row(user.id)).toMatchObject({ status: 'expired', expiredAt: FIXED_NOW });
+  });
+
+  it('chave ligada: demo convertida em conta real no mesmo id ganha 7 dias de teste, não Pro sem fim', async () => {
+    const id = crypto.randomUUID();
+    const anonymous = { Authorization: `Bearer ${await tokenFor({ id, isAnonymous: true })}` };
+    await request(app).get('/api/v1/me').set(anonymous).expect(200);
+    expect(await row(id)).toBeNull();
+    const converted = { Authorization: `Bearer ${await tokenFor({ id, email: 'convertida@fincontrol.dev' })}` };
+    const res = await request(app).get('/api/v1/me/subscription').set(converted).expect(200);
+    expect(res.body).toMatchObject({ status: 'trial', plan: 'pro', trialDaysLeft: 7 });
   });
 
   it('entrar na lista de cortesia vira cortesia; sair dela volta a 7 dias de teste (P8)', async () => {
