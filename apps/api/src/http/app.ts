@@ -3,6 +3,7 @@ import express, { Router, type Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import { cronRouter } from '../modules/demo/cron.routes';
+import { requireActive } from './access';
 import { authOf, requireAuth } from './auth';
 import { buildContainer } from './container';
 import type { AppDeps } from './deps';
@@ -60,6 +61,8 @@ export function createApp(deps: AppDeps): Express {
     await container.provisioner.ensure(authOf(res));
     next();
   });
+  // Sub-projeto 24: plano efetivo e bloqueio (com BILLING_ENFORCED desligada, não consulta nada e libera tudo).
+  api.use(requireActive(container.subscriptions));
   registerRoutes(api, container, { rateLimitEnabled: deps.config.NODE_ENV !== 'test' });
   app.use('/api/v1', api);
 

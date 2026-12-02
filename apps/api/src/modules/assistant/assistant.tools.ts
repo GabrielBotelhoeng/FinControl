@@ -239,7 +239,8 @@ export function createAssistantTools(deps: AssistantToolsDeps) {
       contas_vencidas: summary.overdueCount,
       contas_a_pagar_no_mes: summary.pendingCount,
       // B12 do sub-projeto 11: os vendidos (valor 0) ficam de fora, como as dívidas quitadas.
-      patrimonio_liquido: reais(summary.netWorth),
+      // O assistente é do Pro (sub-projeto 24), então o painel sempre traz o patrimônio aqui.
+      ...(summary.netWorth !== undefined ? { patrimonio_liquido: reais(summary.netWorth) } : {}),
       bens: assets.filter((a) => a.value > 0).map((a) => ({ bem: a.name, tipo: ASSET_KIND_LABELS[a.kind], valor: reais(a.value) })),
     };
   }

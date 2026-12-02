@@ -4,12 +4,15 @@ export class AppError extends Error {
   readonly status: number;
   readonly title: string;
   readonly errors: FieldError[] | undefined;
+  /** Membros extras do problem+json (RFC 9457), ex.: o `code` dos 402 (sub-projeto 24). */
+  readonly extensions: Record<string, unknown> | undefined;
 
-  constructor(status: number, title: string, detail?: string, errors?: FieldError[]) {
+  constructor(status: number, title: string, detail?: string, errors?: FieldError[], extensions?: Record<string, unknown>) {
     super(detail ?? title);
     this.status = status;
     this.title = title;
     this.errors = errors;
+    this.extensions = extensions;
   }
 }
 
@@ -40,6 +43,13 @@ export class NotFoundError extends AppError {
 export class ConflictError extends AppError {
   constructor(detail: string) {
     super(409, 'Conflito', detail);
+  }
+}
+
+/** Sub-projeto 24: falta plano (`plan_required`) ou a assinatura terminou (`subscription_expired`). */
+export class PaymentRequiredError extends AppError {
+  constructor(detail: string, extensions: Record<string, unknown>) {
+    super(402, 'Assinatura necessária', detail, undefined, extensions);
   }
 }
 

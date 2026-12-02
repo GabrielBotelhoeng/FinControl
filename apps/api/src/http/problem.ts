@@ -2,11 +2,12 @@ import type { ErrorRequestHandler, RequestHandler, Response } from 'express';
 import type { Logger } from '../infra/logger';
 import { AppError } from './errors';
 
-function sendProblem(res: Response, status: number, title: string, detail: string, errors?: unknown) {
+function sendProblem(res: Response, status: number, title: string, detail: string, errors?: unknown, extensions?: Record<string, unknown>) {
   res
     .status(status)
     .type('application/problem+json')
-    .json({ type: 'about:blank', title, status, detail, ...(errors ? { errors } : {}) });
+    // As extensões vêm antes: nunca trocam os membros padrão.
+    .json({ ...(extensions ?? {}), type: 'about:blank', title, status, detail, ...(errors ? { errors } : {}) });
 }
 
 function bodyParserType(err: unknown): string | undefined {
@@ -25,7 +26,7 @@ export const tooManyRequests: RequestHandler = (_req, res) => {
 export function errorHandler(logger: Logger): ErrorRequestHandler {
   return (err, req, res, _next) => {
     if (err instanceof AppError) {
-      sendProblem(res, err.status, err.title, err.message, err.errors);
+      sendProblem(res, err.status, err.title, err.message, err.errors, err.extensions);
       return;
     }
     const parserType = bodyParserType(err);

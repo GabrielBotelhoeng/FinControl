@@ -23,6 +23,7 @@ import { pushRouter } from '../modules/push/push.routes';
 import { profileRouter } from '../modules/profile/profile.routes';
 import { subscriptionRouter } from '../modules/subscriptions/subscriptions.routes';
 import { transactionsRouter } from '../modules/transactions/transactions.routes';
+import { requirePro } from './access';
 import type { Container } from './container';
 
 export function registerRoutes(api: Router, c: Container, opts: { rateLimitEnabled: boolean }): void {
@@ -33,11 +34,11 @@ export function registerRoutes(api: Router, c: Container, opts: { rateLimitEnabl
   api.use('/transactions', transactionsRouter(c.transactions));
   api.use('/dashboard', dashboardRouter(c.dashboard));
   api.use('/cards', cardsRouter(c.cards));
-  api.use('/banks', banksRouter(c.bankRates));
-  api.use('/loans', loansRouter(c.loans));
-  api.use('/debts', debtsRouter(c.debts));
-  api.use('/assets', assetsRouter(c.assets));
-  api.use('/net-worth', netWorthRouter(c.netWorth));
+  api.use('/banks', requirePro, banksRouter(c.bankRates));
+  api.use('/loans', requirePro, loansRouter(c.loans));
+  api.use('/debts', requirePro, debtsRouter(c.debts));
+  api.use('/assets', requirePro, assetsRouter(c.assets));
+  api.use('/net-worth', requirePro, netWorthRouter(c.netWorth));
   api.use('/calendar', calendarRouter(c.calendar));
   api.use('/repeated', repeatedRouter(c.repeated));
   api.use('/onboarding', onboardingRouter(c.onboarding));
@@ -49,6 +50,6 @@ export function registerRoutes(api: Router, c: Container, opts: { rateLimitEnabl
   api.use('/reports', reportsRouter(c.reports));
   api.use('/notifications', notificationsRouter(c.notifications));
   api.use('/push', pushRouter(c.push));
-  api.use('/assistant', assistantRouter(c.assistant, opts));
+  api.use('/assistant', requirePro, assistantRouter(c.assistant, opts));
   api.use('/demo', demoRouter(c.demo, opts));
 }

@@ -41,7 +41,7 @@ export function createDashboardService(deps: DashboardServiceDeps) {
   const today = () => todayInSaoPaulo(deps.clock());
 
   return {
-    async summary(userId: string, month?: YearMonth): Promise<DashboardSummaryDTO> {
+    async summary(userId: string, month?: YearMonth, opts: { netWorth?: boolean } = {}): Promise<DashboardSummaryDTO> {
       const t = today();
       const current = monthOf(t);
       const m = month ?? current;
@@ -100,12 +100,16 @@ export function createDashboardService(deps: DashboardServiceDeps) {
         upcoming,
         budget,
         debts,
-        // B9: o mesmo número de hoje da página do patrimônio, com o crédito dos cartões pagos a mais.
-        netWorth:
-          netWorthBalance
-          + debtSources.cards.reduce((sum, c) => sum + cardCreditAt(c, t), 0)
-          + assets.reduce((sum, a) => sum + assetValueAt(a.valuations, t), 0)
-          - debts.total,
+        // B9: o mesmo número de hoje da página do patrimônio, com o crédito dos cartões pagos a mais. Só no Pro (P6).
+        ...((opts.netWorth ?? true)
+          ? {
+              netWorth:
+                netWorthBalance
+                + debtSources.cards.reduce((sum, c) => sum + cardCreditAt(c, t), 0)
+                + assets.reduce((sum, a) => sum + assetValueAt(a.valuations, t), 0)
+                - debts.total,
+            }
+          : {}),
         health: {
           savingsRate: savingsRate(now.income, now.expense),
           reserveMonths: reserve.months,

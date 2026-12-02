@@ -1057,7 +1057,7 @@ git commit -m "feat(api): resumo da assinatura em /me/subscription e exportaçã
 - Consumes: `SubscriptionsService.access`, `Access` (Task 4); `PLAN_REQUIRED`, `SUBSCRIPTION_EXPIRED` (Task 2).
 - Produces: `class PaymentRequiredError extends AppError` (`status 402`, `extensions`); `AppError.extensions`; `requireActive(service: Pick<SubscriptionsService, 'access'>): RequestHandler`; `requirePro: RequestHandler`; `planOf(res: Response): EffectivePlan`; `dashboard.summary(userId, month?, opts?: { netWorth?: boolean })`; `DashboardSummaryDTO.netWorth?: number`.
 
-- [ ] **Step 1: Testes**
+- [x] **Step 1: Testes**
 
 `apps/api/test/plans-access.test.ts`:
 
@@ -1161,11 +1161,11 @@ describe('BILLING_ENFORCED desligada (critério 3)', () => {
 
 (Confira em `apps/api/src/modules/assistant/assistant.routes.ts` o caminho de uma rota `GET` do assistente; se não for `/status`, troque o primeiro item de `PRO_GETS` por ela. O `/notifications` precisa ser uma rota `GET` que existe; confira em `notifications.routes.ts`.)
 
-- [ ] **Step 2: Ver falhar**
+- [x] **Step 2: Ver falhar**
 
 Run (em `apps/api`): `npx vitest run test/plans-access.test.ts` — Expected: FAIL (Essencial recebe 200 nas rotas do Pro; expirado recebe 200).
 
-- [ ] **Step 3: Erro 402 com extensões**
+- [x] **Step 3: Erro 402 com extensões**
 
 Em `apps/api/src/http/errors.ts`, troque a classe base e acrescente a nova:
 
@@ -1210,7 +1210,7 @@ function sendProblem(res: Response, status: number, title: string, detail: strin
 
 e no `errorHandler`: `sendProblem(res, err.status, err.title, err.message, err.errors, err.extensions);`
 
-- [ ] **Step 4: Middlewares**
+- [x] **Step 4: Middlewares**
 
 `apps/api/src/http/access.ts`:
 
@@ -1257,7 +1257,7 @@ export const requirePro: RequestHandler = (_req, res, next) => {
 };
 ```
 
-- [ ] **Step 5: Ligar o gate e as rotas**
+- [x] **Step 5: Ligar o gate e as rotas**
 
 Em `apps/api/src/http/app.ts`, `import { requireActive } from './access';` e, logo depois do middleware do `provisioner.ensure`:
 
@@ -1290,7 +1290,7 @@ Em `apps/api/src/modules/reports/reports.routes.ts`, `import { requirePro } from
   r.get('/export.pdf', requirePro, async (req, res) => {
 ```
 
-- [ ] **Step 6: Painel sem patrimônio (P6)**
+- [x] **Step 6: Painel sem patrimônio (P6)**
 
 Em `packages/shared/src/schemas/dashboard.ts`:
 
@@ -1326,13 +1326,13 @@ Em `apps/api/src/modules/dashboard/dashboard.routes.ts`, `import { planOf } from
     res.json(await service.summary(userIdOf(res), month, { netWorth: planOf(res) === 'pro' }));
 ```
 
-- [ ] **Step 7: Ver passar e conferir a suíte com a chave ligada**
+- [x] **Step 7: Ver passar e conferir a suíte com a chave ligada**
 
 Run (em `apps/api`): `npx vitest run test/plans-access.test.ts` — Expected: PASS.
 Run (raiz): `npm test -w @fincontrol/api` — Expected: tudo passa (chave desligada, critério 3).
 Run (raiz, Git Bash): `BILLING_ENFORCED=true npm test -w @fincontrol/api` — Expected: tudo passa também (contas de teste nascem em `trial`, que é Pro). O `process.loadEnvFile` não sobrescreve variável que já existe; confirme com um `console.log(loadConfig().BILLING_ENFORCED)` temporário num teste e apague o log depois.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add apps/api/src packages/shared/src/schemas/dashboard.ts apps/api/test/plans-access.test.ts
