@@ -12,7 +12,13 @@ const toDTO = (p: ProfileRecord, email: string | null): ProfileDTO => ({
   id: p.id, name: p.name, email, isDemo: p.isDemo, theme: p.theme, notificationPrefs: notificationPrefs(p.notificationPrefs),
 });
 
-export function createProfileService(deps: { repo: ProfileRepository; provisioner: Provisioner; authAdmin: AuthAdmin }) {
+export function createProfileService(deps: {
+  repo: ProfileRepository;
+  provisioner: Provisioner;
+  authAdmin: AuthAdmin;
+  /** Sub-projeto 25: cancela a assinatura no Mercado Pago antes de apagar (lança se não conseguir). */
+  beforeDelete?: (userId: string) => Promise<void>;
+}) {
   return {
     async get(claims: AuthClaims): Promise<ProfileDTO> {
       const profile = await deps.repo.find(claims.userId);
@@ -27,6 +33,7 @@ export function createProfileService(deps: { repo: ProfileRepository; provisione
      * para um token antigo não recriar o perfil; a limpeza da demo não precisa (os tokens dela já expiraram).
      */
     async deleteAccount(userId: string, { remember = true }: { remember?: boolean } = {}): Promise<void> {
+      await deps.beforeDelete?.(userId);
       await deps.repo.delete(userId, remember);
       deps.provisioner.forget(userId);
       try {
@@ -45,6 +52,8 @@ export function createProfileService(deps: { repo: ProfileRepository; provisione
      */
     async deleteAccountAuthFirstIf(userId: string, stillDue: (tx: DbClient) => Promise<boolean>): Promise<boolean> {
       if (!(await deps.repo.markDeletedIf(userId, stillDue))) return false;
+      // Depois da marca (a conta já não volta) e antes do Auth: se falhar, a rotina tenta de novo no dia seguinte.
+      await deps.beforeDelete?.(userId);
       await deps.authAdmin.deleteUser(userId);
       await deps.repo.delete(userId);
       deps.provisioner.forget(userId);

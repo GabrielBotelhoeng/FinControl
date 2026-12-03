@@ -240,3 +240,42 @@ describe('trocar plano, cancelar e trocar cartão (M7, M8; critérios 5 e 6)', (
     await request(app).post('/api/v1/billing/card').set(user.auth).send({ cardToken: 'x' }).expect(409);
   });
 });
+
+describe('excluir a conta com a assinatura em vigor (Review Focus 1)', () => {
+  beforeEach(resetDb);
+
+  it('DELETE /me cancela a assinatura no Mercado Pago antes de apagar', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'apaga@fincontrol.dev');
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    await request(app).delete('/api/v1/me').set(user.auth).expect(204);
+    expect(mp.preapprovals.get('pre_1')!.status).toBe('cancelled');
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it('Mercado Pago fora do ar: nada é apagado e a pessoa recebe "tente de novo"', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'naoapaga@fincontrol.dev');
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    mp.goDown();
+    await request(app).delete('/api/v1/me').set(user.auth).expect(503);
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).not.toBeNull();
+  });
+
+  it('a rotina diária também cancela antes de apagar', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'rotina@fincontrol.dev');
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: new Date(FIXED_NOW.getTime() - 31 * DAY_MS) } });
+    await request(app).get('/api/v1/internal/cron/subscriptions').set({ Authorization: `Bearer ${config.CRON_SECRET}` }).expect(200);
+    expect(mp.preapprovals.get('pre_1')!.status).toBe('cancelled');
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it('sem assinatura no cartão, a exclusão nem chama o Mercado Pago', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'semassinatura@fincontrol.dev');
+    await request(app).delete('/api/v1/me').set(user.auth).expect(204);
+    expect(mp.calls).toHaveLength(0);
+  });
+});

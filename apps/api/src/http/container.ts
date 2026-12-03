@@ -65,7 +65,10 @@ export function buildContainer(deps: AppDeps) {
     testPayerEmail: MP_TEST_PAYER_EMAIL ?? null, webhookSecret: MP_WEBHOOK_SECRET ?? null,
   });
   const provisioner = createProvisioner(deps.db, { clock: deps.clock, courtesyEmails: deps.config.COURTESY_EMAILS, enforced: deps.config.BILLING_ENFORCED });
-  const profile = createProfileService({ repo: createProfileRepository(deps.db), provisioner, authAdmin: deps.authAdmin });
+  const profile = createProfileService({
+    repo: createProfileRepository(deps.db), provisioner, authAdmin: deps.authAdmin,
+    beforeDelete: (userId) => billing.cancelBeforeDelete(userId),
+  });
   const subscriptions = createSubscriptionsService({
     repo: createSubscriptionsRepository(deps.db), profile, notifier: deps.notifier ?? silentNotifier, clock: deps.clock, logger: deps.logger,
     enforced: deps.config.BILLING_ENFORCED, courtesyEmails: deps.config.COURTESY_EMAILS,

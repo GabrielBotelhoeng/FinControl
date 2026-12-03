@@ -178,6 +178,22 @@ export function createBillingService(deps: BillingServiceDeps) {
       deps.logger.info({ userId: claims.userId, preapprovalId: sub.providerRef }, 'assinatura cancelada pela pessoa');
     },
 
+    /**
+     * Antes de apagar a conta (pela pessoa ou pela rotina): uma assinatura do cartão que não foi cancelada é cancelada
+     * no Mercado Pago, para nenhuma conta apagada continuar sendo cobrada. Sem conseguir, lança 503 e nada é apagado.
+     */
+    async cancelBeforeDelete(userId: string): Promise<void> {
+      const sub = await deps.repo.find(userId);
+      if (!sub || sub.paymentMethod !== 'card' || !sub.providerRef || sub.canceledAt) return;
+      try {
+        await cancelRemote(client(), sub.providerRef, UNAVAILABLE);
+      } catch {
+        deps.logger.error({ userId, preapprovalId: sub.providerRef }, 'não foi possível cancelar a assinatura antes de apagar a conta');
+        throw new ServiceUnavailableError('Não foi possível cancelar sua assinatura agora, então nada foi apagado. Tente de novo em alguns minutos.');
+      }
+      deps.logger.info({ userId, preapprovalId: sub.providerRef }, 'assinatura cancelada antes de apagar a conta');
+    },
+
     /** M8: troca o cartão da assinatura (token novo de uso único). */
     async card(claims: AuthClaims, input: CardInput): Promise<void> {
       const mp = client();
