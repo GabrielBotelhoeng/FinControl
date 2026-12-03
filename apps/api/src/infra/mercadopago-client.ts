@@ -75,12 +75,14 @@ const centsOf = (v: unknown): number | null => {
 };
 const SAFE_ID = /^[\w-]{1,64}$/;
 const EMAIL = /[^\s'"@]+@[^\s'"@]+/g;
+/** CPF, telefone e cartão: 11 dígitos ou mais seguidos. */
+const LONG_NUMBER = /\d{11,}/g;
 
-/** Primeiro detalhe do erro, curto e sem e-mails, para o log dizer qual campo o Mercado Pago recusou. */
+/** Primeiro detalhe do erro, curto e sem e-mails nem números longos, para o log dizer qual campo o Mercado Pago recusou. */
 function safeDetail(v: unknown): string | null {
   const raw = Array.isArray(v) ? v.find((d) => typeof d === 'string') : v;
   const s = text(raw);
-  return s ? s.replace(EMAIL, '[e-mail]').slice(0, 200) : null;
+  return s ? s.replace(EMAIL, '[e-mail]').replace(LONG_NUMBER, '[número]').slice(0, 200) : null;
 }
 
 /** As APIs antigas respondem `cause[]` (ou `error`); a de Orders responde `errors[]` com `code` e `details`. */

@@ -99,6 +99,12 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     expect(err).toMatchObject({ status: 400, code: 'invalid_properties', detail: 'payer.email [e-mail] is invalid', refused: true });
   });
 
+  it('o detalhe do erro troca números de 11 dígitos ou mais (CPF, telefone, cartão) por [número]', async () => {
+    const f = fakeFetch(400, { errors: [{ code: 'property_value', details: ['payer.identification 12345678901 and card 4111111111111111, code 1234567890'] }] });
+    const err = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getOrder('ORD1').catch((e: unknown) => e);
+    expect((err as MercadoPagoError).detail).toBe('payer.identification [número] and card [número], code 1234567890');
+  });
+
   it('a referência do Pix só usa letras, números, - e _ (regra da API de Orders)', async () => {
     const f = fakeFetch(201, { id: 'ORD1', status: 'action_required' });
     const userId = '0b6f2c1e-9d3a-4c1b-8e2f-123456789abc';
