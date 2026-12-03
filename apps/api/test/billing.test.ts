@@ -152,3 +152,91 @@ describe('POST /billing/pix (sub-projeto 25, M4)', () => {
     expect(res.body.detail).toMatch(/cancele a assinatura/i);
   });
 });
+
+describe('trocar plano, cancelar e trocar cartão (M7, M8; critérios 5 e 6)', () => {
+  beforeEach(resetDb);
+
+  async function activeCard(app: App, email: string, plan: 'essential' | 'pro', cycle: 'monthly' | 'yearly' = 'monthly') {
+    const user = await freshUser(app, email);
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send({ ...card, plan, cycle }).expect(200);
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'active', trialEndsAt: null, currentPeriodEnd: new Date(FIXED_NOW.getTime() + 20 * DAY_MS) } });
+    return user;
+  }
+
+  it('upgrade Essencial → Pro: Pro na hora e o valor novo na próxima cobrança', async () => {
+    const { app, mp } = setup();
+    const user = await activeCard(app, 'upgrade@fincontrol.dev', 'essential');
+    const res = await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'pro', cycle: 'monthly' }).expect(200);
+    expect(mp.calls.at(-1)).toMatchObject({ op: 'updatePreapproval', args: ['pre_1', { amountCents: 1999, frequencyMonths: 1 }] });
+    expect(await row(user.id)).toMatchObject({ plan: 'pro', pendingPlan: null, pendingCycle: null });
+    expect(res.body).toMatchObject({ plan: 'pro' });
+  });
+
+  it('downgrade e troca de ciclo ficam agendados para a renovação', async () => {
+    const { app, mp } = setup();
+    const user = await activeCard(app, 'downgrade@fincontrol.dev', 'pro');
+    await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'essential', cycle: 'yearly' }).expect(200);
+    expect(mp.calls.at(-1)).toMatchObject({ op: 'updatePreapproval', args: ['pre_1', { amountCents: 10990, frequencyMonths: 12 }] });
+    expect(await row(user.id)).toMatchObject({ plan: 'pro', billingCycle: 'monthly', pendingPlan: 'essential', pendingCycle: 'yearly' });
+  });
+
+  it('no teste, a troca vale na hora (ainda não houve cobrança)', async () => {
+    const { app } = setup();
+    const user = await freshUser(app, 'notestetroca@fincontrol.dev');
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'essential', cycle: 'yearly' }).expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'trial', plan: 'essential', billingCycle: 'yearly', pendingPlan: null });
+  });
+
+  it('a mesma escolha não chama o Mercado Pago', async () => {
+    const { app, mp } = setup();
+    const user = await activeCard(app, 'igual@fincontrol.dev', 'pro');
+    const before = mp.calls.length;
+    await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'pro', cycle: 'monthly' }).expect(200);
+    expect(mp.calls.length).toBe(before);
+  });
+
+  it('cancelar mantém o acesso até o fim do período (critério 6)', async () => {
+    const { app, mp } = setup();
+    const user = await activeCard(app, 'cancela@fincontrol.dev', 'pro');
+    await request(app).post('/api/v1/billing/cancel').set(user.auth).expect(200);
+    expect(mp.preapprovals.get('pre_1')!.status).toBe('cancelled');
+    expect(await row(user.id)).toMatchObject({ status: 'active', canceledAt: FIXED_NOW });
+    await request(app).get('/api/v1/accounts').set(user.auth).expect(200);
+    await request(app).post('/api/v1/billing/cancel').set(user.auth).expect(409);
+  });
+
+  it('cancelar quando o Mercado Pago já tinha cancelado: grava aqui também', async () => {
+    const { app, mp } = setup();
+    const user = await activeCard(app, 'jacancelada@fincontrol.dev', 'pro');
+    mp.preapprovals.get('pre_1')!.status = 'cancelled';
+    mp.refuseCard();
+    await request(app).post('/api/v1/billing/cancel').set(user.auth).expect(200);
+    expect(await row(user.id)).toMatchObject({ canceledAt: FIXED_NOW });
+  });
+
+  it('trocar o cartão manda o token novo e guarda só o final (critério 6)', async () => {
+    const { app, mp } = setup();
+    const user = await activeCard(app, 'cartao@fincontrol.dev', 'pro');
+    await request(app).post('/api/v1/billing/card').set(user.auth).send({ cardToken: 'tok_novo', cardLast4: '1111' }).expect(200);
+    expect(mp.calls.at(-1)).toMatchObject({ op: 'updatePreapproval', args: ['pre_1', { cardTokenId: 'tok_novo' }] });
+    expect(await row(user.id)).toMatchObject({ cardLast4: '1111' });
+  });
+
+  it('cartão novo recusado: 422 e o final antigo fica', async () => {
+    const { app, mp } = setup();
+    const user = await activeCard(app, 'cartaoruim@fincontrol.dev', 'pro');
+    mp.refuseCard();
+    const res = await request(app).post('/api/v1/billing/card').set(user.auth).send({ cardToken: 'tok_ruim', cardLast4: '0000' }).expect(422);
+    expect(res.body.detail).toBe('Cartão recusado. Confira os dados ou use outro cartão.');
+    expect(await row(user.id)).toMatchObject({ cardLast4: '4242' });
+  });
+
+  it('sem assinatura no cartão (aguardando, Pix, cortesia): 409 em trocar, cancelar e cartão', async () => {
+    const { app } = setup();
+    const user = await freshUser(app, 'semcartao@fincontrol.dev');
+    await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'pro', cycle: 'monthly' }).expect(409);
+    await request(app).post('/api/v1/billing/cancel').set(user.auth).expect(409);
+    await request(app).post('/api/v1/billing/card').set(user.auth).send({ cardToken: 'x' }).expect(409);
+  });
+});

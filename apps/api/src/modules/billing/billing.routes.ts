@@ -1,4 +1,4 @@
-import { pixSchema, subscribeSchema } from '@fincontrol/shared';
+import { cardSchema, changePlanSchema, pixSchema, subscribeSchema } from '@fincontrol/shared';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { authOf, userIdOf } from '../../http/auth';
@@ -28,6 +28,18 @@ export function billingRouter(service: BillingService, subscriptions: Pick<Subsc
   });
   r.post('/pix', async (req, res) => {
     res.json(await service.pix(authOf(res), parse(pixSchema, req.body)));
+  });
+  r.post('/change', async (req, res) => {
+    await service.change(authOf(res), parse(changePlanSchema, req.body));
+    res.json(await subscriptions.summary(authOf(res)));
+  });
+  r.post('/cancel', async (_req, res) => {
+    await service.cancel(authOf(res));
+    res.json(await subscriptions.summary(authOf(res)));
+  });
+  r.post('/card', async (req, res) => {
+    await service.card(authOf(res), parse(cardSchema, req.body));
+    res.json(await subscriptions.summary(authOf(res)));
   });
   return r;
 }

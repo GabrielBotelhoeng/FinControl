@@ -1,6 +1,6 @@
 import type { BillingCycle, PaidPlan } from '@fincontrol/shared';
 import type { SubscriptionState } from '../../domain/plans';
-import type { Db } from '../../infra/prisma';
+import type { Db, DbClient } from '../../infra/prisma';
 import { lockProfile } from '../../infra/profile-lock';
 
 const SELECT = {
@@ -22,6 +22,15 @@ export type SubscribeOps = {
  * exclusão e da rotina diária) e confere que a conta não foi apagada no meio.
  */
 export function createBillingRepository(db: Db) {
+  /** Uma escrita sob a trava do perfil; `gone` se a conta já foi apagada. */
+  function locked<T>(userId: string, fn: (tx: DbClient) => Promise<T>, gone: T): Promise<T> {
+    return db.$transaction(async (tx) => {
+      await lockProfile(tx, userId);
+      if (await tx.deletedUser.findUnique({ where: { id: userId }, select: { id: true } })) return gone;
+      return fn(tx);
+    });
+  }
+
   return {
     find(userId: string): Promise<SubscriptionState | null> {
       return db.subscription.findUnique({ where: { userId }, select: SELECT });
@@ -54,6 +63,36 @@ export function createBillingRepository(db: Db) {
         },
         { maxWait: 10_000, timeout: 30_000 },
       );
+    },
+    /** M7: plano e ciclo de agora e o que entra na renovação. Só na assinatura do cartão que ainda é a da conta. */
+    async applyChange(
+      userId: string,
+      providerRef: string,
+      data: { plan: PaidPlan; cycle: BillingCycle; pendingPlan: PaidPlan | null; pendingCycle: BillingCycle | null },
+    ): Promise<boolean> {
+      return locked(
+        userId,
+        async (tx) =>
+          (
+            await tx.subscription.updateMany({
+              where: { userId, providerRef, canceledAt: null },
+              data: { plan: data.plan, billingCycle: data.cycle, pendingPlan: data.pendingPlan, pendingCycle: data.pendingCycle },
+            })
+          ).count === 1,
+        false,
+      );
+    },
+    /** M6 e M8: cancelada; o acesso segue até o fim do período (a rotina diária expira depois). */
+    async markCanceled(userId: string, providerRef: string, now: Date): Promise<boolean> {
+      return locked(
+        userId,
+        async (tx) =>
+          (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null } })).count === 1,
+        false,
+      );
+    },
+    async setCard(userId: string, providerRef: string, cardLast4: string | null): Promise<boolean> {
+      return locked(userId, async (tx) => (await tx.subscription.updateMany({ where: { userId, providerRef }, data: { cardLast4 } })).count === 1, false);
     },
   };
 }

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { PixChargeDTO, PixInput, SubscribeInput } from '@fincontrol/shared';
+import { CYCLE_MONTHS, PLAN_PRICES_CENTS, type BillingCycle, type CardInput, type ChangePlanInput, type PaidPlan, type PixChargeDTO, type PixInput, type SubscribeInput } from '@fincontrol/shared';
 import { trialEndFrom, type SubscriptionState } from '../../domain/plans';
 import { ConflictError, ForbiddenError, ServiceUnavailableError, UnprocessableError } from '../../http/errors';
 import type { Logger } from '../../infra/logger';
-import { MercadoPagoError, type MercadoPagoClient } from '../../infra/mercadopago-client';
+import { isCanceledStatus, MercadoPagoError, type MercadoPagoClient } from '../../infra/mercadopago-client';
 import type { AuthClaims } from '../../infra/token-verifier';
 import { emailHash } from '../subscriptions/subscriptions.repository';
 import type { BillingRepository } from './billing.repository';
@@ -64,6 +64,26 @@ export function createBillingService(deps: BillingServiceDeps) {
   const cardLive = (sub: SubscriptionState): boolean =>
     sub.paymentMethod === 'card' && !!sub.providerRef && !sub.canceledAt && (sub.status === 'trial' || sub.status === 'active');
 
+  /** A assinatura do cartão em vigor, ou 409. */
+  async function liveCard(claims: AuthClaims): Promise<SubscriptionState & { providerRef: string }> {
+    const sub = await current(claims);
+    if (!cardLive(sub)) throw new ConflictError('Sua conta não tem uma assinatura no cartão em vigor.');
+    return sub as SubscriptionState & { providerRef: string };
+  }
+
+  /** Cancela no Mercado Pago; se ele recusar porque já estava cancelada, também vale. Lança o erro traduzido. */
+  async function cancelRemote(mp: MercadoPagoClient, preapprovalId: string, refusedMessage: string): Promise<void> {
+    try {
+      await mp.updatePreapproval(preapprovalId, { status: 'cancelled' });
+    } catch (err) {
+      if (err instanceof MercadoPagoError && err.refused) {
+        const remote = await mp.getPreapproval(preapprovalId).catch(() => null);
+        if (remote && isCanceledStatus(remote.status)) return;
+      }
+      throw translate(err, refusedMessage);
+    }
+  }
+
   return {
     /**
      * M3 e M5: cria a assinatura do cartão. `incomplete` com o teste livre vira `trial` de 7 dias, com a primeira
@@ -121,6 +141,49 @@ export function createBillingService(deps: BillingServiceDeps) {
       }
       deps.logger.info({ userId: claims.userId, orderId: order.id }, 'Pix anual gerado');
       return { orderId: order.id, qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt: new Date(now.getTime() + PIX_MINUTES * 60_000).toISOString() };
+    },
+
+    /**
+     * M7: upgrade Essencial → Pro vale na hora; downgrade e troca de ciclo entram na renovação. O valor (e a
+     * frequência) da assinatura no Mercado Pago muda já, e por isso vale a partir da próxima cobrança. No teste, tudo
+     * vale na hora.
+     */
+    async change(claims: AuthClaims, input: ChangePlanInput): Promise<void> {
+      const mp = client();
+      const sub = await liveCard(claims);
+      const nowPlan: PaidPlan = sub.plan ?? 'essential';
+      const nowCycle: BillingCycle = sub.billingCycle ?? 'monthly';
+      const target = { plan: sub.pendingPlan ?? nowPlan, cycle: sub.pendingCycle ?? nowCycle };
+      if (target.plan === input.plan && target.cycle === input.cycle) return;
+      await callMp(
+        () => mp.updatePreapproval(sub.providerRef, { amountCents: PLAN_PRICES_CENTS[input.plan][input.cycle], frequencyMonths: CYCLE_MONTHS[input.cycle] }),
+        'Não foi possível mudar o plano agora. Tente de novo em alguns minutos.',
+      );
+      let data: { plan: PaidPlan; cycle: BillingCycle; pendingPlan: PaidPlan | null; pendingCycle: BillingCycle | null };
+      if (sub.status === 'trial') {
+        data = { plan: input.plan, cycle: input.cycle, pendingPlan: null, pendingCycle: null };
+      } else {
+        const plan: PaidPlan = input.plan === 'pro' ? 'pro' : nowPlan;
+        data = { plan, cycle: nowCycle, pendingPlan: input.plan === plan ? null : input.plan, pendingCycle: input.cycle === nowCycle ? null : input.cycle };
+      }
+      if (!(await deps.repo.applyChange(claims.userId, sub.providerRef, data))) throw new ConflictError('Sua assinatura mudou. Recarregue a página.');
+    },
+
+    /** M8: cancela no Mercado Pago; o acesso segue até o fim do período. */
+    async cancel(claims: AuthClaims): Promise<void> {
+      const mp = client();
+      const sub = await liveCard(claims);
+      await cancelRemote(mp, sub.providerRef, 'Não foi possível cancelar agora. Tente de novo em alguns minutos.');
+      await deps.repo.markCanceled(claims.userId, sub.providerRef, deps.clock());
+      deps.logger.info({ userId: claims.userId, preapprovalId: sub.providerRef }, 'assinatura cancelada pela pessoa');
+    },
+
+    /** M8: troca o cartão da assinatura (token novo de uso único). */
+    async card(claims: AuthClaims, input: CardInput): Promise<void> {
+      const mp = client();
+      const sub = await liveCard(claims);
+      await callMp(() => mp.updatePreapproval(sub.providerRef, { cardTokenId: input.cardToken }), REFUSED);
+      await deps.repo.setCard(claims.userId, sub.providerRef, input.cardLast4 ?? null);
     },
   };
 }
