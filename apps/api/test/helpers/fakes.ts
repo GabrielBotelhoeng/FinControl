@@ -1,4 +1,7 @@
+import { createHmac } from 'node:crypto';
+import { CYCLE_MONTHS, PLAN_PRICES_CENTS } from '@fincontrol/shared';
 import type { AuthAdmin } from '../../src/infra/auth-admin';
+import { MercadoPagoError, type MercadoPagoClient, type MpAuthorizedPayment, type MpOrder, type MpPreapproval } from '../../src/infra/mercadopago-client';
 
 export function fakeAuthAdmin(): AuthAdmin & { deleted: string[]; failNext: boolean } {
   const deleted: string[] = [];
@@ -15,4 +18,95 @@ export function fakeAuthAdmin(): AuthAdmin & { deleted: string[]; failNext: bool
     },
   };
   return fake;
+}
+
+export const WEBHOOK_SECRET = 'segredo-de-teste-123456';
+
+/**
+ * Mercado Pago em memória (sub-projeto 25). `refuseCard()` e `goDown()` fazem a próxima chamada falhar uma vez
+ * (cartão recusado = 400; fora do ar = 503). Os testes mexem em `preapprovals`, `authorized` e `orders` para simular
+ * o que aconteceria lá.
+ */
+export function fakeMercadoPago() {
+  let seq = 0;
+  const preapprovals = new Map<string, MpPreapproval>();
+  const authorized = new Map<string, MpAuthorizedPayment>();
+  const orders = new Map<string, MpOrder>();
+  const calls: { op: string; args: unknown[] }[] = [];
+  let failNext: MercadoPagoError | null = null;
+
+  function step(op: string, args: unknown[]) {
+    calls.push({ op, args });
+    const err = failNext;
+    failNext = null;
+    if (err) throw err;
+  }
+  function found<T>(map: Map<string, T>, id: string): T {
+    const value = map.get(id);
+    if (!value) throw new MercadoPagoError(404, null);
+    return value;
+  }
+
+  const client: MercadoPagoClient = {
+    async createPreapproval(input) {
+      step('createPreapproval', [input]);
+      const p: MpPreapproval = {
+        id: `pre_${++seq}`, status: 'authorized', externalReference: input.userId, nextPaymentDate: input.startDate,
+        amountCents: PLAN_PRICES_CENTS[input.plan][input.cycle], frequencyMonths: CYCLE_MONTHS[input.cycle],
+      };
+      preapprovals.set(p.id, p);
+      return { ...p };
+    },
+    async getPreapproval(id) {
+      step('getPreapproval', [id]);
+      return { ...found(preapprovals, id) };
+    },
+    async updatePreapproval(id, patch) {
+      step('updatePreapproval', [id, patch]);
+      const p = found(preapprovals, id);
+      if (patch.status) p.status = patch.status;
+      if (patch.amountCents !== undefined) p.amountCents = patch.amountCents;
+      if (patch.frequencyMonths) p.frequencyMonths = patch.frequencyMonths;
+      return { ...p };
+    },
+    async getAuthorizedPayment(id) {
+      step('getAuthorizedPayment', [id]);
+      return { ...found(authorized, id) };
+    },
+    async createPixOrder(input) {
+      step('createPixOrder', [input]);
+      const o: MpOrder = {
+        id: `ORD${++seq}`, status: 'action_required', statusDetail: 'waiting_transfer', externalReference: `pix:${input.userId}:${input.plan}`,
+        totalCents: PLAN_PRICES_CENTS[input.plan].yearly, qrCode: '00020126580014br.gov.bcb.pix', qrCodeBase64: 'iVBORw0KGgo=',
+      };
+      orders.set(o.id, o);
+      return { ...o };
+    },
+    async getOrder(id) {
+      step('getOrder', [id]);
+      return { ...found(orders, id) };
+    },
+  };
+
+  return {
+    client,
+    preapprovals,
+    authorized,
+    orders,
+    calls,
+    refuseCard() {
+      failNext = new MercadoPagoError(400, 'cc_rejected_other_reason');
+    },
+    goDown() {
+      failNext = new MercadoPagoError(503, null);
+    },
+  };
+}
+
+/** Cabeçalhos de um aviso assinado como o Mercado Pago assina (`ts` em segundos). */
+export function signWebhook(dataId: string, opts: { now: Date; requestId?: string; secret?: string }) {
+  const ts = String(Math.floor(opts.now.getTime() / 1000));
+  const requestId = opts.requestId ?? `req-${dataId}`;
+  const v1 = createHmac('sha256', opts.secret ?? WEBHOOK_SECRET).update(`id:${dataId.toLowerCase()};request-id:${requestId};ts:${ts};`).digest('hex');
+  return { 'x-signature': `ts=${ts},v1=${v1}`, 'x-request-id': requestId };
 }

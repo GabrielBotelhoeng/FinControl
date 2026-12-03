@@ -1,0 +1,107 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createMercadoPagoClient, isCanceledStatus, MercadoPagoError } from './mercadopago-client';
+
+type Call = { url: string; init: RequestInit };
+function fakeFetch(status: number, body: unknown) {
+  const calls: Call[] = [];
+  const fn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  });
+  return { fn: fn as unknown as typeof fetch, calls };
+}
+const json = (c: Call) => JSON.parse(String(c.init.body)) as Record<string, unknown>;
+
+describe('cliente do Mercado Pago (sub-projeto 25)', () => {
+  it('cria a assinatura autorizada com start_date, valor em reais e external_reference', async () => {
+    const f = fakeFetch(201, {
+      id: 'pre_1', status: 'authorized', external_reference: 'u1', next_payment_date: '2026-12-09T15:00:00.000-03:00',
+      auto_recurring: { transaction_amount: 19.99, frequency: 1, frequency_type: 'months' },
+    });
+    const mp = createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn });
+    const pre = await mp.createPreapproval({
+      userId: 'u1', plan: 'pro', cycle: 'monthly', cardTokenId: 'tok', payerEmail: 'a@b.com', startDate: new Date('2026-12-09T18:00:00Z'), backUrl: 'https://app/perfil',
+    });
+    expect(f.calls[0]!.url).toBe('https://api.mercadopago.com/preapproval');
+    expect(f.calls[0]!.init.method).toBe('POST');
+    expect((f.calls[0]!.init.headers as Record<string, string>).Authorization).toBe('Bearer APP_USR-x');
+    expect(json(f.calls[0]!)).toEqual({
+      reason: 'FinControl Pro mensal', external_reference: 'u1', payer_email: 'a@b.com', card_token_id: 'tok', back_url: 'https://app/perfil', status: 'authorized',
+      auto_recurring: { frequency: 1, frequency_type: 'months', transaction_amount: 19.99, currency_id: 'BRL', start_date: '2026-12-09T18:00:00.000Z' },
+    });
+    expect(pre).toEqual({ id: 'pre_1', status: 'authorized', externalReference: 'u1', nextPaymentDate: new Date('2026-12-09T18:00:00.000Z'), amountCents: 1999, frequencyMonths: 1 });
+  });
+
+  it('sem teste (volta de quem já usou), não manda start_date', async () => {
+    const f = fakeFetch(201, { id: 'pre_2', status: 'authorized', auto_recurring: {} });
+    await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).createPreapproval({
+      userId: 'u1', plan: 'essential', cycle: 'yearly', cardTokenId: 't', payerEmail: 'a@b.com', startDate: null, backUrl: 'https://app/perfil',
+    });
+    const auto = json(f.calls[0]!).auto_recurring as Record<string, unknown>;
+    expect(auto.start_date).toBeUndefined();
+    expect(auto.frequency).toBe(12);
+    expect(auto.transaction_amount).toBe(109.9);
+  });
+
+  it('PUT com cancelamento, cartão novo, valor e frequência', async () => {
+    const f = fakeFetch(200, { id: 'pre_1', status: 'cancelled', auto_recurring: {} });
+    const mp = createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn });
+    await mp.updatePreapproval('pre_1', { status: 'cancelled' });
+    await mp.updatePreapproval('pre_1', { cardTokenId: 'tok2' });
+    await mp.updatePreapproval('pre_1', { amountCents: 19990, frequencyMonths: 12 });
+    expect(f.calls.map((c) => [c.url, c.init.method])).toEqual([
+      ['https://api.mercadopago.com/preapproval/pre_1', 'PUT'],
+      ['https://api.mercadopago.com/preapproval/pre_1', 'PUT'],
+      ['https://api.mercadopago.com/preapproval/pre_1', 'PUT'],
+    ]);
+    expect(json(f.calls[0]!)).toEqual({ status: 'cancelled' });
+    expect(json(f.calls[1]!)).toEqual({ card_token_id: 'tok2' });
+    expect(json(f.calls[2]!)).toEqual({ auto_recurring: { transaction_amount: 199.9, currency_id: 'BRL', frequency: 12, frequency_type: 'months' } });
+  });
+
+  it('order do Pix com idempotência, valor em texto e o QR code', async () => {
+    const f = fakeFetch(201, {
+      id: 'ORD01ABC', status: 'action_required', status_detail: 'waiting_transfer', external_reference: 'pix:u1:pro', total_amount: '199.90',
+      transactions: { payments: [{ payment_method: { id: 'pix', qr_code: '000201...', qr_code_base64: 'iVBOR' } }] },
+    });
+    const order = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).createPixOrder({
+      userId: 'u1', plan: 'pro', payerEmail: 'a@b.com', payerFirstName: 'APRO', idempotencyKey: 'k-1',
+    });
+    expect(f.calls[0]!.url).toBe('https://api.mercadopago.com/v1/orders');
+    expect((f.calls[0]!.init.headers as Record<string, string>)['X-Idempotency-Key']).toBe('k-1');
+    expect(json(f.calls[0]!)).toEqual({
+      type: 'online', processing_mode: 'automatic', total_amount: '199.90', external_reference: 'pix:u1:pro',
+      payer: { email: 'a@b.com', first_name: 'APRO' },
+      transactions: { payments: [{ amount: '199.90', payment_method: { id: 'pix', type: 'bank_transfer' }, expiration_time: 'PT30M' }] },
+    });
+    expect(order).toEqual({ id: 'ORD01ABC', status: 'action_required', statusDetail: 'waiting_transfer', externalReference: 'pix:u1:pro', totalCents: 19990, qrCode: '000201...', qrCodeBase64: 'iVBOR' });
+  });
+
+  it('lê a cobrança da assinatura', async () => {
+    const f = fakeFetch(200, { id: 77, preapproval_id: 'pre_1', status: 'processed', payment: { id: 555, status: 'approved' } });
+    expect(await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getAuthorizedPayment('77')).toEqual({
+      id: '77', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved',
+    });
+    expect(f.calls[0]!.url).toBe('https://api.mercadopago.com/authorized_payments/77');
+  });
+
+  it('erro vira MercadoPagoError com o status e o código, sem o corpo', async () => {
+    const f = fakeFetch(400, { message: 'Card token invalid', status: 400, cause: [{ code: '3034', description: 'x' }] });
+    const err = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getPreapproval('x').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(MercadoPagoError);
+    expect(err).toMatchObject({ status: 400, code: '3034', refused: true });
+    expect((err as Error).message).not.toContain('Card token');
+  });
+
+  it('ids com caracteres estranhos não viram caminho na URL', async () => {
+    const f = fakeFetch(200, {});
+    await expect(createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getOrder('../v1/payments')).rejects.toThrow(/id inválido/);
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it('as duas grafias do cancelamento', () => {
+    expect(isCanceledStatus('cancelled')).toBe(true);
+    expect(isCanceledStatus('canceled')).toBe(true);
+    expect(isCanceledStatus('authorized')).toBe(false);
+  });
+});

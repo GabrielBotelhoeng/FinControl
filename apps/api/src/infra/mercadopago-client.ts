@@ -1,0 +1,193 @@
+import { CYCLE_MONTHS, PLAN_PRICES_CENTS, type BillingCycle, type PaidPlan } from '@fincontrol/shared';
+
+const BASE = 'https://api.mercadopago.com';
+const PLAN_NAME: Record<PaidPlan, string> = { essential: 'Essencial', pro: 'Pro' };
+const CYCLE_NAME: Record<BillingCycle, string> = { monthly: 'mensal', yearly: 'anual' };
+
+/** Erro do Mercado Pago: só o status e o código, nunca o corpo (ele pode ecoar dados do pagador). */
+export class MercadoPagoError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | null,
+  ) {
+    super(`Mercado Pago respondeu ${status}${code ? ` (${code})` : ''}`);
+    this.name = 'MercadoPagoError';
+  }
+
+  /** 4xx: o Mercado Pago recusou (cartão, dados); 5xx e rede: indisponível. */
+  get refused(): boolean {
+    return this.status >= 400 && this.status < 500;
+  }
+}
+
+export type MpPreapproval = {
+  id: string;
+  status: string;
+  externalReference: string | null;
+  nextPaymentDate: Date | null;
+  amountCents: number | null;
+  frequencyMonths: number | null;
+};
+export type MpAuthorizedPayment = { id: string; preapprovalId: string | null; status: string; paymentStatus: string | null };
+export type MpOrder = {
+  id: string;
+  status: string;
+  statusDetail: string | null;
+  externalReference: string | null;
+  totalCents: number | null;
+  qrCode: string | null;
+  qrCodeBase64: string | null;
+};
+
+export type CreatePreapprovalInput = {
+  userId: string;
+  plan: PaidPlan;
+  cycle: BillingCycle;
+  cardTokenId: string;
+  payerEmail: string;
+  /** Primeira cobrança: o fim do teste (M5). Nulo = cobra na hora. */
+  startDate: Date | null;
+  backUrl: string;
+};
+export type PreapprovalPatch = { status?: 'cancelled'; cardTokenId?: string; amountCents?: number; frequencyMonths?: 1 | 12 };
+export type CreatePixOrderInput = { userId: string; plan: PaidPlan; payerEmail: string; payerFirstName?: string; idempotencyKey: string };
+
+export interface MercadoPagoClient {
+  createPreapproval(input: CreatePreapprovalInput): Promise<MpPreapproval>;
+  getPreapproval(id: string): Promise<MpPreapproval>;
+  updatePreapproval(id: string, patch: PreapprovalPatch): Promise<MpPreapproval>;
+  getAuthorizedPayment(id: string): Promise<MpAuthorizedPayment>;
+  createPixOrder(input: CreatePixOrderInput): Promise<MpOrder>;
+  getOrder(id: string): Promise<MpOrder>;
+}
+
+/** A documentação usa as duas grafias. */
+export const isCanceledStatus = (status: string): boolean => status === 'cancelled' || status === 'canceled';
+
+type Raw = Record<string, unknown>;
+const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : typeof v === 'number' ? String(v) : null);
+const reais = (cents: number): number => Math.round(cents) / 100;
+const reaisText = (cents: number): string => (Math.round(cents) / 100).toFixed(2);
+const centsOf = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v !== '' ? Number(v) : Number.NaN;
+  return Number.isFinite(n) ? Math.round(n * 100) : null;
+};
+const SAFE_ID = /^[\w-]{1,64}$/;
+
+function toPreapproval(r: Raw): MpPreapproval {
+  const auto = (r.auto_recurring ?? {}) as Raw;
+  const next = text(r.next_payment_date);
+  return {
+    id: text(r.id) ?? '',
+    status: text(r.status) ?? 'unknown',
+    externalReference: text(r.external_reference),
+    nextPaymentDate: next ? new Date(next) : null,
+    amountCents: centsOf(auto.transaction_amount),
+    frequencyMonths: auto.frequency_type === 'months' && typeof auto.frequency === 'number' ? auto.frequency : null,
+  };
+}
+
+function toOrder(r: Raw): MpOrder {
+  const payments = ((r.transactions as Raw | undefined)?.payments ?? []) as Raw[];
+  const method = (payments[0]?.payment_method ?? {}) as Raw;
+  return {
+    id: text(r.id) ?? '',
+    status: text(r.status) ?? 'unknown',
+    statusDetail: text(r.status_detail),
+    externalReference: text(r.external_reference),
+    totalCents: centsOf(r.total_amount),
+    qrCode: text(method.qr_code),
+    qrCodeBase64: text(method.qr_code_base64),
+  };
+}
+
+/** Cliente do Mercado Pago (sub-projeto 25) com `fetch` injetável: os testes não usam rede. */
+export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: typeof fetch }): MercadoPagoClient {
+  const fetchFn = opts.fetchFn ?? fetch;
+
+  async function call(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, extra: Record<string, string> = {}): Promise<Raw> {
+    const res = await fetchFn(`${BASE}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${opts.accessToken}`, 'Content-Type': 'application/json', Accept: 'application/json', ...extra },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      // Bem abaixo dos 22 s que o Mercado Pago espera pela resposta do aviso.
+      signal: AbortSignal.timeout(10_000),
+    });
+    const data = (await res.json().catch(() => ({}))) as Raw;
+    if (!res.ok) {
+      const cause = Array.isArray(data.cause) ? (data.cause[0] as Raw | undefined) : undefined;
+      throw new MercadoPagoError(res.status, text(cause?.code) ?? text(data.error));
+    }
+    return data;
+  }
+
+  const id = (value: string): string => {
+    if (!SAFE_ID.test(value)) throw new Error('id inválido do Mercado Pago');
+    return value;
+  };
+
+  return {
+    async createPreapproval(input) {
+      const auto: Raw = {
+        frequency: CYCLE_MONTHS[input.cycle],
+        frequency_type: 'months',
+        transaction_amount: reais(PLAN_PRICES_CENTS[input.plan][input.cycle]),
+        currency_id: 'BRL',
+      };
+      if (input.startDate) auto.start_date = input.startDate.toISOString();
+      return toPreapproval(
+        await call('POST', '/preapproval', {
+          reason: `FinControl ${PLAN_NAME[input.plan]} ${CYCLE_NAME[input.cycle]}`,
+          external_reference: input.userId,
+          payer_email: input.payerEmail,
+          card_token_id: input.cardTokenId,
+          back_url: input.backUrl,
+          status: 'authorized',
+          auto_recurring: auto,
+        }),
+      );
+    },
+    async getPreapproval(preapprovalId) {
+      return toPreapproval(await call('GET', `/preapproval/${id(preapprovalId)}`));
+    },
+    async updatePreapproval(preapprovalId, patch) {
+      const body: Raw = {};
+      if (patch.status) body.status = patch.status;
+      if (patch.cardTokenId) body.card_token_id = patch.cardTokenId;
+      if (patch.amountCents !== undefined) {
+        body.auto_recurring = {
+          transaction_amount: reais(patch.amountCents),
+          currency_id: 'BRL',
+          ...(patch.frequencyMonths ? { frequency: patch.frequencyMonths, frequency_type: 'months' } : {}),
+        };
+      }
+      return toPreapproval(await call('PUT', `/preapproval/${id(preapprovalId)}`, body));
+    },
+    async getAuthorizedPayment(paymentId) {
+      const r = await call('GET', `/authorized_payments/${id(paymentId)}`);
+      const payment = (r.payment ?? {}) as Raw;
+      return { id: text(r.id) ?? '', preapprovalId: text(r.preapproval_id), status: text(r.status) ?? 'unknown', paymentStatus: text(payment.status) };
+    },
+    async createPixOrder(input) {
+      const amount = reaisText(PLAN_PRICES_CENTS[input.plan].yearly);
+      return toOrder(
+        await call(
+          'POST',
+          '/v1/orders',
+          {
+            type: 'online',
+            processing_mode: 'automatic',
+            total_amount: amount,
+            external_reference: `pix:${input.userId}:${input.plan}`,
+            payer: { email: input.payerEmail, ...(input.payerFirstName ? { first_name: input.payerFirstName } : {}) },
+            transactions: { payments: [{ amount, payment_method: { id: 'pix', type: 'bank_transfer' }, expiration_time: 'PT30M' }] },
+          },
+          { 'X-Idempotency-Key': input.idempotencyKey },
+        ),
+      );
+    },
+    async getOrder(orderId) {
+      return toOrder(await call('GET', `/v1/orders/${id(orderId)}`));
+    },
+  };
+}
