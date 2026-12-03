@@ -4,10 +4,14 @@ import type { Access, SubscriptionsService } from '../modules/subscriptions/subs
 import { authOf } from './auth';
 import { PaymentRequiredError } from './errors';
 
-/** O que a conta bloqueada ainda faz (P4, LGPD): ver o perfil e a assinatura, baixar os dados e excluir a conta. */
+/**
+ * O que a conta bloqueada ainda faz (P4, LGPD): ver o perfil e a assinatura, baixar os dados, excluir a conta e
+ * pagar (sub-projeto 25: as rotas de pagamento são a saída do bloqueio).
+ */
 function openWhenBlocked(method: string, path: string): boolean {
   const p = path.length > 1 ? path.replace(/\/+$/, '') : path;
   if (p === '/me') return method === 'GET' || method === 'DELETE';
+  if (p.startsWith('/billing/')) return method === 'POST';
   return (p === '/me/subscription' || p === '/me/export') && method === 'GET';
 }
 

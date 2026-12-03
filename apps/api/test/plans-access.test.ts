@@ -19,13 +19,14 @@ async function userIn(app: Express, state: State): Promise<TestUser> {
   const user = await newUser({ email: state === 'courtesy' ? 'cortesia@fincontrol.dev' : `${state}@fincontrol.dev` });
   await request(app).get('/api/v1/me').set(user.auth).expect(200);
   const data: Record<State, object> = {
-    trial: {},
+    // Sub-projeto 25: a conta nova nasce aguardando pagamento; o teste vem do cartão (aqui, direto no banco).
+    trial: { status: 'trial', trialEndsAt: new Date(FIXED_NOW.getTime() + 7 * DAY_MS) },
     courtesy: {},
     essential: { status: 'active', plan: 'essential', billingCycle: 'monthly', currentPeriodEnd: later },
     pro: { status: 'active', plan: 'pro', billingCycle: 'yearly', currentPeriodEnd: later },
     expired: { status: 'expired', trialEndsAt: null, expiredAt: new Date(FIXED_NOW.getTime() - DAY_MS) },
     // O cron ainda não passou: o status continua `trial`, mas o teste acabou (Review Focus 1).
-    'trial-ended': { trialEndsAt: new Date(FIXED_NOW.getTime() - 1) },
+    'trial-ended': { status: 'trial', trialEndsAt: new Date(FIXED_NOW.getTime() - 1) },
   };
   if (Object.keys(data[state]).length > 0) await testDb.subscription.update({ where: { userId: user.id }, data: data[state] });
   return user;
@@ -82,6 +83,17 @@ describe('acesso por plano com BILLING_ENFORCED ligada (critério 2)', () => {
   });
 });
 
+describe('rotas de pagamento abertas no bloqueio (sub-projeto 25)', () => {
+  beforeEach(resetDb);
+
+  it('conta bloqueada chega às rotas de pagamento: nunca 402 no POST /billing/*; o resto continua 402', async () => {
+    const user = await userIn(enforced, 'expired');
+    const res = await request(enforced).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'pro' });
+    expect(res.status).not.toBe(402);
+    await request(enforced).get('/api/v1/billing/pix').set(user.auth).expect(402);
+  });
+});
+
 describe('BILLING_ENFORCED desligada (critério 3)', () => {
   beforeEach(resetDb);
 
@@ -102,6 +114,9 @@ describe('relatórios na tela sem a evolução das dívidas fora do Pro (P2, P6)
   /** Conta com uma dívida com credor (criada enquanto é Pro), depois levada ao estado pedido. */
   async function withDebt(app: Express, state: State): Promise<TestUser> {
     const user = await newUser({ email: `relatorio-${state}-${crypto.randomUUID()}@fincontrol.dev` });
+    // Sub-projeto 25: a conta nova nasce aguardando pagamento; o teste do Pro vem do cartão (aqui, direto no banco).
+    await request(app).get('/api/v1/me').set(user.auth).expect(200);
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'trial', trialEndsAt: later } });
     await request(app)
       .post('/api/v1/debts')
       .set(user.auth)

@@ -27,7 +27,8 @@ const run = (app: typeof on.app) => request(app).get('/api/v1/internal/cron/subs
 async function account(data: object | null, opts: { isAnonymous?: boolean } = {}) {
   const user = await newUser({ isAnonymous: opts.isAnonymous, email: `cron-${crypto.randomUUID()}@fincontrol.dev` });
   await request(on.app).get('/api/v1/me').set(user.auth).expect(200);
-  if (data) await testDb.subscription.update({ where: { userId: user.id }, data });
+  // Sub-projeto 25: a conta nova nasce aguardando pagamento; sem outro status, o teste do Pro (como no sub-projeto 24).
+  if (data) await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'trial', ...data } });
   return user.id;
 }
 
@@ -109,7 +110,7 @@ describe('corrida entre a cortesia e a exclusão (CodeRabbit PR #48)', () => {
     const authAdmin = fakeAuthAdmin();
     const clock = () => FIXED_NOW;
     const profile = createProfileService({
-      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock, courtesyEmails: [] }), authAdmin,
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock, courtesyEmails: [], enforced: true }), authAdmin,
     });
     const real = createSubscriptionsRepository(testDb);
     const repo = {
@@ -174,7 +175,7 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
       },
     };
     const clock = () => FIXED_NOW;
-    const profile = createProfileService({ repo: profileRepo, provisioner: createProvisioner(testDb, { clock, courtesyEmails: [] }), authAdmin });
+    const profile = createProfileService({ repo: profileRepo, provisioner: createProvisioner(testDb, { clock, courtesyEmails: [], enforced: true }), authAdmin });
     const real = createSubscriptionsRepository(testDb);
     const service = createSubscriptionsService({
       repo: real, profile, notifier: silentNotifier, clock, enforced: true, courtesyEmails: [], logger: createLogger('silent'),
@@ -224,5 +225,31 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     expect(await run2.service.runDaily()).toMatchObject({ deleted: 1 });
     expect(run2.authAdmin.deleted).toEqual([c.id]);
     expect(await testDb.profile.findUnique({ where: { id: c.id } })).toBeNull();
+  });
+});
+
+describe('rotina diária, sub-projeto 25', () => {
+  beforeEach(resetDb);
+
+  it('apaga a conta aguardando pagamento 30 dias depois de criada (M5), e não a de 29 dias', async () => {
+    const old = await account({ status: 'incomplete', createdAt: ago(31) });
+    const young = await account({ status: 'incomplete', createdAt: ago(29) });
+    expect((await testDb.subscription.findUnique({ where: { userId: old } }))?.status).toBe('incomplete');
+    const res = await run(on.app).expect(200);
+    expect(res.body).toMatchObject({ deleted: 1 });
+    expect(await testDb.profile.findUnique({ where: { id: old } })).toBeNull();
+    expect(await testDb.profile.findUnique({ where: { id: young } })).not.toBeNull();
+  });
+
+  it('tolerância de cobrança: cartão em vigor só expira 3 dias depois do fim; cancelado expira no fim', async () => {
+    const base = { status: 'active' as const, plan: 'pro' as const, billingCycle: 'monthly' as const, currentPeriodEnd: ago(2), paymentMethod: 'card' as const };
+    const live = await account({ ...base, providerRef: 'pre_1' });
+    const gone = await account({ ...base, providerRef: 'pre_2', canceledAt: ago(2) });
+    await run(on.app).expect(200);
+    expect(await testDb.subscription.findUnique({ where: { userId: live } })).toMatchObject({ status: 'active' });
+    expect(await testDb.subscription.findUnique({ where: { userId: gone } })).toMatchObject({ status: 'expired', expiredAt: ago(2) });
+    await testDb.subscription.update({ where: { userId: live }, data: { currentPeriodEnd: ago(3) } });
+    await run(on.app).expect(200);
+    expect(await testDb.subscription.findUnique({ where: { userId: live } })).toMatchObject({ status: 'expired', expiredAt: FIXED_NOW });
   });
 });

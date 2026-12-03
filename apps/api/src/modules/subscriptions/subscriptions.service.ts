@@ -34,13 +34,13 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     const now = deps.clock();
     let sub = await deps.repo.find(claims.userId);
     if (!sub) {
-      if (deps.enforced) await deps.repo.createInitial(claims, { now, courtesyEmails: deps.courtesyEmails });
+      if (deps.enforced) await deps.repo.createInitial(claims, { now, courtesyEmails: deps.courtesyEmails, enforced: true });
       else await deps.repo.ensureLegacy(claims.userId, claims.email, now);
       sub = await deps.repo.find(claims.userId);
     }
     // Passo A da exclusão da rotina já rodou: o perfil ainda existe, então o provisionamento deixa passar; aqui não
     // (só contas `expired` pagam a consulta a mais). O `requireActive` chama isto em toda rota autenticada.
-    if (sub?.status === 'expired' && (await deps.repo.isRemembered(claims.userId))) throw new UnauthorizedError();
+    if ((sub?.status === 'expired' || sub?.status === 'incomplete') && (await deps.repo.isRemembered(claims.userId))) throw new UnauthorizedError();
     const email = claims.email?.trim().toLowerCase() || null;
     if (!sub || !email) return sub;
     const listed = deps.courtesyEmails.includes(email);

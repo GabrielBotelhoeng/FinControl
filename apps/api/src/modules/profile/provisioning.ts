@@ -17,7 +17,7 @@ function displayName(claims: AuthClaims): string {
 export { lockProfile };
 
 /** Cria o perfil, as categorias padrão e a assinatura (sub-projeto 24) no primeiro acesso. Idempotente e seguro com requisições concorrentes. */
-export function createProvisioner(db: Db, opts: { clock: () => Date; courtesyEmails: readonly string[] }): Provisioner {
+export function createProvisioner(db: Db, opts: { clock: () => Date; courtesyEmails: readonly string[]; enforced: boolean }): Provisioner {
   const known = new Set<string>();
   return {
     async ensure(claims) {
@@ -33,7 +33,7 @@ export function createProvisioner(db: Db, opts: { clock: () => Date; courtesyEma
             if (await tx.profile.findUnique({ where: { id: claims.userId }, select: { id: true } })) return;
             await tx.profile.create({ data: { id: claims.userId, name: displayName(claims), isDemo: claims.isAnonymous } });
             await tx.category.createMany({ data: DEFAULT_CATEGORIES.map((c) => ({ ...c, userId: claims.userId })) });
-            await createInitialSubscription(tx, claims, { now: opts.clock(), courtesyEmails: opts.courtesyEmails });
+            await createInitialSubscription(tx, claims, { now: opts.clock(), courtesyEmails: opts.courtesyEmails, enforced: opts.enforced });
           });
         } catch (err) {
           if (!isUniqueViolation(err)) throw err;
