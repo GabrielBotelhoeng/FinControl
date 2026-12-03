@@ -3418,7 +3418,7 @@ git commit -m "feat(web): escolha do plano com o cartão no formulário do Merca
 - Consumes: Task 10.
 - Produces: `<SubscriptionPanel />`, `<PixRenewalBanner endsAt />`.
 
-- [ ] **Step 1: Testes**
+- [x] **Step 1: Testes**
 
 `apps/web/src/features/subscription/subscription-panel.test.tsx`:
 
@@ -3488,7 +3488,7 @@ Em `privacy-page.test.tsx`, acrescente (com o `render` e o import que o arquivo 
 
 Run (em `apps/web`): `npx vitest run src/features/subscription/subscription-panel.test.tsx src/features/legal` — Expected: FAIL.
 
-- [ ] **Step 2: Painel da assinatura e faixa do Pix**
+- [x] **Step 2: Painel da assinatura e faixa do Pix**
 
 `apps/web/src/features/subscription/subscription-panel.tsx`:
 
@@ -3647,7 +3647,7 @@ No `<header>`, logo depois do bloco do `TrialBanner`:
 
 Em `profile-page.tsx`, `import { SubscriptionPanel } from '../subscription/subscription-panel';` e, logo depois do primeiro `</Panel>` (nome e aparência), `<SubscriptionPanel />`.
 
-- [ ] **Step 3: Privacidade (M11)**
+- [x] **Step 3: Privacidade (M11)**
 
 Em `privacy-page.tsx`, na lista "Com quem compartilhamos", depois do item da Vercel:
 
@@ -3660,7 +3660,7 @@ Em `privacy-page.tsx`, na lista "Com quem compartilhamos", depois do item da Ver
           </li>
 ```
 
-- [ ] **Step 4: CSP**
+- [x] **Step 4: CSP**
 
 Em `apps/web/vercel.json`, troque o valor da `Content-Security-Policy` pelo ponto de partida do item 8 da documentação (o passo 6 fecha a lista):
 
@@ -3668,7 +3668,7 @@ Em `apps/web/vercel.json`, troque o valor da `Content-Security-Policy` pelo pont
 default-src 'self'; script-src 'self' https://sdk.mercadopago.com https://www.mercadopago.com https://http2.mlstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.mercadopago.com https://http2.mlstatic.com; font-src 'self' data: https://http2.mlstatic.com; connect-src 'self' https://fincontrol-api-gb.vercel.app https://ojywswdjhjmwnfhalntl.supabase.co https://api.mercadopago.com https://*.mercadopago.com https://*.mercadolibre.com; frame-src https://*.mercadopago.com https://*.mercadolibre.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
 ```
 
-- [ ] **Step 5: Ver passar**
+- [x] **Step 5: Ver passar**
 
 Run (raiz): `npm test -w @fincontrol/web`, `npm run lint`, `npm run typecheck` — Expected: PASS.
 
@@ -3680,7 +3680,7 @@ Depois do push do DevOps, abrir a prévia da web no Chrome (`claude-in-chrome`),
 
 Com `npm run dev:api`, `npm run dev -w @fincontrol/web` e as credenciais de teste locais (Task 0), capturar `/planos` (aguardando pagamento, com o Brick aberto e com o QR code do Pix), o Perfil → Assinatura (cartão, cancelada e Pix) e a faixa do Pix, nas três larguras, sem rolagem lateral. Salvar em `docs/equipe/capturas/sp25/` (fora do git).
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add apps/web

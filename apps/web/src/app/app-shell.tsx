@@ -11,6 +11,7 @@ import { cn } from '../lib/cn';
 import { NotificationBell } from '../features/notifications/bell';
 import { useProLocked, useSubscription } from '../features/subscription/api';
 import { BlockedScreen } from '../features/subscription/blocked-screen';
+import { PixRenewalBanner } from '../features/subscription/pix-renewal-banner';
 import { TrialBanner } from '../features/subscription/trial-banner';
 import { TransactionForm } from '../features/transactions/transaction-form';
 import { BAR_ITEMS, isInMore, MORE_ITEMS, NAV_ITEMS } from './nav';
@@ -135,6 +136,7 @@ export function AppShell() {
     return <BlockedScreen subscription={subscription} />;
   }
   const trialDays = subscription?.enforced && subscription.status === 'trial' ? subscription.trialDaysLeft : null;
+  const pixEnd = subscription?.enforced && subscription.billing?.pixRenewalDue ? subscription.billing.currentPeriodEnd : null;
 
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[248px_minmax(0,1fr)]">
@@ -175,6 +177,11 @@ export function AppShell() {
           {trialDays != null && (
             <div className="order-last w-full sm:order-none sm:w-auto">
               <TrialBanner days={trialDays} />
+            </div>
+          )}
+          {pixEnd && (
+            <div className="order-last w-full sm:order-none sm:w-auto">
+              <PixRenewalBanner endsAt={pixEnd} />
             </div>
           )}
           <div className={cn('ml-auto', isDemo && 'sm:ml-0')}>

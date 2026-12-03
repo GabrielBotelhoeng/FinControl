@@ -1,0 +1,60 @@
+import type { SubscriptionDTO } from '@fincontrol/shared';
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { AppShell } from '../../app/app-shell';
+import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
+import { renderApp } from '../../test/render';
+import { SubscriptionPanel } from './subscription-panel';
+
+vi.mock('@mercadopago/sdk-react', () => ({ initMercadoPago: vi.fn(), CardPayment: () => <p>formulário do cartão</p> }));
+vi.mock('../../lib/mercadopago', () => ({ mpPublicKey: () => 'TEST-chave', ensureMercadoPago: () => true }));
+
+const BILLING = {
+  available: true,
+  paymentMethod: 'card' as const,
+  paidPlan: 'pro' as const,
+  currentPeriodEnd: '2026-12-11T15:00:00.000Z',
+  cardLast4: '4242',
+  pendingPlan: null,
+  pendingCycle: null,
+  canceledAt: null,
+  pixRenewalDue: false,
+};
+const ACTIVE: SubscriptionDTO = { ...PRO_SUBSCRIPTION, status: 'active', plan: 'pro', billingCycle: 'monthly', enforced: true, billing: BILLING };
+
+describe('Perfil → Assinatura (sub-projeto 25, M8)', () => {
+  it('mostra plano, próxima cobrança e o final do cartão', async () => {
+    renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': ACTIVE }) });
+    expect(await screen.findByText('Pro mensal')).toBeInTheDocument();
+    expect(screen.getByText(/Próxima cobrança em 11\/12/)).toBeInTheDocument();
+    expect(screen.getByText(/final 4242/)).toBeInTheDocument();
+  });
+
+  it('cancelar pede confirmação e mostra até quando o acesso vale', async () => {
+    const cancel = vi.fn(() => ({ ...ACTIVE, billing: { ...BILLING, canceledAt: '2026-11-11T15:00:00.000Z' } }));
+    renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': ACTIVE, 'POST /billing/cancel': cancel }) });
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar assinatura' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, cancelar' }));
+    expect(cancel).toHaveBeenCalled();
+    expect(await screen.findByText(/Assinatura cancelada. Seu acesso vai até 11\/12/)).toBeInTheDocument();
+  });
+
+  it('Pix anual: vencimento e o botão de pagar o próximo ano', async () => {
+    renderApp(<SubscriptionPanel />, {
+      api: fakeApi({
+        'GET /me/subscription': { ...ACTIVE, billingCycle: 'yearly', billing: { ...BILLING, paymentMethod: 'pix', cardLast4: null, pixRenewalDue: true } },
+      }),
+    });
+    expect(await screen.findByText(/Vence em 11\/12/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Pagar o próximo ano' })).toHaveAttribute('href', '/planos');
+  });
+
+  it('faixa do Pix no app a 7 dias do fim (M4)', async () => {
+    renderApp(<AppShell />, {
+      path: '/*',
+      api: fakeApi({ 'GET /me/subscription': { ...ACTIVE, billingCycle: 'yearly', billing: { ...BILLING, paymentMethod: 'pix', pixRenewalDue: true } } }),
+    });
+    expect(await screen.findByText(/Seu plano anual vence em 11\/12/)).toBeInTheDocument();
+  });
+});

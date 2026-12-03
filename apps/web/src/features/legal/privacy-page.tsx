@@ -96,6 +96,12 @@ export default function PrivacyPage() {
             tratamento de dados da Vercel.
           </li>
           <li>
+            <strong>Mercado Pago:</strong> processa os pagamentos da assinatura (cartão e Pix). Os dados do cartão são digitados no
+            formulário do próprio Mercado Pago e vão direto para ele; o FinControl não guarda os dados do cartão, só o código da
+            assinatura e os 4 últimos dígitos, para mostrar no seu perfil. O Mercado Pago recebe o seu e-mail e trata os dados do
+            pagamento conforme a política de privacidade dele.
+          </li>
+          <li>
             <strong>Google:</strong> apenas se você usar o login com Google. Essa etapa acontece nos servidores do Google, que podem ficar
             fora do Brasil.
           </li>
