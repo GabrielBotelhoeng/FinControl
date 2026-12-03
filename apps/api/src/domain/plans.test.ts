@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, trialEndFrom, type SubscriptionState } from './plans';
+import { addMonthsUtc, DAY_MS, daysLeft, deleteAtOf, effectivePlan, trialEndFrom, type SubscriptionState } from './plans';
 
 const NOW = new Date('2026-12-02T15:00:00Z');
 const HOUR = 60 * 60 * 1000;
@@ -58,5 +58,44 @@ describe('deleteAtOf e daysLeft', () => {
     expect(daysLeft(at(HOUR), NOW)).toBe(1);
     expect(daysLeft(at(-HOUR), NOW)).toBe(0);
     expect(trialEndFrom(NOW)).toEqual(at(7 * DAY_MS));
+  });
+});
+
+describe('incomplete e meses (sub-projeto 25)', () => {
+  it('incomplete é bloqueado e apagado 30 dias depois da criação (M5)', () => {
+    const inc = sub({ status: 'incomplete', createdAt: at(-2 * DAY_MS) });
+    expect(effectivePlan(inc, NOW, true)).toBe('blocked');
+    expect(effectivePlan(inc, NOW, false)).toBe('pro');
+    expect(deleteAtOf(inc, NOW, true)).toEqual(at(28 * DAY_MS));
+  });
+
+  it('soma meses no calendário, sem passar do último dia do mês', () => {
+    expect(addMonthsUtc(new Date('2026-01-31T12:00:00Z'), 1)).toEqual(new Date('2026-02-28T12:00:00Z'));
+    expect(addMonthsUtc(new Date('2026-12-02T15:00:00Z'), 12)).toEqual(new Date('2027-12-02T15:00:00Z'));
+    expect(addMonthsUtc(new Date('2028-02-29T00:00:00Z'), 12)).toEqual(new Date('2029-02-28T00:00:00Z'));
+  });
+});
+
+describe('tolerância de cobrança de 3 dias (decisão do usuário, 2026-12-02)', () => {
+  const card = { paymentMethod: 'card' as const, providerRef: 'pre_1', canceledAt: null };
+
+  it('cartão em vigor: acesso até 2 dias e 23 h depois do fim; bloqueado aos 3 dias', () => {
+    const active = (end: Date) => sub({ status: 'active', plan: 'pro', currentPeriodEnd: end, ...card });
+    expect(effectivePlan(active(at(-(2 * DAY_MS + 23 * HOUR))), NOW, true)).toBe('pro');
+    expect(effectivePlan(active(at(-3 * DAY_MS)), NOW, true)).toBe('blocked');
+    const trial = (end: Date) => sub({ status: 'trial', trialEndsAt: end, ...card });
+    expect(effectivePlan(trial(at(-(2 * DAY_MS + 23 * HOUR))), NOW, true)).toBe('pro');
+    expect(effectivePlan(trial(at(-3 * DAY_MS)), NOW, true)).toBe('blocked');
+  });
+
+  it('cancelada e Pix bloqueiam no fim do período, como antes', () => {
+    expect(effectivePlan(sub({ status: 'active', plan: 'pro', currentPeriodEnd: NOW, ...card, canceledAt: at(-DAY_MS) }), NOW, true)).toBe('blocked');
+    expect(effectivePlan(sub({ status: 'active', plan: 'pro', currentPeriodEnd: NOW, paymentMethod: 'pix', providerRef: 'ORD1' }), NOW, true)).toBe('blocked');
+    expect(effectivePlan(sub({ status: 'trial', trialEndsAt: NOW }), NOW, true)).toBe('blocked');
+  });
+
+  it('a carência de 30 dias para apagar conta a partir do fim da tolerância', () => {
+    const s = sub({ status: 'active', plan: 'pro', currentPeriodEnd: at(-4 * DAY_MS), ...card });
+    expect(deleteAtOf(s, NOW, true)).toEqual(at(-4 * DAY_MS + 3 * DAY_MS + 30 * DAY_MS));
   });
 });

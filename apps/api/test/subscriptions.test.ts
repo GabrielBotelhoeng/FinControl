@@ -60,7 +60,7 @@ describe('GET /me/subscription', () => {
     const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
     expect(res.body).toEqual({
       status: 'trial', plan: 'pro', billingCycle: null, trialEndsAt: new Date(FIXED_NOW.getTime() + 7 * DAY_MS).toISOString(),
-      trialDaysLeft: 7, deleteAt: null, daysUntilDelete: null, enforced: true, proData: null,
+      trialDaysLeft: 7, deleteAt: null, daysUntilDelete: null, enforced: true, proData: null, billing: null,
     });
   });
 

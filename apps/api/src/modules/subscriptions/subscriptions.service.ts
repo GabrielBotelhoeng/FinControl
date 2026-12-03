@@ -85,6 +85,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
         daysUntilDelete: deleteAt ? daysLeft(deleteAt, now) : null,
         enforced: deps.enforced,
         proData: plan === 'essential' ? await deps.repo.proDataCounts(claims.userId) : null,
+        billing: null,
       };
     },
 

@@ -44,6 +44,7 @@ export const PRO_SUBSCRIPTION: SubscriptionDTO = {
   daysUntilDelete: null,
   enforced: false,
   proData: null,
+  billing: null,
 };
 
 /** ApiClient falso: rotas por "MÉTODO /caminho" (prefixo); sem rota lança erro para o teste falhar alto. */
