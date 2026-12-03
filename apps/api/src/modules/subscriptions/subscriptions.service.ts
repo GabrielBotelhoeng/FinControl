@@ -1,5 +1,5 @@
-import type { EffectivePlan, SubscriptionDTO } from '@fincontrol/shared';
-import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import type { BillingDTO, EffectivePlan, SubscriptionDTO } from '@fincontrol/shared';
+import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, PIX_RENEWAL_NOTICE_DAYS, trialEndFrom, type SubscriptionState } from '../../domain/plans';
 import { UnauthorizedError } from '../../http/errors';
 import type { Logger } from '../../infra/logger';
 import type { Notifier } from '../../infra/notifier';
@@ -15,6 +15,8 @@ export type SubscriptionsServiceDeps = {
   enforced: boolean;
   courtesyEmails: readonly string[];
   logger: Logger;
+  /** Sub-projeto 25: o Mercado Pago está configurado. */
+  billingAvailable?: boolean;
   /** Contas apagadas por rodada (padrão 50); os testes usam um lote menor. */
   deleteBatch?: number;
 };
@@ -60,6 +62,23 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     return sub;
   }
 
+  function billingOf(sub: SubscriptionState, now: Date): BillingDTO {
+    const end = sub.currentPeriodEnd;
+    const pixRenewalDue =
+      sub.paymentMethod === 'pix' && sub.status === 'active' && end !== null && end > now && end.getTime() - now.getTime() <= PIX_RENEWAL_NOTICE_DAYS * DAY_MS;
+    return {
+      available: deps.billingAvailable ?? false,
+      paymentMethod: sub.paymentMethod ?? null,
+      paidPlan: sub.status === 'courtesy' ? null : sub.plan,
+      currentPeriodEnd: end?.toISOString() ?? null,
+      cardLast4: sub.cardLast4 ?? null,
+      pendingPlan: sub.pendingPlan ?? null,
+      pendingCycle: sub.pendingCycle ?? null,
+      canceledAt: sub.canceledAt?.toISOString() ?? null,
+      pixRenewalDue,
+    };
+  }
+
   return {
     /** O que o middleware usa em toda requisição. Com a chave desligada (P11), nenhuma consulta: Pro, como antes. */
     async access(claims: AuthClaims): Promise<Access> {
@@ -85,7 +104,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
         daysUntilDelete: deleteAt ? daysLeft(deleteAt, now) : null,
         enforced: deps.enforced,
         proData: plan === 'essential' ? await deps.repo.proDataCounts(claims.userId) : null,
-        billing: null,
+        billing: sub ? billingOf(sub, now) : null,
       };
     },
 

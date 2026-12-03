@@ -71,7 +71,7 @@ export function buildContainer(deps: AppDeps) {
   });
   const subscriptions = createSubscriptionsService({
     repo: createSubscriptionsRepository(deps.db), profile, notifier: deps.notifier ?? silentNotifier, clock: deps.clock, logger: deps.logger,
-    enforced: deps.config.BILLING_ENFORCED, courtesyEmails: deps.config.COURTESY_EMAILS,
+    enforced: deps.config.BILLING_ENFORCED, courtesyEmails: deps.config.COURTESY_EMAILS, billingAvailable: mercadoPago !== null,
   });
   const dataExport = createDataExporter(deps.db);
   const accountsRepo = createAccountsRepository(deps.db);

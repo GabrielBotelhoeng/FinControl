@@ -199,7 +199,8 @@ describe('trocar plano, cancelar e trocar cartão (M7, M8; critérios 5 e 6)', (
   it('cancelar mantém o acesso até o fim do período (critério 6)', async () => {
     const { app, mp } = setup();
     const user = await activeCard(app, 'cancela@fincontrol.dev', 'pro');
-    await request(app).post('/api/v1/billing/cancel').set(user.auth).expect(200);
+    const res = await request(app).post('/api/v1/billing/cancel').set(user.auth).expect(200);
+    expect(res.body).toMatchObject({ plan: 'pro', billing: { available: true, canceledAt: FIXED_NOW.toISOString() } });
     expect(mp.preapprovals.get('pre_1')!.status).toBe('cancelled');
     expect(await row(user.id)).toMatchObject({ status: 'active', canceledAt: FIXED_NOW });
     await request(app).get('/api/v1/accounts').set(user.auth).expect(200);

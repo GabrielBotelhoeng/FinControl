@@ -86,8 +86,41 @@ describe('GET /me/subscription', () => {
     const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
     expect(res.body).toEqual({
       status: 'trial', plan: 'pro', billingCycle: null, trialEndsAt: new Date(FIXED_NOW.getTime() + 7 * DAY_MS).toISOString(),
-      trialDaysLeft: 7, deleteAt: null, daysUntilDelete: null, enforced: true, proData: null, billing: null,
+      trialDaysLeft: 7, deleteAt: null, daysUntilDelete: null, enforced: true, proData: null,
+      billing: { available: false, paymentMethod: null, paidPlan: null, currentPeriodEnd: null, cardLast4: null, pendingPlan: null, pendingCycle: null, canceledAt: null, pixRenewalDue: false },
     });
+  });
+
+  it('mostra a cobrança: cartão, final, próxima cobrança e o que está agendado (sub-projeto 25)', async () => {
+    const user = await inTrial('cobranca@fincontrol.dev');
+    const end = new Date(FIXED_NOW.getTime() + 20 * DAY_MS);
+    await testDb.subscription.update({
+      where: { userId: user.id },
+      data: { status: 'active', plan: 'pro', billingCycle: 'monthly', currentPeriodEnd: end, paymentMethod: 'card', providerRef: 'pre_1', cardLast4: '4242', pendingPlan: 'essential' },
+    });
+    const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(res.body.billing).toEqual({
+      available: false, paymentMethod: 'card', paidPlan: 'pro', currentPeriodEnd: end.toISOString(), cardLast4: '4242',
+      pendingPlan: 'essential', pendingCycle: null, canceledAt: null, pixRenewalDue: false,
+    });
+  });
+
+  it('Pix anual a 7 dias do fim acende a faixa; a 8 dias, não (M4)', async () => {
+    const user = await inTrial('pixfaixa@fincontrol.dev');
+    const set = (days: number) =>
+      testDb.subscription.update({
+        where: { userId: user.id },
+        data: { status: 'active', plan: 'pro', billingCycle: 'yearly', paymentMethod: 'pix', currentPeriodEnd: new Date(FIXED_NOW.getTime() + days * DAY_MS) },
+      });
+    await set(7);
+    expect((await request(app).get('/api/v1/me/subscription').set(user.auth)).body.billing.pixRenewalDue).toBe(true);
+    await set(8);
+    expect((await request(app).get('/api/v1/me/subscription').set(user.auth)).body.billing.pixRenewalDue).toBe(false);
+  });
+
+  it('a demo não tem cobrança', async () => {
+    const visitor = await newUser({ isAnonymous: true });
+    expect((await request(app).get('/api/v1/me/subscription').set(visitor.auth)).body.billing).toBeNull();
   });
 
   it('Essencial: prévia com as contagens reais do que está guardado (P6, P7)', async () => {
