@@ -2,6 +2,7 @@ import type { Router } from 'express';
 import { accountsRouter } from '../modules/accounts/accounts.routes';
 import { assetsRouter } from '../modules/assets/assets.routes';
 import { assistantRouter } from '../modules/assistant/assistant.routes';
+import { billingRouter } from '../modules/billing/billing.routes';
 import { banksRouter } from '../modules/bank-rates/bank-rates.routes';
 import { budgetsRouter, planningRouter } from '../modules/budgets/budgets.routes';
 import { calendarRouter } from '../modules/calendar/calendar.routes';
@@ -29,6 +30,7 @@ import type { Container } from './container';
 export function registerRoutes(api: Router, c: Container, opts: { rateLimitEnabled: boolean }): void {
   api.use('/me/subscription', subscriptionRouter(c.subscriptions));
   api.use('/me', profileRouter(c.profile, c.dataExport, c.clock));
+  api.use('/billing', billingRouter(c.billing, c.subscriptions, opts));
   api.use('/accounts', accountsRouter(c.accounts));
   api.use('/categories', categoriesRouter(c.categories));
   api.use('/transactions', transactionsRouter(c.transactions));

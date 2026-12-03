@@ -1,0 +1,154 @@
+import request from 'supertest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config/env';
+import { DAY_MS } from '../src/domain/plans';
+import { emailHash } from '../src/modules/subscriptions/subscriptions.repository';
+import { buildTestApp, FIXED_NOW } from './helpers/app';
+import { newUser } from './helpers/auth';
+import { resetDb, testDb } from './helpers/db';
+import { fakeMercadoPago, WEBHOOK_SECRET } from './helpers/fakes';
+
+const config = { ...loadConfig(), BILLING_ENFORCED: true, MP_ACCESS_TOKEN: 'APP_USR-teste', MP_WEBHOOK_SECRET: WEBHOOK_SECRET };
+const row = (userId: string) => testDb.subscription.findUnique({ where: { userId } });
+const card = { plan: 'pro', cycle: 'monthly', cardToken: 'tok_aprovado', cardLast4: '4242' };
+type App = ReturnType<typeof buildTestApp>['app'];
+
+function setup() {
+  const mp = fakeMercadoPago();
+  const { app } = buildTestApp({ config, mercadoPago: mp.client });
+  return { app, mp };
+}
+
+async function freshUser(app: App, email: string) {
+  const user = await newUser({ email });
+  await request(app).get('/api/v1/me').set(user.auth).expect(200);
+  return user;
+}
+
+describe('POST /billing/subscribe (sub-projeto 25)', () => {
+  beforeEach(resetDb);
+
+  it('cartão aprovado: teste de 7 dias com a assinatura criada e a primeira cobrança no fim do teste (critério 1)', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'assina@fincontrol.dev');
+    const res = await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    const trialEnd = new Date(FIXED_NOW.getTime() + 7 * DAY_MS);
+    expect(mp.calls[0]).toMatchObject({
+      op: 'createPreapproval',
+      args: [expect.objectContaining({ userId: user.id, plan: 'pro', cycle: 'monthly', cardTokenId: 'tok_aprovado', payerEmail: 'assina@fincontrol.dev', startDate: trialEnd })],
+    });
+    expect(await row(user.id)).toMatchObject({
+      status: 'trial', trialEndsAt: trialEnd, plan: 'pro', billingCycle: 'monthly', provider: 'mercadopago', providerRef: 'pre_1', paymentMethod: 'card', cardLast4: '4242',
+    });
+    expect(res.body).toMatchObject({ status: 'trial', plan: 'pro', trialDaysLeft: 7 });
+    expect(await testDb.trialHistory.count({ where: { emailHash: emailHash('assina@fincontrol.dev') } })).toBe(1);
+  });
+
+  it('cartão recusado: continua aguardando, mensagem em português e o teste não é gasto (critério 1)', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'recusado@fincontrol.dev');
+    mp.refuseCard();
+    const res = await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(422);
+    expect(res.body.detail).toBe('Cartão recusado. Confira os dados ou use outro cartão.');
+    expect(await row(user.id)).toMatchObject({ status: 'incomplete', providerRef: null });
+    expect(await testDb.trialHistory.count()).toBe(0);
+  });
+
+  it('Mercado Pago fora do ar: 503 com a mensagem de indisponível', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'foradoar@fincontrol.dev');
+    mp.goDown();
+    const res = await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(503);
+    expect(res.body.detail).toBe('O pagamento está indisponível agora. Tente de novo em alguns minutos.');
+  });
+
+  it('quem volta depois de expirar assina sem teste: cobrança na hora, e o estado muda só com o aviso', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'volta@fincontrol.dev');
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: FIXED_NOW } });
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send({ ...card, plan: 'essential', cycle: 'yearly' }).expect(200);
+    expect(mp.calls[0]!.args[0]).toMatchObject({ startDate: null, plan: 'essential', cycle: 'yearly' });
+    expect(await row(user.id)).toMatchObject({ status: 'expired', providerRef: 'pre_1', paymentMethod: 'card' });
+  });
+
+  it('o e-mail que já testou nasce bloqueado e assina sem outro teste', async () => {
+    const { app, mp } = setup();
+    await testDb.trialHistory.create({ data: { emailHash: emailHash('ja@fincontrol.dev'), usedAt: FIXED_NOW } });
+    const user = await freshUser(app, 'ja@fincontrol.dev');
+    expect(await row(user.id)).toMatchObject({ status: 'expired' });
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    expect(mp.calls[0]!.args[0]).toMatchObject({ startDate: null });
+  });
+
+  it('dois "Assinar" ao mesmo tempo: uma assinatura só no Mercado Pago, e o teste não se perde (Review Focus 4)', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'dois@fincontrol.dev');
+    const [a, b] = await Promise.all([
+      request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card),
+      request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect((a.status === 409 ? a : b).body.detail).toMatch(/Sua conta já tem um plano/);
+    expect(mp.calls.filter((c) => c.op === 'createPreapproval')).toHaveLength(1);
+    expect(await row(user.id)).toMatchObject({ status: 'trial', providerRef: 'pre_1' });
+    expect(await testDb.trialHistory.count()).toBe(1);
+  });
+
+  it('quem já tem plano recebe 409; a demo, 403; corpo inválido, 400', async () => {
+    const { app } = setup();
+    const user = await freshUser(app, 'ativo@fincontrol.dev');
+    await testDb.subscription.update({
+      where: { userId: user.id }, data: { status: 'active', plan: 'pro', billingCycle: 'monthly', currentPeriodEnd: new Date(FIXED_NOW.getTime() + 10 * DAY_MS) },
+    });
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(409);
+    const visitor = await newUser({ isAnonymous: true });
+    await request(app).post('/api/v1/billing/subscribe').set(visitor.auth).send(card).expect(403);
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send({ plan: 'pro' }).expect(400);
+  });
+
+  it('sandbox: o e-mail do comprador de teste substitui o da conta', async () => {
+    const mp = fakeMercadoPago();
+    const { app } = buildTestApp({ config: { ...config, MP_TEST_PAYER_EMAIL: 'test_user_9@testuser.com' }, mercadoPago: mp.client });
+    const user = await freshUser(app, 'sandbox@fincontrol.dev');
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    expect(mp.calls[0]!.args[0]).toMatchObject({ payerEmail: 'test_user_9@testuser.com' });
+  });
+
+  it('sem Mercado Pago configurado: 503', async () => {
+    const { app } = buildTestApp({ config: { ...config, MP_ACCESS_TOKEN: undefined, MP_WEBHOOK_SECRET: undefined } });
+    const user = await freshUser(app, 'semmp@fincontrol.dev');
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(503);
+  });
+});
+
+describe('POST /billing/pix (sub-projeto 25, M4)', () => {
+  beforeEach(resetDb);
+
+  it('devolve o QR code do anual sem mudar o estado (critério 2)', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'pix@fincontrol.dev');
+    const res = await request(app).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'essential' }).expect(200);
+    expect(res.body).toEqual({
+      orderId: 'ORD1', qrCode: '00020126580014br.gov.bcb.pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: new Date(FIXED_NOW.getTime() + 30 * 60 * 1000).toISOString(),
+    });
+    expect(mp.calls[0]!.args[0]).toMatchObject({ userId: user.id, plan: 'essential', payerEmail: 'pix@fincontrol.dev' });
+    expect((mp.calls[0]!.args[0] as { payerFirstName?: string }).payerFirstName).toBeUndefined();
+    expect(await row(user.id)).toMatchObject({ status: 'incomplete' });
+  });
+
+  it('no sandbox, o pagador é o comprador de teste com o nome APRO (aprova o Pix de teste)', async () => {
+    const mp = fakeMercadoPago();
+    const { app } = buildTestApp({ config: { ...config, MP_TEST_PAYER_EMAIL: 'test_user_9@testuser.com' }, mercadoPago: mp.client });
+    const user = await freshUser(app, 'pixsandbox@fincontrol.dev');
+    await request(app).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'pro' }).expect(200);
+    expect(mp.calls[0]!.args[0]).toMatchObject({ payerEmail: 'test_user_9@testuser.com', payerFirstName: 'APRO' });
+  });
+
+  it('assinatura no cartão em vigor: 409 pedindo para cancelar antes', async () => {
+    const { app } = setup();
+    const user = await freshUser(app, 'pixcartao@fincontrol.dev');
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    const res = await request(app).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'pro' }).expect(409);
+    expect(res.body.detail).toMatch(/cancele a assinatura/i);
+  });
+});

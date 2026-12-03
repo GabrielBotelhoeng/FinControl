@@ -1,5 +1,8 @@
 import { createAnthropicClient } from '../infra/ai-client';
 import { createBcbClient } from '../infra/bcb-client';
+import { createMercadoPagoClient } from '../infra/mercadopago-client';
+import { createBillingRepository } from '../modules/billing/billing.repository';
+import { createBillingService } from '../modules/billing/billing.service';
 import { createAssistantRepository } from '../modules/assistant/assistant.repository';
 import { createAssistantService } from '../modules/assistant/assistant.service';
 import { createAssistantTools } from '../modules/assistant/assistant.tools';
@@ -54,6 +57,13 @@ import { createTransactionsService } from '../modules/transactions/transactions.
 import type { AppDeps } from './deps';
 
 export function buildContainer(deps: AppDeps) {
+  const { MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET, MP_TEST_PAYER_EMAIL } = deps.config;
+  // O `deps.fetchFn` é do Banco Central e não é reaproveitado: um teste do BCB nunca fala com o Mercado Pago.
+  const mercadoPago = deps.mercadoPago ?? (MP_ACCESS_TOKEN ? createMercadoPagoClient({ accessToken: MP_ACCESS_TOKEN }) : null);
+  const billing = createBillingService({
+    repo: createBillingRepository(deps.db), mp: mercadoPago, clock: deps.clock, logger: deps.logger, webOrigin: deps.config.WEB_ORIGIN,
+    testPayerEmail: MP_TEST_PAYER_EMAIL ?? null, webhookSecret: MP_WEBHOOK_SECRET ?? null,
+  });
   const provisioner = createProvisioner(deps.db, { clock: deps.clock, courtesyEmails: deps.config.COURTESY_EMAILS, enforced: deps.config.BILLING_ENFORCED });
   const profile = createProfileService({ repo: createProfileRepository(deps.db), provisioner, authAdmin: deps.authAdmin });
   const subscriptions = createSubscriptionsService({
@@ -156,7 +166,7 @@ export function buildContainer(deps: AppDeps) {
       ),
   });
   return {
-    provisioner, profile, subscriptions, dataExport, clock: deps.clock, accountsRepo, accounts, categoriesRepo, categories,
+    provisioner, profile, subscriptions, billing, mercadoPago, dataExport, clock: deps.clock, accountsRepo, accounts, categoriesRepo, categories,
     transactionsRepo, validateRefs, recurrencesRepo, recurrences, transactions, dashboard, demo,
     cardsRepo, cards, bankRates, loansRepo, loans, budgets, goalsRepo, goals, debtsReader, debts, assetsRepo, assets, netWorth, calendar, imports, repeated, onboarding, tags, reports,
     notifications, push, assistant,

@@ -1,0 +1,128 @@
+import { randomUUID } from 'node:crypto';
+import type { PixChargeDTO, PixInput, SubscribeInput } from '@fincontrol/shared';
+import { trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import { ConflictError, ForbiddenError, ServiceUnavailableError, UnprocessableError } from '../../http/errors';
+import type { Logger } from '../../infra/logger';
+import { MercadoPagoError, type MercadoPagoClient } from '../../infra/mercadopago-client';
+import type { AuthClaims } from '../../infra/token-verifier';
+import { emailHash } from '../subscriptions/subscriptions.repository';
+import type { BillingRepository } from './billing.repository';
+
+export const REFUSED = 'Cartão recusado. Confira os dados ou use outro cartão.';
+export const UNAVAILABLE = 'O pagamento está indisponível agora. Tente de novo em alguns minutos.';
+const PIX_MINUTES = 30;
+
+export type BillingServiceDeps = {
+  repo: BillingRepository;
+  mp: MercadoPagoClient | null;
+  clock: () => Date;
+  logger: Logger;
+  webOrigin: string;
+  /** Só no sandbox (M10): o comprador de teste no lugar do e-mail da conta. */
+  testPayerEmail: string | null;
+  webhookSecret: string | null;
+};
+
+export function createBillingService(deps: BillingServiceDeps) {
+  function client(): MercadoPagoClient {
+    if (!deps.mp) throw new ServiceUnavailableError(UNAVAILABLE);
+    return deps.mp;
+  }
+
+  /** Converte o erro do Mercado Pago na mensagem em português. Nos logs, só o status e o código (nunca o corpo nem o token). */
+  function translate(err: unknown, refusedMessage: string): Error {
+    if (err instanceof MercadoPagoError && err.refused) {
+      deps.logger.warn({ status: err.status, code: err.code }, 'Mercado Pago recusou');
+      return new UnprocessableError(refusedMessage);
+    }
+    deps.logger.error({ status: err instanceof MercadoPagoError ? err.status : undefined, name: err instanceof Error ? err.name : undefined }, 'falha ao falar com o Mercado Pago');
+    return new ServiceUnavailableError(UNAVAILABLE);
+  }
+
+  async function callMp<T>(fn: () => Promise<T>, refusedMessage: string): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      throw translate(err, refusedMessage);
+    }
+  }
+
+  function payerEmail(claims: AuthClaims): string {
+    const email = deps.testPayerEmail ?? claims.email?.trim();
+    if (!email) throw new UnprocessableError('Sua conta precisa de um e-mail para assinar.');
+    return email;
+  }
+
+  async function current(claims: AuthClaims): Promise<SubscriptionState> {
+    if (claims.isAnonymous) throw new ForbiddenError('A conta demo não assina planos. Crie sua conta para assinar.');
+    const sub = await deps.repo.find(claims.userId);
+    if (!sub) throw new ConflictError('Não achamos sua assinatura. Recarregue a página.');
+    return sub;
+  }
+
+  /** Assinatura do cartão em vigor (não cancelada). */
+  const cardLive = (sub: SubscriptionState): boolean =>
+    sub.paymentMethod === 'card' && !!sub.providerRef && !sub.canceledAt && (sub.status === 'trial' || sub.status === 'active');
+
+  return {
+    /**
+     * M3 e M5: cria a assinatura do cartão. `incomplete` com o teste livre vira `trial` de 7 dias, com a primeira
+     * cobrança no fim dele; quem já testou ou está `expired` é cobrado na hora, e o estado muda com o aviso da cobrança.
+     */
+    async subscribe(claims: AuthClaims, input: SubscribeInput): Promise<void> {
+      const mp = client();
+      if (claims.isAnonymous) throw new ForbiddenError('A conta demo não assina planos. Crie sua conta para assinar.');
+      const email = payerEmail(claims);
+      const hash = claims.email ? emailHash(claims.email) : null;
+      // Tudo sob a trava da conta (Review Focus 4). Um erro aqui dentro desfaz a reserva do teste.
+      const done = await deps.repo.subscribeLocked(claims.userId, async (ops) => {
+        const sub = await ops.read();
+        if (!sub) throw new ConflictError('Não achamos sua assinatura. Recarregue a página.');
+        if (sub.status !== 'incomplete' && sub.status !== 'expired') {
+          throw new ConflictError('Sua conta já tem um plano. Para mudar, use "Trocar plano" no Perfil.');
+        }
+        const now = deps.clock();
+        const trial = sub.status === 'incomplete' && (hash === null || (await ops.claimTrial(hash, now)));
+        const startDate = trial ? trialEndFrom(now) : null;
+        const pre = await callMp(
+          () =>
+            mp.createPreapproval({
+              userId: claims.userId, plan: input.plan, cycle: input.cycle, cardTokenId: input.cardToken, payerEmail: email, startDate, backUrl: `${deps.webOrigin}/perfil`,
+            }),
+          REFUSED,
+        );
+        await ops.saveCard({ trialEndsAt: startDate, plan: input.plan, cycle: input.cycle, providerRef: pre.id, cardLast4: input.cardLast4 ?? null });
+        return { preapprovalId: pre.id, trial };
+      });
+      if (!done) throw new ConflictError('Sua conta foi excluída.');
+      deps.logger.info({ userId: claims.userId, ...done }, 'assinatura no cartão criada');
+    },
+
+    /** M4: QR code do Pix anual. O estado só muda com o aviso de pagamento aprovado. */
+    async pix(claims: AuthClaims, input: PixInput): Promise<PixChargeDTO> {
+      const mp = client();
+      const sub = await current(claims);
+      if (cardLive(sub)) throw new ConflictError('Sua assinatura é no cartão. Para pagar no Pix, cancele a assinatura no Perfil primeiro.');
+      if (sub.status === 'courtesy') throw new ConflictError('Sua conta já tem o Pro de cortesia.');
+      const email = payerEmail(claims);
+      const now = deps.clock();
+      const order = await callMp(
+        () =>
+          mp.createPixOrder({
+            userId: claims.userId, plan: input.plan, payerEmail: email, idempotencyKey: randomUUID(),
+            // Só no sandbox: o nome APRO faz o Mercado Pago aprovar o Pix de teste sozinho.
+            ...(deps.testPayerEmail ? { payerFirstName: 'APRO' } : {}),
+          }),
+        'Não foi possível gerar o Pix agora. Tente de novo em alguns minutos.',
+      );
+      if (!order.qrCode || !order.qrCodeBase64) {
+        deps.logger.error({ orderId: order.id }, 'order do Pix sem QR code');
+        throw new ServiceUnavailableError(UNAVAILABLE);
+      }
+      deps.logger.info({ userId: claims.userId, orderId: order.id }, 'Pix anual gerado');
+      return { orderId: order.id, qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt: new Date(now.getTime() + PIX_MINUTES * 60_000).toISOString() };
+    },
+  };
+}
+
+export type BillingService = ReturnType<typeof createBillingService>;
