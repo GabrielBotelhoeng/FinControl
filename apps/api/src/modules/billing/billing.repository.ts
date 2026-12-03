@@ -1,5 +1,5 @@
 import type { BillingCycle, PaidPlan } from '@fincontrol/shared';
-import type { SubscriptionState } from '../../domain/plans';
+import { addMonthsUtc, type SubscriptionState } from '../../domain/plans';
 import type { Db, DbClient } from '../../infra/prisma';
 import { lockProfile } from '../../infra/profile-lock';
 
@@ -93,6 +93,71 @@ export function createBillingRepository(db: Db) {
     },
     async setCard(userId: string, providerRef: string, cardLast4: string | null): Promise<boolean> {
       return locked(userId, async (tx) => (await tx.subscription.updateMany({ where: { userId, providerRef }, data: { cardLast4 } })).count === 1, false);
+    },
+    /** M9: registra o aviso. Falso se ele já foi processado; um que falhou antes é processado de novo. */
+    async beginEvent(id: string, type: string, resourceId: string, now: Date): Promise<boolean> {
+      await db.billingEvent.createMany({ data: [{ id, type, resourceId, receivedAt: now }], skipDuplicates: true });
+      const event = await db.billingEvent.findUnique({ where: { id }, select: { processedAt: true } });
+      return event?.processedAt === null;
+    },
+    async finishEvent(id: string, now: Date): Promise<void> {
+      await db.billingEvent.update({ where: { id }, data: { processedAt: now } });
+    },
+    /**
+     * Cobrança do cartão aprovada: `active` com o plano e o ciclo da assinatura no Mercado Pago (o que estava agendado
+     * entra aqui) e o período até a próxima cobrança, nunca para trás. Só a assinatura que é a da conta.
+     */
+    async activateFromCharge(userId: string, providerRef: string, data: { plan: PaidPlan; cycle: BillingCycle; periodEnd: Date }): Promise<boolean> {
+      return locked(
+        userId,
+        async (tx) => {
+          const sub = await tx.subscription.findFirst({ where: { userId, providerRef }, select: { currentPeriodEnd: true } });
+          if (!sub) return false;
+          const end = sub.currentPeriodEnd && sub.currentPeriodEnd > data.periodEnd ? sub.currentPeriodEnd : data.periodEnd;
+          await tx.subscription.update({
+            where: { userId },
+            data: {
+              status: 'active', plan: data.plan, billingCycle: data.cycle, pendingPlan: null, pendingCycle: null,
+              currentPeriodEnd: end, trialEndsAt: null, expiredAt: null, paymentMethod: 'card',
+            },
+          });
+          return true;
+        },
+        false,
+      );
+    },
+    async markCanceledByProvider(userId: string, providerRef: string, now: Date): Promise<boolean> {
+      return locked(
+        userId,
+        async (tx) =>
+          (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null } })).count === 1,
+        false,
+      );
+    },
+    /** Pix anual pago (M4): +12 meses a partir do fim do período em vigor (ou de agora), uma vez por order. */
+    async applyPix(userId: string, orderId: string, plan: PaidPlan, now: Date): Promise<'applied' | 'duplicate' | 'gone'> {
+      return locked<'applied' | 'duplicate' | 'gone'>(
+        userId,
+        async (tx) => {
+          const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, currentPeriodEnd: true } });
+          if (!sub) return 'gone';
+          const first = await tx.billingEvent.createMany({
+            data: [{ id: `pix-applied:${orderId}`, type: 'pix_applied', resourceId: orderId, receivedAt: now, processedAt: now }],
+            skipDuplicates: true,
+          });
+          if (first.count === 0) return 'duplicate';
+          const base = sub.status === 'active' && sub.currentPeriodEnd && sub.currentPeriodEnd > now ? sub.currentPeriodEnd : now;
+          await tx.subscription.update({
+            where: { userId },
+            data: {
+              status: 'active', plan, billingCycle: 'yearly', currentPeriodEnd: addMonthsUtc(base, 12), trialEndsAt: null, expiredAt: null,
+              provider: 'mercadopago', providerRef: orderId, paymentMethod: 'pix', cardLast4: null, canceledAt: null, pendingPlan: null, pendingCycle: null,
+            },
+          });
+          return 'applied';
+        },
+        'gone',
+      );
     },
   };
 }

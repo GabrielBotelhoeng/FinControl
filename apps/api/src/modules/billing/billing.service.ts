@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { CYCLE_MONTHS, PLAN_PRICES_CENTS, type BillingCycle, type CardInput, type ChangePlanInput, type PaidPlan, type PixChargeDTO, type PixInput, type SubscribeInput } from '@fincontrol/shared';
-import { trialEndFrom, type SubscriptionState } from '../../domain/plans';
-import { ConflictError, ForbiddenError, ServiceUnavailableError, UnprocessableError } from '../../http/errors';
+import { CYCLE_MONTHS, PLAN_PRICES_CENTS, planFromPrice, type BillingCycle, type CardInput, type ChangePlanInput, type PaidPlan, type PixChargeDTO, type PixInput, type SubscribeInput } from '@fincontrol/shared';
+import { addMonthsUtc, trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import { ConflictError, ForbiddenError, ServiceUnavailableError, UnauthorizedError, UnprocessableError } from '../../http/errors';
 import type { Logger } from '../../infra/logger';
 import { isCanceledStatus, MercadoPagoError, type MercadoPagoClient } from '../../infra/mercadopago-client';
+import { verifyMercadoPagoSignature } from '../../infra/mercadopago-signature';
 import type { AuthClaims } from '../../infra/token-verifier';
 import { emailHash } from '../subscriptions/subscriptions.repository';
 import type { BillingRepository } from './billing.repository';
@@ -84,7 +85,88 @@ export function createBillingService(deps: BillingServiceDeps) {
     }
   }
 
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const SAFE_ID = /^[\w-]{1,64}$/;
+  const PIX_REF = /^pix:([0-9a-f-]{36}):(essential|pro)$/i;
+
+  async function onPreapproval(id: string): Promise<void> {
+    const pre = await client().getPreapproval(id);
+    const userId = pre.externalReference;
+    if (!userId || !UUID.test(userId)) {
+      deps.logger.warn({ preapprovalId: id }, 'aviso de assinatura sem conta');
+      return;
+    }
+    if (isCanceledStatus(pre.status) || pre.status === 'paused') {
+      const done = await deps.repo.markCanceledByProvider(userId, pre.id, deps.clock());
+      deps.logger.info({ userId, preapprovalId: pre.id, status: pre.status, done }, 'assinatura encerrada pelo Mercado Pago');
+    }
+  }
+
+  async function onAuthorizedPayment(id: string): Promise<void> {
+    const mp = client();
+    const charge = await mp.getAuthorizedPayment(id);
+    if (charge.paymentStatus !== 'approved' || !charge.preapprovalId) {
+      // M6: recusada, o Mercado Pago tenta de novo; o acesso segue até o fim do período (e a tolerância de cobrança).
+      deps.logger.info({ chargeId: id, status: charge.status, paymentStatus: charge.paymentStatus }, 'cobrança da assinatura não aprovada');
+      return;
+    }
+    const pre = await mp.getPreapproval(charge.preapprovalId);
+    const userId = pre.externalReference;
+    const chosen = planFromPrice(pre.amountCents, pre.frequencyMonths);
+    if (!userId || !UUID.test(userId) || !chosen) {
+      deps.logger.error({ chargeId: id, preapprovalId: pre.id }, 'cobrança aprovada que não bate com nenhuma conta ou preço');
+      return;
+    }
+    const periodEnd = pre.nextPaymentDate ?? addMonthsUtc(deps.clock(), pre.frequencyMonths ?? 1);
+    const done = await deps.repo.activateFromCharge(userId, pre.id, { ...chosen, periodEnd });
+    if (!done) deps.logger.warn({ userId, preapprovalId: pre.id }, 'cobrança aprovada de uma assinatura que não é a da conta');
+  }
+
+  async function onOrder(id: string): Promise<void> {
+    const order = await client().getOrder(id);
+    if (order.status !== 'processed') {
+      deps.logger.info({ orderId: id, status: order.status }, 'Pix ainda não pago');
+      return;
+    }
+    const match = PIX_REF.exec(order.externalReference ?? '');
+    const plan = match?.[2]?.toLowerCase() as PaidPlan | undefined;
+    if (!match || !plan || order.totalCents !== PLAN_PRICES_CENTS[plan].yearly) {
+      deps.logger.error({ orderId: id }, 'Pix pago que não bate com nenhuma conta ou preço');
+      return;
+    }
+    const result = await deps.repo.applyPix(match[1]!.toLowerCase(), order.id, plan, deps.clock());
+    if (result === 'gone') deps.logger.error({ orderId: id }, 'Pix pago de uma conta apagada: estornar pelo painel do Mercado Pago');
+    else deps.logger.info({ orderId: id, result }, 'Pix anual aplicado');
+  }
+
+  const HANDLERS: Record<string, (id: string) => Promise<void>> = {
+    subscription_preapproval: onPreapproval,
+    subscription_authorized_payment: onAuthorizedPayment,
+    order: onOrder,
+  };
+
   return {
+    /**
+     * M9: aviso do Mercado Pago. Confere o x-signature, ignora o que não tratamos, processa cada evento uma vez e
+     * sempre busca o recurso no Mercado Pago. Lança (500) se o Mercado Pago falhar: o evento fica para o reenvio.
+     */
+    async notify(input: { xSignature?: string; xRequestId?: string; dataId?: string; type?: string; eventId?: string }): Promise<'processed' | 'duplicate' | 'ignored'> {
+      if (!deps.webhookSecret || !deps.mp) throw new ServiceUnavailableError(UNAVAILABLE);
+      const now = deps.clock();
+      if (!verifyMercadoPagoSignature({ xSignature: input.xSignature, xRequestId: input.xRequestId, dataId: input.dataId, secret: deps.webhookSecret, now })) {
+        throw new UnauthorizedError();
+      }
+      const type = input.type;
+      const handler = type ? HANDLERS[type] : undefined;
+      if (!type || !handler || !input.dataId || !SAFE_ID.test(input.dataId)) return 'ignored';
+      const eventId = input.eventId && SAFE_ID.test(input.eventId) ? input.eventId : `${type}:${input.dataId}:${input.xRequestId ?? ''}`;
+      if (!(await deps.repo.beginEvent(eventId, type, input.dataId, now))) return 'duplicate';
+      // Sem o callMp de propósito: a falha precisa virar 500, para o Mercado Pago reenviar, e não 422/503.
+      await handler(input.dataId);
+      await deps.repo.finishEvent(eventId, now);
+      return 'processed';
+    },
+
     /**
      * M3 e M5: cria a assinatura do cartão. `incomplete` com o teste livre vira `trial` de 7 dias, com a primeira
      * cobrança no fim dele; quem já testou ou está `expired` é cobrado na hora, e o estado muda com o aviso da cobrança.

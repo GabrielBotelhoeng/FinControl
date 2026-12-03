@@ -1,0 +1,178 @@
+import request from 'supertest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config/env';
+import { DAY_MS } from '../src/domain/plans';
+import { buildTestApp, FIXED_NOW } from './helpers/app';
+import { newUser } from './helpers/auth';
+import { resetDb, testDb } from './helpers/db';
+import { fakeMercadoPago, signWebhook, WEBHOOK_SECRET } from './helpers/fakes';
+
+const config = { ...loadConfig(), BILLING_ENFORCED: true, MP_ACCESS_TOKEN: 'APP_USR-teste', MP_WEBHOOK_SECRET: WEBHOOK_SECRET };
+const row = (userId: string) => testDb.subscription.findUnique({ where: { userId } });
+const card = { plan: 'pro', cycle: 'monthly', cardToken: 'tok', cardLast4: '4242' };
+type App = ReturnType<typeof buildTestApp>['app'];
+
+function setup() {
+  const mp = fakeMercadoPago();
+  const { app } = buildTestApp({ config, mercadoPago: mp.client });
+  /** Um aviso como o Mercado Pago manda: data.id e type na query, assinado; o corpo só tem o id do evento. */
+  const notify = (type: string, dataId: string, eventId: string, headers = signWebhook(dataId, { now: FIXED_NOW })) =>
+    request(app)
+      .post(`/api/v1/billing/webhook?data.id=${encodeURIComponent(dataId)}&type=${type}`)
+      .set(headers)
+      .send({ id: eventId, type, action: 'updated', data: { id: dataId } });
+  return { app, mp, notify };
+}
+
+async function subscribed(app: App, email: string) {
+  const user = await newUser({ email });
+  await request(app).get('/api/v1/me').set(user.auth).expect(200);
+  await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+  return user;
+}
+
+describe('webhook do Mercado Pago (sub-projeto 25, critério 3)', () => {
+  beforeEach(resetDb);
+
+  it('assinatura inválida: 401 e nada muda; não precisa de login', async () => {
+    const { app, mp, notify } = setup();
+    const user = await subscribed(app, 'forjado@fincontrol.dev');
+    mp.authorized.set('900', { id: '900', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved' });
+    await notify('subscription_authorized_payment', '900', 'ev1', signWebhook('900', { now: FIXED_NOW, secret: 'segredo-errado-123456' })).expect(401);
+    await notify('subscription_authorized_payment', '900', 'ev1', signWebhook('901', { now: FIXED_NOW })).expect(401);
+    expect(await row(user.id)).toMatchObject({ status: 'trial' });
+    expect(mp.calls.filter((c) => c.op === 'getAuthorizedPayment')).toHaveLength(0);
+  });
+
+  it('cobrança aprovada: active com o período novo, lido no Mercado Pago (critério 4)', async () => {
+    const { app, mp, notify } = setup();
+    const user = await subscribed(app, 'aprovada@fincontrol.dev');
+    const next = new Date(FIXED_NOW.getTime() + 37 * DAY_MS);
+    mp.preapprovals.get('pre_1')!.nextPaymentDate = next;
+    mp.authorized.set('900', { id: '900', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved' });
+    await notify('subscription_authorized_payment', '900', 'ev1').expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'pro', billingCycle: 'monthly', currentPeriodEnd: next, trialEndsAt: null, paymentMethod: 'card' });
+  });
+
+  it('o mesmo evento duas vezes: processado uma vez (critério 3)', async () => {
+    const { app, mp, notify } = setup();
+    await subscribed(app, 'repetido@fincontrol.dev');
+    mp.preapprovals.get('pre_1')!.nextPaymentDate = new Date(FIXED_NOW.getTime() + 37 * DAY_MS);
+    mp.authorized.set('900', { id: '900', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved' });
+    await notify('subscription_authorized_payment', '900', 'ev1').expect(200);
+    await notify('subscription_authorized_payment', '900', 'ev1').expect(200);
+    expect(mp.calls.filter((c) => c.op === 'getAuthorizedPayment')).toHaveLength(1);
+    expect(await testDb.billingEvent.findUnique({ where: { id: 'ev1' } })).toMatchObject({ type: 'subscription_authorized_payment', resourceId: '900', processedAt: FIXED_NOW });
+  });
+
+  it('cobrança recusada: nada muda, e o acesso segue até o fim do período (M6)', async () => {
+    const { app, mp, notify } = setup();
+    const user = await subscribed(app, 'recusada@fincontrol.dev');
+    mp.authorized.set('901', { id: '901', preapprovalId: 'pre_1', status: 'recycling', paymentStatus: 'rejected' });
+    await notify('subscription_authorized_payment', '901', 'ev2').expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'trial' });
+  });
+
+  it('downgrade agendado entra na renovação: o plano sai do valor da assinatura (critério 5)', async () => {
+    const { app, mp, notify } = setup();
+    const user = await subscribed(app, 'renova@fincontrol.dev');
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'active', trialEndsAt: null, currentPeriodEnd: new Date(FIXED_NOW.getTime() + DAY_MS) } });
+    await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'essential', cycle: 'yearly' }).expect(200);
+    mp.preapprovals.get('pre_1')!.nextPaymentDate = new Date(FIXED_NOW.getTime() + 365 * DAY_MS);
+    mp.authorized.set('902', { id: '902', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved' });
+    await notify('subscription_authorized_payment', '902', 'ev3').expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'essential', billingCycle: 'yearly', pendingPlan: null, pendingCycle: null });
+  });
+
+  it('assinatura cancelada pelo Mercado Pago: canceled_at, e a rotina expira no fim do período (critério 4)', async () => {
+    const { app, mp, notify } = setup();
+    const user = await subscribed(app, 'desistiu@fincontrol.dev');
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'active', trialEndsAt: null, currentPeriodEnd: new Date(FIXED_NOW.getTime() - 1) } });
+    mp.preapprovals.get('pre_1')!.status = 'cancelled';
+    await notify('subscription_preapproval', 'pre_1', 'ev4').expect(200);
+    expect(await row(user.id)).toMatchObject({ canceledAt: FIXED_NOW });
+    await request(app).get('/api/v1/internal/cron/subscriptions').set({ Authorization: `Bearer ${config.CRON_SECRET}` }).expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'expired' });
+  });
+
+  it('cobrança de outra assinatura da mesma conta: 200 e nada muda (Review Focus 3)', async () => {
+    const { app, mp, notify } = setup();
+    const user = await subscribed(app, 'alheio@fincontrol.dev');
+    mp.preapprovals.set('pre_x', { id: 'pre_x', status: 'authorized', externalReference: user.id, nextPaymentDate: new Date(FIXED_NOW.getTime() + 400 * DAY_MS), amountCents: 1999, frequencyMonths: 1 });
+    mp.authorized.set('903', { id: '903', preapprovalId: 'pre_x', status: 'processed', paymentStatus: 'approved' });
+    await notify('subscription_authorized_payment', '903', 'ev5').expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'trial' });
+  });
+
+  it('Mercado Pago fora do ar no meio do aviso: 500, e o reenvio processa (Review Focus 5)', async () => {
+    const { app, mp, notify } = setup();
+    const user = await subscribed(app, 'reenvio@fincontrol.dev');
+    mp.preapprovals.get('pre_1')!.nextPaymentDate = new Date(FIXED_NOW.getTime() + 37 * DAY_MS);
+    mp.authorized.set('904', { id: '904', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved' });
+    mp.goDown();
+    await notify('subscription_authorized_payment', '904', 'ev6').expect(500);
+    expect(await testDb.billingEvent.findUnique({ where: { id: 'ev6' } })).toMatchObject({ processedAt: null });
+    await notify('subscription_authorized_payment', '904', 'ev6').expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'active' });
+  });
+
+  it('tipos que não tratamos (payment) e ids estranhos: 200 sem chamar o Mercado Pago', async () => {
+    const { mp, notify } = setup();
+    await notify('payment', '123', 'ev7').expect(200);
+    await notify('subscription_preapproval', '../x', 'ev8', signWebhook('../x', { now: FIXED_NOW })).expect(200);
+    expect(mp.calls).toHaveLength(0);
+  });
+
+  it('sem o segredo configurado: 503', async () => {
+    const mp = fakeMercadoPago();
+    const { app } = buildTestApp({ config: { ...config, MP_ACCESS_TOKEN: undefined, MP_WEBHOOK_SECRET: undefined }, mercadoPago: mp.client });
+    await request(app).post('/api/v1/billing/webhook?data.id=1&type=order').set(signWebhook('1', { now: FIXED_NOW })).send({}).expect(503);
+  });
+});
+
+describe('Pix anual pelo aviso da order (critério 2, Review Focus 2)', () => {
+  beforeEach(resetDb);
+
+  async function pixUser(app: App, email: string) {
+    const user = await newUser({ email });
+    await request(app).get('/api/v1/me').set(user.auth).expect(200);
+    const res = await request(app).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'pro' }).expect(200);
+    return { user, orderId: res.body.orderId as string };
+  }
+
+  it('order paga: active anual com +12 meses; o aviso repetido não muda nada', async () => {
+    const { app, mp, notify } = setup();
+    const { user, orderId } = await pixUser(app, 'pixpago@fincontrol.dev');
+    mp.orders.get(orderId)!.status = 'processed';
+    await notify('order', orderId, 'ev10').expect(200);
+    const after = { status: 'active', plan: 'pro', billingCycle: 'yearly', paymentMethod: 'pix', providerRef: orderId, currentPeriodEnd: new Date('2027-11-11T15:00:00Z') };
+    expect(await row(user.id)).toMatchObject(after);
+    await notify('order', orderId, 'ev10').expect(200);
+    await notify('order', orderId, 'ev11', signWebhook(orderId, { now: FIXED_NOW, requestId: 'outro' })).expect(200);
+    expect(await row(user.id)).toMatchObject(after);
+  });
+
+  it('duas orders pagas somam dois anos', async () => {
+    const { app, mp, notify } = setup();
+    const { user, orderId } = await pixUser(app, 'doispix@fincontrol.dev');
+    const second = (await request(app).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'pro' }).expect(200)).body.orderId as string;
+    for (const id of [orderId, second]) mp.orders.get(id)!.status = 'processed';
+    await notify('order', orderId, 'ev12').expect(200);
+    // A segunda vem depois que a conta já está active: soma a partir do fim do período.
+    await notify('order', second, 'ev13').expect(200);
+    expect(await row(user.id)).toMatchObject({ currentPeriodEnd: new Date('2028-11-11T15:00:00Z') });
+  });
+
+  it('order ainda não paga, com valor errado ou de outra conta: nada muda', async () => {
+    const { app, mp, notify } = setup();
+    const { user, orderId } = await pixUser(app, 'pixnao@fincontrol.dev');
+    await notify('order', orderId, 'ev14').expect(200);
+    mp.orders.get(orderId)!.status = 'processed';
+    mp.orders.get(orderId)!.totalCents = 100;
+    await notify('order', orderId, 'ev15').expect(200);
+    mp.orders.get(orderId)!.totalCents = 19990;
+    mp.orders.get(orderId)!.externalReference = 'pix:00000000-0000-0000-0000-000000000000:pro';
+    await notify('order', orderId, 'ev16').expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'incomplete' });
+  });
+});

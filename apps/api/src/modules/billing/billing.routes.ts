@@ -1,5 +1,5 @@
 import { cardSchema, changePlanSchema, pixSchema, subscribeSchema } from '@fincontrol/shared';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { authOf, userIdOf } from '../../http/auth';
 import { tooManyRequests } from '../../http/problem';
@@ -42,4 +42,22 @@ export function billingRouter(service: BillingService, subscriptions: Pick<Subsc
     res.json(await subscriptions.summary(authOf(res)));
   });
   return r;
+}
+
+const header = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
+const value = (v: unknown): string | undefined => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : undefined);
+
+/** `POST /api/v1/billing/webhook`: público, conferido pelo x-signature. O corpo nunca é verdade. */
+export function webhookHandler(service: Pick<BillingService, 'notify'>): RequestHandler {
+  return async (req, res) => {
+    const body = (req.body ?? {}) as { id?: unknown; type?: unknown };
+    const result = await service.notify({
+      xSignature: header(req.headers['x-signature']),
+      xRequestId: header(req.headers['x-request-id']),
+      dataId: value(req.query['data.id']),
+      type: value(req.query.type) ?? value(body.type),
+      eventId: value(body.id),
+    });
+    res.json({ result });
+  };
 }
