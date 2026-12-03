@@ -108,13 +108,23 @@ export function AppShell() {
       </main>
     );
   }
+  if (subscription?.enforced && subscription.status === 'incomplete') {
+    // M5: a conta nova escolhe o plano antes de usar o app.
+    return (
+      <main className="mx-auto w-full max-w-4xl px-5 py-8 md:px-10">
+        <Suspense fallback={<ListSkeleton />}>
+          <PlansPage fullScreen />
+        </Suspense>
+      </main>
+    );
+  }
   if (subscription?.plan === 'blocked') {
     // Bloqueada (P4): só a tela de bloqueio e a de planos, sem o menu do app.
     if (pathname === '/planos') {
       return (
         <main className="mx-auto w-full max-w-4xl px-5 py-8 md:px-10">
           <Suspense fallback={<ListSkeleton />}>
-            <PlansPage />
+            <PlansPage fullScreen />
           </Suspense>
           <Link to="/" className="mt-6 inline-block font-semibold underline underline-offset-2">
             Voltar

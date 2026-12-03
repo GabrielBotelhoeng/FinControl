@@ -2892,7 +2892,7 @@ git commit -m "feat(api): resumo da assinatura com a forma de pagamento, o final
 - Consumes: `SubscriptionDTO.billing`, `PixChargeDTO`, `PLAN_PRICES_CENTS` (Task 2); as rotas das Tasks 5 e 6.
 - Produces: `mpPublicKey(): string | null`, `ensureMercadoPago(): boolean`; `useSubscription(opts?: { refetchInterval?: number | false })`; `useSubscribe()`, `usePix()`, `useChangePlan()`, `useCancelSubscription()`, `useChangeCard()`; `<CardForm amountCents onToken(token: string, last4: string | null): Promise<void> />`; `<PixCharge plan onPaid() />`; `<Checkout plan cycle onDone() />`; `<CycleSwitch value onChange />`; `PlansPage` com `fullScreen?: boolean`.
 
-- [ ] **Step 1: Dependência e variável**
+- [x] **Step 1: Dependência e variável**
 
 Run (raiz): `npm install @mercadopago/sdk-react@1.2.0 -w @fincontrol/web`
 
@@ -2926,7 +2926,7 @@ export function ensureMercadoPago(): boolean {
 }
 ```
 
-- [ ] **Step 2: Testes**
+- [x] **Step 2: Testes**
 
 `apps/web/src/features/subscription/checkout.test.tsx`:
 
@@ -3018,11 +3018,11 @@ Antes de rodar, confira em `apps/web/src/test/fakes.ts` como o `fakeApi` chama u
 
 Em `subscription.test.tsx`, o teste que espera "A assinatura pelo app chega em breve." sai: a frase não existe mais.
 
-- [ ] **Step 3: Ver falhar**
+- [x] **Step 3: Ver falhar**
 
 Run (em `apps/web`): `npx vitest run src/features/subscription/checkout.test.tsx` — Expected: FAIL.
 
-- [ ] **Step 4: Hooks da cobrança**
+- [x] **Step 4: Hooks da cobrança**
 
 Em `apps/web/src/features/subscription/api.ts`, o `useSubscription` passa a aceitar opções:
 
@@ -3075,7 +3075,7 @@ export function usePix() {
 }
 ```
 
-- [ ] **Step 5: Formulário do cartão**
+- [x] **Step 5: Formulário do cartão**
 
 `apps/web/src/features/subscription/card-form.tsx`:
 
@@ -3118,7 +3118,7 @@ export function CardForm({ amountCents, onToken }: { amountCents: number; onToke
 
 (Se `bg-danger-soft`/`text-danger` não existirem nos tokens de `apps/web/src/styles/index.css`, use as classes de erro do `ErrorState` em `components/ui/states.tsx`. Se o tipo do `onSubmit` do `CardPayment` reclamar dos parâmetros, use os tipos que o pacote exporta, sem `any`.)
 
-- [ ] **Step 6: Pix**
+- [x] **Step 6: Pix**
 
 `apps/web/src/features/subscription/pix-charge.tsx`:
 
@@ -3189,7 +3189,7 @@ export function PixCharge({ plan, onPaid }: { plan: PaidPlan; onPaid: () => void
 }
 ```
 
-- [ ] **Step 7: Checkout e tela de planos**
+- [x] **Step 7: Checkout e tela de planos**
 
 `apps/web/src/features/subscription/checkout.tsx`:
 
@@ -3376,7 +3376,7 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
 }
 ```
 
-- [ ] **Step 8: App shell**
+- [x] **Step 8: App shell**
 
 Em `apps/web/src/app/app-shell.tsx`, logo antes do `if (subscription?.plan === 'blocked') {`:
 
@@ -3395,11 +3395,11 @@ Em `apps/web/src/app/app-shell.tsx`, logo antes do `if (subscription?.plan === '
 
 E, no bloco do bloqueado em `/planos`, troque `<PlansPage />` por `<PlansPage fullScreen />` (o "Voltar" continua).
 
-- [ ] **Step 9: Ver passar**
+- [x] **Step 9: Ver passar**
 
 Run (em `apps/web`): `npx vitest run src/features/subscription`; depois, na raiz, `npm test -w @fincontrol/web`, `npm run lint` e `npm run typecheck` — Expected: PASS.
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```bash
 git add apps/web package-lock.json

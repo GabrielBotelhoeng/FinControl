@@ -1,0 +1,100 @@
+import type { SubscriptionDTO } from '@fincontrol/shared';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { AppShell } from '../../app/app-shell';
+import { ApiError } from '../../lib/api-client';
+import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
+import { renderApp } from '../../test/render';
+import PlansPage from './plans-page';
+
+// O Brick de verdade carrega um script do Mercado Pago; aqui, um botão que devolve um token como ele devolveria.
+vi.mock('@mercadopago/sdk-react', () => ({
+  initMercadoPago: vi.fn(),
+  CardPayment: (props: { onSubmit: (f: { token: string }, a: { lastFourDigits: string }) => Promise<void> }) => (
+    <button type="button" onClick={() => void props.onSubmit({ token: 'tok_teste' }, { lastFourDigits: '4242' }).catch(() => undefined)}>
+      Pagar com o cartão de teste
+    </button>
+  ),
+}));
+vi.mock('../../lib/mercadopago', () => ({ mpPublicKey: () => 'TEST-chave', ensureMercadoPago: () => true }));
+
+const BILLING = {
+  available: true,
+  paymentMethod: null,
+  paidPlan: null,
+  currentPeriodEnd: null,
+  cardLast4: null,
+  pendingPlan: null,
+  pendingCycle: null,
+  canceledAt: null,
+  pixRenewalDue: false,
+};
+const INCOMPLETE: SubscriptionDTO = {
+  ...PRO_SUBSCRIPTION,
+  status: 'incomplete',
+  plan: 'blocked',
+  enforced: true,
+  deleteAt: '2026-12-11T15:00:00.000Z',
+  daysUntilDelete: 30,
+  billing: BILLING,
+};
+const TRIAL: SubscriptionDTO = {
+  ...PRO_SUBSCRIPTION,
+  status: 'trial',
+  plan: 'pro',
+  enforced: true,
+  trialEndsAt: '2026-11-18T15:00:00.000Z',
+  trialDaysLeft: 7,
+  billing: { ...BILLING, paymentMethod: 'card', paidPlan: 'pro', cardLast4: '4242' },
+};
+
+describe('Escolha seu plano (sub-projeto 25)', () => {
+  it('conta aguardando pagamento vê só a escolha do plano, no lugar do app (M5)', async () => {
+    renderApp(<AppShell />, { path: '/*', api: fakeApi({ 'GET /me/subscription': INCOMPLETE }) });
+    expect(await screen.findByRole('heading', { name: /Escolha seu plano/ })).toBeInTheDocument();
+    expect(screen.getByText(/7 dias do Pro grátis/)).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Principal' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sair' })).toBeInTheDocument();
+  });
+
+  it('cartão: manda o token e o final (critério 1)', async () => {
+    const subscribe = vi.fn(() => TRIAL);
+    renderApp(<PlansPage fullScreen />, { api: fakeApi({ 'GET /me/subscription': INCOMPLETE, 'POST /billing/subscribe': subscribe }) });
+    await userEvent.click(await screen.findByRole('button', { name: /Escolher Pro/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Pagar com o cartão de teste' }));
+    await waitFor(() => expect(subscribe).toHaveBeenCalled());
+    expect(JSON.stringify(subscribe.mock.calls[0])).toContain('"cardToken":"tok_teste"');
+    expect(JSON.stringify(subscribe.mock.calls[0])).toContain('"cardLast4":"4242"');
+  });
+
+  it('cartão recusado: a mensagem da API aparece', async () => {
+    const refused = () => {
+      throw new ApiError(422, 'Regra de negócio violada', 'Cartão recusado. Confira os dados ou use outro cartão.');
+    };
+    renderApp(<PlansPage fullScreen />, { api: fakeApi({ 'GET /me/subscription': INCOMPLETE, 'POST /billing/subscribe': refused }) });
+    await userEvent.click(await screen.findByRole('button', { name: /Escolher Pro/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Pagar com o cartão de teste' }));
+    expect(await screen.findByText('Cartão recusado. Confira os dados ou use outro cartão.')).toBeInTheDocument();
+  });
+
+  it('Pix só no anual: QR code e "copia e cola", esperando o aviso (M4)', async () => {
+    const pix = vi.fn(() => ({ orderId: 'ORD1', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-11-11T15:30:00.000Z' }));
+    renderApp(<PlansPage fullScreen />, { api: fakeApi({ 'GET /me/subscription': INCOMPLETE, 'POST /billing/pix': pix }) });
+    await userEvent.click(await screen.findByRole('button', { name: /Escolher Essencial/ }));
+    expect(screen.queryByRole('tab', { name: 'Pix' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'Anual' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Pix' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Gerar QR code do Pix' }));
+    expect(JSON.stringify(pix.mock.calls[0])).toContain('"plan":"essential"');
+    expect(await screen.findByRole('img', { name: 'QR code do Pix' })).toHaveAttribute('src', 'data:image/png;base64,iVBORw0KGgo=');
+    expect(screen.getByDisplayValue('00020126pix')).toBeInTheDocument();
+    expect(screen.getByText(/Esperando o pagamento/)).toBeInTheDocument();
+  });
+
+  it('sem o Mercado Pago na API: aviso de pagamento indisponível', async () => {
+    renderApp(<PlansPage fullScreen />, { api: fakeApi({ 'GET /me/subscription': { ...INCOMPLETE, billing: { ...BILLING, available: false } } }) });
+    await userEvent.click(await screen.findByRole('button', { name: /Escolher Pro/ }));
+    expect(screen.getByText(/pagamento está indisponível agora/)).toBeInTheDocument();
+  });
+});
