@@ -46,8 +46,22 @@ describe('Perfil → Assinatura (sub-projeto 25, M8)', () => {
         'GET /me/subscription': { ...ACTIVE, billingCycle: 'yearly', billing: { ...BILLING, paymentMethod: 'pix', cardLast4: null, pixRenewalDue: true } },
       }),
     });
-    expect(await screen.findByText(/Vence em 11\/12/)).toBeInTheDocument();
+    expect(await screen.findByText('Pago no Pix. Vence em 11/12/2026.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Pagar o próximo ano' })).toHaveAttribute('href', '/planos');
+  });
+
+  it('Pix anual longe do fim: a data com o ano e sem o "Pagar o próximo ano" (M4, E-008)', async () => {
+    renderApp(<SubscriptionPanel />, {
+      api: fakeApi({
+        'GET /me/subscription': {
+          ...ACTIVE,
+          billingCycle: 'yearly',
+          billing: { ...BILLING, paymentMethod: 'pix', cardLast4: null, currentPeriodEnd: '2027-12-03T15:00:00.000Z', pixRenewalDue: false },
+        },
+      }),
+    });
+    expect(await screen.findByText('Pago no Pix. Vence em 03/12/2027.')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Pagar o próximo ano' })).not.toBeInTheDocument();
   });
 
   it('faixa do Pix no app a 7 dias do fim (M4)', async () => {

@@ -1,10 +1,11 @@
-import { PLAN_PRICES_CENTS, type SubscriptionDTO } from '@fincontrol/shared';
+import { PLAN_PRICES_CENTS, todayInSaoPaulo, type SubscriptionDTO } from '@fincontrol/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { Dialog } from '../../components/ui/dialog';
 import { Panel } from '../../components/ui/panel';
+import { formatDate } from '../../lib/format';
 import { ensureMercadoPago } from '../../lib/mercadopago';
 import { useSubscription } from './api';
 import { useCancelSubscription, useChangeCard } from './billing-api';
@@ -50,12 +51,18 @@ export function SubscriptionPanel() {
           </p>
         )}
         {b.canceledAt && end && <p className="text-sm font-semibold">Assinatura cancelada. Seu acesso vai até {end}.</p>}
-        {b.paymentMethod === 'pix' && end && <p className="text-sm text-muted">Pago no Pix. Vence em {end}.</p>}
+        {/* Com o ano: o Pix vale um ano, e "03/12" sozinho parece "vence hoje" (E-008). */}
+        {b.paymentMethod === 'pix' && b.currentPeriodEnd && (
+          <p className="text-sm text-muted">Pago no Pix. Vence em {formatDate(todayInSaoPaulo(new Date(b.currentPeriodEnd)))}.</p>
+        )}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Link to="/planos" className="inline-flex h-10 items-center rounded-full border border-border px-4 text-sm font-semibold">
-          {b.paymentMethod === 'pix' ? 'Pagar o próximo ano' : 'Trocar plano'}
-        </Link>
+        {/* No Pix, pagar o próximo ano só a 7 dias do fim, junto com a faixa (M4). */}
+        {(b.paymentMethod !== 'pix' || b.pixRenewalDue) && (
+          <Link to="/planos" className="inline-flex h-10 items-center rounded-full border border-border px-4 text-sm font-semibold">
+            {b.paymentMethod === 'pix' ? 'Pagar o próximo ano' : 'Trocar plano'}
+          </Link>
+        )}
         {live && (
           <>
             <Button variant="secondary" onClick={() => setNewCard(true)}>
