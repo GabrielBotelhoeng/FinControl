@@ -75,14 +75,16 @@ const centsOf = (v: unknown): number | null => {
 };
 const SAFE_ID = /^[\w-]{1,64}$/;
 const EMAIL = /[^\s'"@]+@[^\s'"@]+/g;
-/** CPF, telefone e cartão: 11 dígitos ou mais seguidos. */
-const LONG_NUMBER = /\d{11,}/g;
+/** Trecho numérico, com ou sem separadores (. - / ( ) e espaço): 123.456.789-00, (11) 91234-5678, 4509 9535 6623 3704. */
+const NUMBER_RUN = /\(?\d[\d.\-/() ]*\d/g;
+/** CPF, telefone e cartão somam 11 dígitos ou mais; datas e valores curtos ficam. */
+const maskLongNumbers = (s: string): string => s.replace(NUMBER_RUN, (run) => (run.replace(/\D/g, '').length >= 11 ? '[número]' : run));
 
 /** Primeiro detalhe do erro, curto e sem e-mails nem números longos, para o log dizer qual campo o Mercado Pago recusou. */
 function safeDetail(v: unknown): string | null {
   const raw = Array.isArray(v) ? v.find((d) => typeof d === 'string') : v;
   const s = text(raw);
-  return s ? s.replace(EMAIL, '[e-mail]').replace(LONG_NUMBER, '[número]').slice(0, 200) : null;
+  return s ? maskLongNumbers(s.replace(EMAIL, '[e-mail]')).slice(0, 200) : null;
 }
 
 /** As APIs antigas respondem `cause[]` (ou `error`); a de Orders responde `errors[]` com `code` e `details`. */

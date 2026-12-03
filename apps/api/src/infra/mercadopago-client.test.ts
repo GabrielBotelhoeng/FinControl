@@ -105,6 +105,17 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     expect((err as MercadoPagoError).detail).toBe('payer.identification [número] and card [número], code 1234567890');
   });
 
+  it.each([
+    ['cpf 123.456.789-00 invalid', 'cpf [número] invalid'],
+    ['phone (11) 91234-5678 invalid', 'phone [número] invalid'],
+    ['card 4509 9535 6623 3704 invalid', 'card [número] invalid'],
+    ['date 2026-12-03 invalid, amount 199.90', 'date 2026-12-03 invalid, amount 199.90'],
+  ])('números formatados com 11 dígitos ou mais viram [número]: %s', async (detail, expected) => {
+    const f = fakeFetch(400, { errors: [{ code: 'property_value', details: [detail] }] });
+    const err = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getOrder('ORD1').catch((e: unknown) => e);
+    expect((err as MercadoPagoError).detail).toBe(expected);
+  });
+
   it('a referência do Pix só usa letras, números, - e _ (regra da API de Orders)', async () => {
     const f = fakeFetch(201, { id: 'ORD1', status: 'action_required' });
     const userId = '0b6f2c1e-9d3a-4c1b-8e2f-123456789abc';
