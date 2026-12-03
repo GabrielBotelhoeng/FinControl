@@ -36,7 +36,12 @@ export function createSupabaseGateway(auth: GoTrueClient): AuthGateway {
       check((await auth.signInWithPassword({ email, password })).error);
     },
     async signUp(email, password, name) {
-      const { data, error } = await auth.signUp({ email, password, options: { data: { full_name: name } } });
+      // O link de confirmação volta ao site onde a conta foi criada (prévia ou produção), como o Google.
+      const { data, error } = await auth.signUp({
+        email,
+        password,
+        options: { data: { full_name: name }, emailRedirectTo: window.location.origin },
+      });
       check(error);
       return { needsConfirmation: !data.session };
     },
