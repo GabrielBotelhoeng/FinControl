@@ -11,7 +11,11 @@ export function CardForm({ amountCents, onToken }: { amountCents: number; onToke
     <div className="grid gap-3">
       <CardPayment
         initialization={{ amount: amountCents / 100 }}
-        customization={{ paymentMethods: { minInstallments: 1, maxInstallments: 1, types: { excluded: ['debit_card', 'prepaid_card'] } } }}
+        customization={{
+          paymentMethods: { minInstallments: 1, maxInstallments: 1, types: { excluded: ['debit_card', 'prepaid_card'] } },
+          // O título padrão do Brick é "Cartão de crédito ou débito", mesmo com o débito excluído.
+          visual: { texts: { formTitle: 'Cartão de crédito' } },
+        }}
         onSubmit={async (formData, additionalData) => {
           setError(null);
           try {

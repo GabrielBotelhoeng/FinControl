@@ -9,13 +9,17 @@ import { renderApp } from '../../test/render';
 import PlansPage from './plans-page';
 
 // O Brick de verdade carrega um script do Mercado Pago; aqui, um botão que devolve um token como ele devolveria.
+const brick = vi.hoisted(() => ({ props: null as null | Record<string, unknown> }));
 vi.mock('@mercadopago/sdk-react', () => ({
   initMercadoPago: vi.fn(),
-  CardPayment: (props: { onSubmit: (f: { token: string }, a: { lastFourDigits: string }) => Promise<void> }) => (
-    <button type="button" onClick={() => void props.onSubmit({ token: 'tok_teste' }, { lastFourDigits: '4242' }).catch(() => undefined)}>
-      Pagar com o cartão de teste
-    </button>
-  ),
+  CardPayment: (props: { onSubmit: (f: { token: string }, a: { lastFourDigits: string }) => Promise<void> }) => {
+    brick.props = props;
+    return (
+      <button type="button" onClick={() => void props.onSubmit({ token: 'tok_teste' }, { lastFourDigits: '4242' }).catch(() => undefined)}>
+        Pagar com o cartão de teste
+      </button>
+    );
+  },
 }));
 vi.mock('../../lib/mercadopago', () => ({ mpPublicKey: () => 'TEST-chave', ensureMercadoPago: () => true }));
 
@@ -50,6 +54,16 @@ const TRIAL: SubscriptionDTO = {
 };
 
 describe('Escolha seu plano (sub-projeto 25)', () => {
+  it('o formulário do cartão aceita só crédito, à vista, e o título diz isso', async () => {
+    renderApp(<PlansPage fullScreen />, { api: fakeApi({ 'GET /me/subscription': INCOMPLETE }) });
+    await userEvent.click(await screen.findByRole('button', { name: 'Escolher Pro' }));
+    await screen.findByRole('button', { name: 'Pagar com o cartão de teste' });
+    expect(brick.props?.customization).toEqual({
+      paymentMethods: { minInstallments: 1, maxInstallments: 1, types: { excluded: ['debit_card', 'prepaid_card'] } },
+      visual: { texts: { formTitle: 'Cartão de crédito' } },
+    });
+  });
+
   it('conta aguardando pagamento vê só a escolha do plano, no lugar do app (M5)', async () => {
     renderApp(<AppShell />, { path: '/*', api: fakeApi({ 'GET /me/subscription': INCOMPLETE }) });
     expect(await screen.findByRole('heading', { name: /Escolha seu plano/ })).toBeInTheDocument();
