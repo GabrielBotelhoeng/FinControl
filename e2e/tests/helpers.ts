@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import { currentUserId, startTrial } from './subscription-db';
 
 /**
  * Abre uma página e espera o app assumir (`data-app-ready`, src/boot.tsx). Nas páginas públicas o HTML estático aparece
@@ -11,14 +12,23 @@ export async function openSite(page: Page, url = '/') {
 
 export const uniqueEmail = (prefix: string) => `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1e6)}@exemplo.com`;
 
-/** Cadastro por e-mail e senha pela tela de entrada; o provedor falso confirma na hora, como o autoconfirm. */
-export async function signUp(page: Page, opts: { name: string; email: string; password?: string }) {
+/**
+ * Cadastro por e-mail e senha pela tela de entrada; o provedor falso confirma na hora, como o autoconfirm. Sub-projeto
+ * 25: a conta nova espera o cartão; o E2E não fala com o Mercado Pago, então o teste de 7 dias começa pelo banco
+ * (`keepIncomplete` deixa a conta aguardando pagamento).
+ */
+export async function signUp(page: Page, opts: { name: string; email: string; password?: string; keepIncomplete?: boolean }) {
   await page.goto('/entrar?modo=cadastro');
   await page.getByLabel('Nome').fill(opts.name);
   await page.getByLabel('E-mail').fill(opts.email);
   await page.getByLabel('Senha').fill(opts.password ?? 'senha-segura-123');
   await page.getByRole('button', { name: 'Criar conta' }).click();
   await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: /Escolha seu plano/ })).toBeVisible();
+  if (opts.keepIncomplete) return;
+  await startTrial(await currentUserId(page));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: /Escolha seu plano/ })).toHaveCount(0);
 }
 
 /** Valores em centavos entram pela direita na máscara de dinheiro: "100000" vira R$ 1.000,00. */

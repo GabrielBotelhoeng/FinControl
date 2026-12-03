@@ -3676,7 +3676,7 @@ Run (raiz): `npm test -w @fincontrol/web`, `npm run lint`, `npm run typecheck` �
 
 Depois do push do DevOps, abrir a prévia da web no Chrome (`claude-in-chrome`), entrar com uma conta de teste, abrir `/planos`, escolher o Pro e ler o console com `read_console_messages` filtrando `Content Security Policy|Refused to`. Para cada domínio do Mercado Pago bloqueado (`*.mercadopago.com`, `*.mercadolibre.com`, `*.mlstatic.com`, `*.mercadolivre.com`), acrescentar o domínio só na diretiva que reclamou, commitar e repetir até o console ficar limpo com o Brick carregado. Anotar a lista final no HANDOFF.
 
-- [ ] **Step 7: Validação visual (360, 390 e 1440 px)**
+- [x] **Step 7: Validação visual (360, 390 e 1440 px)**
 
 Com `npm run dev:api`, `npm run dev -w @fincontrol/web` e as credenciais de teste locais (Task 0), capturar `/planos` (aguardando pagamento, com o Brick aberto e com o QR code do Pix), o Perfil → Assinatura (cartão, cancelada e Pix) e a faixa do Pix, nas três larguras, sem rolagem lateral. Salvar em `docs/equipe/capturas/sp25/` (fora do git).
 
@@ -3700,7 +3700,7 @@ git commit -m "feat(web): assinatura no perfil (cancelar e trocar cartão), faix
 
 O E2E roda com a chave ligada e sem Mercado Pago (sem rede): o Brick não carrega, então "cadastrar o cartão" é simulado no banco, como o SP24 já faz com o plano.
 
-- [ ] **Step 1: Helper**
+- [x] **Step 1: Helper**
 
 Em `e2e/tests/subscription-db.ts`:
 
@@ -3745,7 +3745,7 @@ export async function signUp(page: Page, opts: { name: string; email: string; pa
 
 (Se `helpers.ts` e `subscription-db.ts` passarem a se importar em ciclo, mova o `currentUserId` para `helpers.ts` e importe de lá no outro.)
 
-- [ ] **Step 2: Teste novo em `planos.spec.ts`**
+- [x] **Step 2: Teste novo em `planos.spec.ts`**
 
 Dentro do `for (const size of SIZES)`, no `test.describe`:
 
@@ -3766,11 +3766,11 @@ Dentro do `for (const size of SIZES)`, no `test.describe`:
 
 No teste existente `'teste → Essencial ...'`, a linha `await expect(page.getByText('Teste do Pro: faltam 7 dias')).toBeVisible();` continua valendo (o `startTrial` dá os 7 dias).
 
-- [ ] **Step 3: Rodar o E2E inteiro**
+- [x] **Step 3: Rodar o E2E inteiro**
 
 Run (raiz): `npm run test:e2e` — Expected: tudo passa (os do SP24 e os 3 novos, um por largura). Se algum spec usar `signUp` e logo depois contar com algo que mudou com o reload, ajuste só esse spec.
 
-- [ ] **Step 4: HANDOFF**
+- [x] **Step 4: HANDOFF**
 
 Em `docs/HANDOFF.md`, no topo, uma seção "Sub-projeto 25: pagamento com Mercado Pago", no mesmo formato da do SP24, com:
 - spec e plano;
@@ -3781,7 +3781,7 @@ Em `docs/HANDOFF.md`, no topo, uma seção "Sub-projeto 25: pagamento com Mercad
 - o que a documentação mudou na spec (Pix por orders, comprador de teste) e o ponto de atenção da tolerância de cobrança;
 - para o lançamento: credenciais de produção, URL de produção do webhook, **apagar `MP_TEST_PAYER_EMAIL`** e ligar `BILLING_ENFORCED`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add e2e docs/HANDOFF.md
