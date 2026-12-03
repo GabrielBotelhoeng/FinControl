@@ -76,7 +76,7 @@ export function fakeMercadoPago() {
     async createPixOrder(input) {
       step('createPixOrder', [input]);
       const o: MpOrder = {
-        id: `ORD${++seq}`, status: 'action_required', statusDetail: 'waiting_transfer', externalReference: `pix:${input.userId}:${input.plan}`,
+        id: `ORD${++seq}`, status: 'action_required', statusDetail: 'waiting_transfer', externalReference: `pix_${input.userId}_${input.plan}`,
         totalCents: PLAN_PRICES_CENTS[input.plan].yearly, qrCode: '00020126580014br.gov.bcb.pix', qrCodeBase64: 'iVBORw0KGgo=',
       };
       orders.set(o.id, o);

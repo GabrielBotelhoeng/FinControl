@@ -171,7 +171,7 @@ describe('Pix anual pelo aviso da order (critério 2, Review Focus 2)', () => {
     mp.orders.get(orderId)!.totalCents = 100;
     await notify('order', orderId, 'ev15').expect(200);
     mp.orders.get(orderId)!.totalCents = 19990;
-    mp.orders.get(orderId)!.externalReference = 'pix:00000000-0000-0000-0000-000000000000:pro';
+    mp.orders.get(orderId)!.externalReference = 'pix_00000000-0000-0000-0000-000000000000_pro';
     await notify('order', orderId, 'ev16').expect(200);
     expect(await row(user.id)).toMatchObject({ status: 'incomplete' });
   });

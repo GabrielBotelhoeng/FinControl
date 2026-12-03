@@ -4,11 +4,12 @@ const BASE = 'https://api.mercadopago.com';
 const PLAN_NAME: Record<PaidPlan, string> = { essential: 'Essencial', pro: 'Pro' };
 const CYCLE_NAME: Record<BillingCycle, string> = { monthly: 'mensal', yearly: 'anual' };
 
-/** Erro do Mercado Pago: só o status e o código, nunca o corpo (ele pode ecoar dados do pagador). */
+/** Erro do Mercado Pago: o status, o código e um detalhe curto sem e-mails; nunca o corpo inteiro (ele pode ecoar dados do pagador). */
 export class MercadoPagoError extends Error {
   constructor(
     readonly status: number,
     readonly code: string | null,
+    readonly detail: string | null = null,
   ) {
     super(`Mercado Pago respondeu ${status}${code ? ` (${code})` : ''}`);
     this.name = 'MercadoPagoError';
@@ -73,6 +74,22 @@ const centsOf = (v: unknown): number | null => {
   return Number.isFinite(n) ? Math.round(n * 100) : null;
 };
 const SAFE_ID = /^[\w-]{1,64}$/;
+const EMAIL = /[^\s'"@]+@[^\s'"@]+/g;
+
+/** Primeiro detalhe do erro, curto e sem e-mails, para o log dizer qual campo o Mercado Pago recusou. */
+function safeDetail(v: unknown): string | null {
+  const raw = Array.isArray(v) ? v.find((d) => typeof d === 'string') : v;
+  const s = text(raw);
+  return s ? s.replace(EMAIL, '[e-mail]').slice(0, 200) : null;
+}
+
+/** As APIs antigas respondem `cause[]` (ou `error`); a de Orders responde `errors[]` com `code` e `details`. */
+function errorOf(data: Raw): { code: string | null; detail: string | null } {
+  const first = (key: string): Raw | undefined => (Array.isArray(data[key]) ? (data[key] as Raw[])[0] : undefined);
+  const order = first('errors');
+  if (order) return { code: text(order.code), detail: safeDetail(order.details) };
+  return { code: text(first('cause')?.code) ?? text(data.error), detail: null };
+}
 
 function toPreapproval(r: Raw): MpPreapproval {
   const auto = (r.auto_recurring ?? {}) as Raw;
@@ -115,8 +132,8 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
     });
     const data = (await res.json().catch(() => ({}))) as Raw;
     if (!res.ok) {
-      const cause = Array.isArray(data.cause) ? (data.cause[0] as Raw | undefined) : undefined;
-      throw new MercadoPagoError(res.status, text(cause?.code) ?? text(data.error));
+      const { code, detail } = errorOf(data);
+      throw new MercadoPagoError(res.status, code, detail);
     }
     return data;
   }
@@ -178,7 +195,8 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
             type: 'online',
             processing_mode: 'automatic',
             total_amount: amount,
-            external_reference: `pix:${input.userId}:${input.plan}`,
+            // A API de Orders só aceita letras, números, `-` e `_` (até 64).
+            external_reference: `pix_${input.userId}_${input.plan}`,
             payer: { email: input.payerEmail, ...(input.payerFirstName ? { first_name: input.payerFirstName } : {}) },
             transactions: { payments: [{ amount, payment_method: { id: 'pix', type: 'bank_transfer' }, expiration_time: 'PT30M' }] },
           },

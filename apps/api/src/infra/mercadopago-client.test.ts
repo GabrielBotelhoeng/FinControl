@@ -61,7 +61,7 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
 
   it('order do Pix com idempotência, valor em texto e o QR code', async () => {
     const f = fakeFetch(201, {
-      id: 'ORD01ABC', status: 'action_required', status_detail: 'waiting_transfer', external_reference: 'pix:u1:pro', total_amount: '199.90',
+      id: 'ORD01ABC', status: 'action_required', status_detail: 'waiting_transfer', external_reference: 'pix_u1_pro', total_amount: '199.90',
       transactions: { payments: [{ payment_method: { id: 'pix', qr_code: '000201...', qr_code_base64: 'iVBOR' } }] },
     });
     const order = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).createPixOrder({
@@ -70,11 +70,11 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     expect(f.calls[0]!.url).toBe('https://api.mercadopago.com/v1/orders');
     expect((f.calls[0]!.init.headers as Record<string, string>)['X-Idempotency-Key']).toBe('k-1');
     expect(json(f.calls[0]!)).toEqual({
-      type: 'online', processing_mode: 'automatic', total_amount: '199.90', external_reference: 'pix:u1:pro',
+      type: 'online', processing_mode: 'automatic', total_amount: '199.90', external_reference: 'pix_u1_pro',
       payer: { email: 'a@b.com', first_name: 'APRO' },
       transactions: { payments: [{ amount: '199.90', payment_method: { id: 'pix', type: 'bank_transfer' }, expiration_time: 'PT30M' }] },
     });
-    expect(order).toEqual({ id: 'ORD01ABC', status: 'action_required', statusDetail: 'waiting_transfer', externalReference: 'pix:u1:pro', totalCents: 19990, qrCode: '000201...', qrCodeBase64: 'iVBOR' });
+    expect(order).toEqual({ id: 'ORD01ABC', status: 'action_required', statusDetail: 'waiting_transfer', externalReference: 'pix_u1_pro', totalCents: 19990, qrCode: '000201...', qrCodeBase64: 'iVBOR' });
   });
 
   it('lê a cobrança da assinatura', async () => {
@@ -91,6 +91,19 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     expect(err).toBeInstanceOf(MercadoPagoError);
     expect(err).toMatchObject({ status: 400, code: '3034', refused: true });
     expect((err as Error).message).not.toContain('Card token');
+  });
+
+  it('erro da API de Orders traz o código e o detalhe, sem e-mail', async () => {
+    const f = fakeFetch(400, { errors: [{ code: 'invalid_properties', message: 'x', details: ['payer.email a@b.com is invalid'] }] });
+    const err = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getOrder('ORD1').catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 400, code: 'invalid_properties', detail: 'payer.email [e-mail] is invalid', refused: true });
+  });
+
+  it('a referência do Pix só usa letras, números, - e _ (regra da API de Orders)', async () => {
+    const f = fakeFetch(201, { id: 'ORD1', status: 'action_required' });
+    const userId = '0b6f2c1e-9d3a-4c1b-8e2f-123456789abc';
+    await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).createPixOrder({ userId, plan: 'essential', payerEmail: 'a@b.com', idempotencyKey: 'k' });
+    expect(json(f.calls[0]!).external_reference).toMatch(/^[\w-]{1,64}$/);
   });
 
   it('ids com caracteres estranhos não viram caminho na URL', async () => {

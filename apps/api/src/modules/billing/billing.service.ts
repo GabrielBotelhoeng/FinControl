@@ -30,10 +30,10 @@ export function createBillingService(deps: BillingServiceDeps) {
     return deps.mp;
   }
 
-  /** Converte o erro do Mercado Pago na mensagem em português. Nos logs, só o status e o código (nunca o corpo nem o token). */
+  /** Converte o erro do Mercado Pago na mensagem em português. Nos logs, só o status, o código e o detalhe sem e-mails (nunca o corpo nem o token). */
   function translate(err: unknown, refusedMessage: string): Error {
     if (err instanceof MercadoPagoError && err.refused) {
-      deps.logger.warn({ status: err.status, code: err.code }, 'Mercado Pago recusou');
+      deps.logger.warn({ status: err.status, code: err.code, detail: err.detail }, 'Mercado Pago recusou');
       return new UnprocessableError(refusedMessage);
     }
     deps.logger.error({ status: err instanceof MercadoPagoError ? err.status : undefined, name: err instanceof Error ? err.name : undefined }, 'falha ao falar com o Mercado Pago');
@@ -87,7 +87,7 @@ export function createBillingService(deps: BillingServiceDeps) {
 
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const SAFE_ID = /^[\w-]{1,64}$/;
-  const PIX_REF = /^pix:([0-9a-f-]{36}):(essential|pro)$/i;
+  const PIX_REF = /^pix_([0-9a-f-]{36})_(essential|pro)$/i;
 
   async function onPreapproval(id: string): Promise<void> {
     const pre = await client().getPreapproval(id);
