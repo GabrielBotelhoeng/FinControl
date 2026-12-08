@@ -259,16 +259,43 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
   });
 
+  it('DELETE que herda a marca de uma exclusão anterior e falha no Auth: a marca fica para a rotina terminar (CodeRabbit PR #49, 3ª rodada)', async () => {
+    const id = await account({ status: 'courtesy' });
+    // A exclusão anterior apagou o Auth, parou nos dados e soltou a posse (espera zero).
+    await testDb.deletedUser.create({ data: { id, claimId: crypto.randomUUID(), claimedUntil: null, attempts: 1, lastAttemptAt: ago(0) } });
+    const authAdmin = fakeAuthAdmin();
+    authAdmin.failNext = true;
+    const profile = createProfileService({
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
+    });
+    await expect(profile.deleteAccount(id)).rejects.toMatchObject({ status: 503 });
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).toMatchObject({ claimedUntil: null, attempts: 2 });
+    const cron = routineWith();
+    expect(await cron.service.runDaily()).toMatchObject({ deleted: 1 });
+    expect(await testDb.profile.findUnique({ where: { id } })).toBeNull();
+  });
+
+  it('DELETE novo que falha no Auth desfaz a marca que ele mesmo criou', async () => {
+    const id = await account({ status: 'courtesy' });
+    const authAdmin = fakeAuthAdmin();
+    authAdmin.failNext = true;
+    const profile = createProfileService({
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
+    });
+    await expect(profile.deleteAccount(id)).rejects.toMatchObject({ status: 503 });
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).toBeNull();
+  });
+
   it('só o dono da tentativa desfaz a marca; posse vencida pode ser assumida (CodeRabbit PR #49)', async () => {
     const id = await account({ status: 'courtesy' });
     const repo = createProfileRepository(testDb);
-    const first = await repo.claimDeletion(id, async () => true);
+    const first = (await repo.claimDeletion(id, async () => true))?.claimId;
     expect(first).toEqual(expect.any(String));
     expect(await repo.claimDeletion(id, async () => true)).toBeNull();
     await repo.releaseClaim(id, crypto.randomUUID());
     expect(await testDb.deletedUser.findUnique({ where: { id } })).not.toBeNull();
     await testDb.deletedUser.update({ where: { id }, data: { claimedUntil: ago(1) } });
-    const second = await repo.claimDeletion(id, async () => true);
+    const second = (await repo.claimDeletion(id, async () => true))?.claimId;
     expect(second).toEqual(expect.any(String));
     expect(second).not.toBe(first);
     await repo.releaseClaim(id, first!);

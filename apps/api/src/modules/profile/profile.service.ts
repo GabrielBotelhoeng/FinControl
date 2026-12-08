@@ -42,18 +42,22 @@ export function createProfileService(deps: {
      * (`pendingDeletions`), seja qual for o status da conta, inclusive cortesia.
      */
     async deleteAccount(userId: string, { remember = true }: { remember?: boolean } = {}): Promise<void> {
-      const claimId = await deps.repo.claimDeletion(userId, async () => true);
-      if (!claimId) throw new ConflictError('A exclusão da sua conta já está em andamento. Aguarde alguns minutos.');
+      const claim = await deps.repo.claimDeletion(userId, async () => true);
+      if (!claim) throw new ConflictError('A exclusão da sua conta já está em andamento. Aguarde alguns minutos.');
+      const { claimId } = claim;
+      // Falhou antes dos dados: uma marca nova é desfeita (a pessoa volta); uma herdada de uma exclusão anterior, que
+      // pode já ter apagado o Auth, fica para a rotina terminar, e só a posse é solta (CodeRabbit PR #49, 3ª rodada).
+      const giveBack = () => (claim.fresh ? deps.repo.releaseClaim(userId, claimId) : deps.repo.dropClaim(userId, claimId, 0));
       try {
         await deps.beforeDelete?.(userId);
       } catch (err) {
-        await deps.repo.releaseClaim(userId, claimId);
+        await giveBack();
         throw err;
       }
       try {
         await deps.authAdmin.deleteUser(userId);
       } catch (err) {
-        await deps.repo.releaseClaim(userId, claimId);
+        await giveBack();
         deps.logger?.error({ userId, err: err instanceof Error ? err.message : String(err) }, 'exclusão da conta parada: falha no Supabase Auth');
         throw new ServiceUnavailableError('Não foi possível excluir a conta agora e nada foi apagado. Tente de novo em alguns minutos.');
       }
@@ -73,7 +77,7 @@ export function createProfileService(deps: {
      *    assinatura continua `expired` e a próxima rotina retoma do A, que é idempotente. Devolve se apagou.
      */
     async deleteAccountAuthFirstIf(userId: string, stillDue: (tx: DbClient) => Promise<boolean>): Promise<boolean> {
-      const claimId = await deps.repo.claimDeletion(userId, stillDue);
+      const claimId = (await deps.repo.claimDeletion(userId, stillDue))?.claimId;
       if (!claimId) return false;
       try {
         // Depois da marca (a conta já não volta) e antes do Auth: se falhar, a rotina tenta de novo no dia seguinte.

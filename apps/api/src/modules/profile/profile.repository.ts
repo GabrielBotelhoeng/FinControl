@@ -34,22 +34,24 @@ export function createProfileRepository(db: Db) {
     /**
      * Passo A de toda exclusão (DELETE /me e rotina diária): sob a mesma trava da criação, da exclusão e da cortesia,
      * confere `stillDue` e lembra o id (`deleted_users`) num commit próprio, tomando a posse da tentativa por
-     * `CLAIM_MINUTES` (CodeRabbit PR #49). Devolve o id da posse, ou `null` se não vale mais ou se outra tentativa
-     * ainda é dona (posse em dia). Uma marca sem dono ou com a posse vencida é assumida, e as tentativas somam.
+     * `CLAIM_MINUTES` (CodeRabbit PR #49). Devolve o id da posse e se a marca é nova (`fresh`) ou herdada de uma
+     * exclusão anterior (que pode já ter apagado o Auth), ou `null` se não vale mais ou se outra tentativa ainda é dona
+     * (posse em dia). Uma marca sem dono ou com a posse vencida é assumida, e as tentativas somam.
      */
-    async claimDeletion(userId: string, stillDue: (tx: DbClient) => Promise<boolean>): Promise<string | null> {
+    async claimDeletion(userId: string, stillDue: (tx: DbClient) => Promise<boolean>): Promise<{ claimId: string; fresh: boolean } | null> {
       return db.$transaction(async (tx) => {
         await lockProfile(tx, userId);
         if (!(await stillDue(tx))) return null;
-        const rows = await tx.$queryRaw<{ claimId: string }[]>`
+        // `xmax = 0`: a linha acabou de ser inserida (marca nova), não atualizada (herdada).
+        const rows = await tx.$queryRaw<{ claimId: string; fresh: boolean }[]>`
           INSERT INTO "deleted_users" ("id", "deleted_at", "claim_id", "claimed_until", "attempts", "last_attempt_at")
           VALUES (${userId}::uuid, now(), gen_random_uuid(), now() + make_interval(mins => ${CLAIM_MINUTES}::int), 1, now())
           ON CONFLICT ("id") DO UPDATE
             SET "claim_id" = EXCLUDED."claim_id", "claimed_until" = EXCLUDED."claimed_until",
                 "attempts" = "deleted_users"."attempts" + 1, "last_attempt_at" = now()
             WHERE "deleted_users"."claimed_until" IS NULL OR "deleted_users"."claimed_until" < now()
-          RETURNING "claim_id"::text AS "claimId"`;
-        return rows[0]?.claimId ?? null;
+          RETURNING "claim_id"::text AS "claimId", (xmax = 0) AS "fresh"`;
+        return rows[0] ?? null;
       });
     },
     /**
