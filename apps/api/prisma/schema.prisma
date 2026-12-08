@@ -528,8 +528,13 @@ model AssetValuation {
 /// Auditoria final (LGPD): ids de contas excluídas. Um token antigo, ainda válido, não recria o perfil.
 /// Guarda só o id (um UUID que o Supabase nunca reaproveita), sem nenhum dado pessoal.
 model DeletedUser {
-  id        String   @id @db.Uuid
-  deletedAt DateTime @default(now()) @map("deleted_at") @db.Timestamptz
+  id            String    @id @db.Uuid
+  deletedAt     DateTime  @default(now()) @map("deleted_at") @db.Timestamptz
+  /// Sub-projeto 25 (CodeRabbit PR #49): dono da tentativa de exclusão em andamento e até quando a posse vale.
+  claimId       String?   @map("claim_id") @db.Uuid
+  claimedUntil  DateTime? @map("claimed_until") @db.Timestamptz
+  attempts      Int       @default(0)
+  lastAttemptAt DateTime? @map("last_attempt_at") @db.Timestamptz
 
   @@map("deleted_users")
 }

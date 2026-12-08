@@ -1,11 +1,14 @@
 import { notificationPrefs, type ProfileDTO, type ThemePreference, type UpdateProfileInput } from '@fincontrol/shared';
-import { NotFoundError, ServiceUnavailableError } from '../../http/errors';
+import { ConflictError, NotFoundError, ServiceUnavailableError } from '../../http/errors';
 import type { AuthAdmin } from '../../infra/auth-admin';
 import type { Logger } from '../../infra/logger';
 import type { DbClient } from '../../infra/prisma';
 import type { AuthClaims } from '../../infra/token-verifier';
 import type { ProfileRepository } from './profile.repository';
 import type { Provisioner } from './provisioning';
+
+/** A rotina diária roda uma vez por dia: quem falhou espera quase um dia, e a rodada seguinte tenta outras antes. */
+const RETRY_AFTER_MINUTES = 20 * 60;
 
 type ProfileRecord = { id: string; name: string; isDemo: boolean; theme: ThemePreference; notificationPrefs: unknown };
 
@@ -39,35 +42,49 @@ export function createProfileService(deps: {
      * (`pendingDeletions`), seja qual for o status da conta, inclusive cortesia.
      */
     async deleteAccount(userId: string, { remember = true }: { remember?: boolean } = {}): Promise<void> {
-      await deps.repo.markDeletedIf(userId, async () => true);
+      const claimId = await deps.repo.claimDeletion(userId, async () => true);
+      if (!claimId) throw new ConflictError('A exclusão da sua conta já está em andamento. Aguarde alguns minutos.');
       try {
         await deps.beforeDelete?.(userId);
       } catch (err) {
-        await deps.repo.forgetDeleted(userId);
+        await deps.repo.releaseClaim(userId, claimId);
         throw err;
       }
       try {
         await deps.authAdmin.deleteUser(userId);
       } catch (err) {
-        await deps.repo.forgetDeleted(userId);
+        await deps.repo.releaseClaim(userId, claimId);
         deps.logger?.error({ userId, err: err instanceof Error ? err.message : String(err) }, 'exclusão da conta parada: falha no Supabase Auth');
         throw new ServiceUnavailableError('Não foi possível excluir a conta agora e nada foi apagado. Tente de novo em alguns minutos.');
       }
-      await deps.repo.delete(userId, remember);
+      try {
+        await deps.repo.delete(userId, remember);
+      } catch (err) {
+        // Passou do Auth: a marca fica e a rotina diária termina, já na próxima rodada (sem espera).
+        await deps.repo.dropClaim(userId, claimId, 0).catch(() => undefined);
+        throw err;
+      }
       deps.provisioner.forget(userId);
     },
     /**
      * Exclusão sem ninguém olhando (rotina diária das assinaturas, sub-projeto 24), em três passos (CodeRabbit PR #48):
-     * A) sob a trava do perfil, confere `stillDue` e lembra o id num commit próprio: daí em diante nenhuma requisição
+     * A) sob a trava do perfil, confere `stillDue`, lembra o id e toma a posse num commit próprio (sem posse, pula): daí em diante nenhuma requisição
      *    da conta passa (401) e ela não vira cortesia; B) o Auth (404 = sucesso); C) os dados. Se B ou C falham, a
      *    assinatura continua `expired` e a próxima rotina retoma do A, que é idempotente. Devolve se apagou.
      */
     async deleteAccountAuthFirstIf(userId: string, stillDue: (tx: DbClient) => Promise<boolean>): Promise<boolean> {
-      if (!(await deps.repo.markDeletedIf(userId, stillDue))) return false;
-      // Depois da marca (a conta já não volta) e antes do Auth: se falhar, a rotina tenta de novo no dia seguinte.
-      await deps.beforeDelete?.(userId);
-      await deps.authAdmin.deleteUser(userId);
-      await deps.repo.delete(userId);
+      const claimId = await deps.repo.claimDeletion(userId, stillDue);
+      if (!claimId) return false;
+      try {
+        // Depois da marca (a conta já não volta) e antes do Auth: se falhar, a rotina tenta de novo no dia seguinte.
+        await deps.beforeDelete?.(userId);
+        await deps.authAdmin.deleteUser(userId);
+        await deps.repo.delete(userId);
+      } catch (err) {
+        // A marca fica; a posse sai, e a conta vai para o fim da fila das pendentes (CodeRabbit PR #49).
+        await deps.repo.dropClaim(userId, claimId, RETRY_AFTER_MINUTES).catch(() => undefined);
+        throw err;
+      }
       deps.provisioner.forget(userId);
       return true;
     },

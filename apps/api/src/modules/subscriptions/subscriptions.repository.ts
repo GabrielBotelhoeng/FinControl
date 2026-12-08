@@ -132,13 +132,16 @@ export function createSubscriptionsRepository(db: Db) {
         RETURNING "user_id"::text AS "userId"`;
     },
     /**
-     * Exclusões que passaram do Auth e pararam nos dados: a conta está lembrada em `deleted_users` e o perfil ainda
-     * existe (CodeRabbit PR #49). Qualquer status, inclusive cortesia. As mais antigas primeiro.
+     * Exclusões que pararam depois da admissão (o caso que importa: passaram do Auth e pararam nos dados): a conta está
+     * lembrada em `deleted_users`, o perfil ainda existe e ninguém é dono da tentativa (CodeRabbit PR #49). Qualquer
+     * status, inclusive cortesia. Nunca tentadas primeiro, depois as que falharam há mais tempo.
      */
     async pendingDeletions(limit: number): Promise<string[]> {
+      if (limit <= 0) return [];
       const rows = await db.$queryRaw<{ id: string }[]>`
         SELECT p."id"::text AS "id" FROM "profiles" p JOIN "deleted_users" d ON d."id" = p."id"
-        ORDER BY d."deleted_at" ASC LIMIT ${limit}`;
+        WHERE d."claimed_until" IS NULL OR d."claimed_until" < now()
+        ORDER BY d."last_attempt_at" ASC NULLS FIRST, d."deleted_at" ASC LIMIT ${limit}`;
       return rows.map((r) => r.id);
     },
     /** Manda a conta para o fim da fila da rotina depois de uma falha (CodeRabbit PR #48). */

@@ -84,6 +84,8 @@ describe('rotina diária das assinaturas (critério 4)', () => {
     expect((await run(on.app).expect(200)).body).toMatchObject({ deleted: 0, failed: 1 });
     expect(on.authAdmin.deleted).not.toContain(id);
 
+    // No dia seguinte: a espera de quem falhou (CodeRabbit PR #49) já passou.
+    await testDb.deletedUser.update({ where: { id }, data: { claimedUntil: ago(1) } });
     expect((await run(on.app).expect(200)).body).toMatchObject({ deleted: 1, failed: 0 });
     expect(on.authAdmin.deleted).toContain(id);
     expect(await testDb.profile.findUnique({ where: { id } })).toBeNull();
@@ -215,6 +217,8 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     expect(await first.real.setCourtesy(user.id, 'expired')).toBe(false);
     expect(await testDb.subscription.findUnique({ where: { userId: user.id } })).toMatchObject({ status: 'expired' });
 
+    // No dia seguinte: a espera de quem falhou (CodeRabbit PR #49) já passou.
+    await testDb.deletedUser.update({ where: { id: user.id }, data: { claimedUntil: ago(1) } });
     const second = routineWith();
     expect(await second.service.runDaily()).toMatchObject({ deleted: 1, failed: 0 });
     expect(second.authAdmin.deleted).toEqual([user.id]);
@@ -234,6 +238,66 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     const second = routineWith();
     expect(await second.service.runDaily()).toMatchObject({ deleted: 1, failed: 0 });
     expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it('a rotina não assume uma exclusão em andamento pelo DELETE /me; a pessoa termina a dela (CodeRabbit PR #49)', async () => {
+    const user = await newUser({ email: `andamento-${crypto.randomUUID()}@fincontrol.dev` });
+    await request(on.app).get('/api/v1/me').set(user.auth).expect(200);
+    const cron = routineWith();
+    const authAdmin = fakeAuthAdmin();
+    let during: unknown = null;
+    const manual = createProfileService({
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
+      beforeDelete: async () => {
+        during = await cron.service.runDaily();
+      },
+    });
+    await manual.deleteAccount(user.id);
+    expect(during).toMatchObject({ deleted: 0, failed: 0 });
+    expect(cron.authAdmin.deleted).toEqual([]);
+    expect(authAdmin.deleted).toEqual([user.id]);
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it('só o dono da tentativa desfaz a marca; posse vencida pode ser assumida (CodeRabbit PR #49)', async () => {
+    const id = await account({ status: 'courtesy' });
+    const repo = createProfileRepository(testDb);
+    const first = await repo.claimDeletion(id, async () => true);
+    expect(first).toEqual(expect.any(String));
+    expect(await repo.claimDeletion(id, async () => true)).toBeNull();
+    await repo.releaseClaim(id, crypto.randomUUID());
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).not.toBeNull();
+    await testDb.deletedUser.update({ where: { id }, data: { claimedUntil: ago(1) } });
+    const second = await repo.claimDeletion(id, async () => true);
+    expect(second).toEqual(expect.any(String));
+    expect(second).not.toBe(first);
+    await repo.releaseClaim(id, first!);
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).not.toBeNull();
+    await repo.releaseClaim(id, second!);
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).toBeNull();
+  });
+
+  it('exclusão pendente que falha vai para o fim da fila e a próxima rodada tenta outra (CodeRabbit PR #49)', async () => {
+    const a = await account({ status: 'courtesy' });
+    const b = await account({ status: 'courtesy' });
+    await testDb.deletedUser.create({ data: { id: a, deletedAt: ago(3), lastAttemptAt: ago(3) } });
+    await testDb.deletedUser.create({ data: { id: b, deletedAt: ago(2), lastAttemptAt: ago(2) } });
+    const run1 = routineWith({ failAuthFor: new Set([a]), deleteBatch: 1 });
+    expect(await run1.service.runDaily()).toMatchObject({ deleted: 0, failed: 1 });
+    const run2 = routineWith({ failAuthFor: new Set([a]), deleteBatch: 1 });
+    expect(await run2.service.runDaily()).toMatchObject({ deleted: 1, failed: 0 });
+    expect(run2.authAdmin.deleted).toEqual([b]);
+    expect(await testDb.deletedUser.findUnique({ where: { id: a } })).toMatchObject({ attempts: 1, deletedAt: ago(3) });
+  });
+
+  it('um orçamento de exclusões por rodada: as pendentes gastam o lote antes das expiradas (CodeRabbit PR #49)', async () => {
+    const pending = await account({ status: 'courtesy' });
+    await testDb.deletedUser.create({ data: { id: pending } });
+    const old = (await expiredUser()).id;
+    const run1 = routineWith({ deleteBatch: 1 });
+    expect(await run1.service.runDaily()).toMatchObject({ deleted: 1 });
+    expect(run1.authAdmin.deleted).toEqual([pending]);
+    expect(await testDb.profile.findUnique({ where: { id: old } })).not.toBeNull();
   });
 
   it('contas que falham sempre vão para o fim da fila: a que ficou de fora do lote é processada na rodada seguinte', async () => {
