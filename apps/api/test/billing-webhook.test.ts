@@ -236,6 +236,9 @@ describe('Pix anual pelo aviso da order (critério 2, Review Focus 2)', () => {
     await notify('order', orderId, 'ev50').expect(200);
     const renewedEnd = new Date('2027-11-16T15:00:00Z');
     expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'pro', pendingPlan: 'essential', currentPeriodEnd: renewedEnd, providerRef: orderId });
+    // A web confirma pela order, não pelo plano (que ainda é Pro): o resumo diz qual Pix foi pago e aplicado.
+    const summary = (await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body;
+    expect(summary.billing).toMatchObject({ paidPlan: 'pro', pendingPlan: 'essential', paidPixOrderId: orderId });
     // A rotina diária faz a troca quando o período pago do Pro acaba (aqui, simulado puxando o fim para trás).
     await request(app).get('/api/v1/internal/cron/subscriptions').set({ Authorization: `Bearer ${config.CRON_SECRET}` }).expect(200);
     expect(await row(user.id)).toMatchObject({ plan: 'pro', pendingPlan: 'essential' });
@@ -256,6 +259,17 @@ describe('Pix anual pelo aviso da order (critério 2, Review Focus 2)', () => {
     mp.orders.get(orderId)!.status = 'processed';
     await notify('order', orderId, 'ev51').expect(200);
     expect(await row(user.id)).toMatchObject({ plan: 'pro', pendingPlan: null, currentPeriodEnd: new Date('2027-11-16T15:00:00Z') });
+  });
+
+  it('paidPixOrderId: nulo antes de pagar e fora do Pix; o id da order depois do Pix aplicado (CodeRabbit PR #49)', async () => {
+    const { app, mp, notify } = setup();
+    const { user, orderId } = await pixUser(app, 'pixconfirma@fincontrol.dev');
+    const before = (await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body;
+    expect(before.billing).toMatchObject({ paidPixOrderId: null });
+    mp.orders.get(orderId)!.status = 'processed';
+    await notify('order', orderId, 'ev60').expect(200);
+    const after = (await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body;
+    expect(after.billing).toMatchObject({ paymentMethod: 'pix', paidPixOrderId: orderId });
   });
 
   it('duas orders pagas somam dois anos', async () => {

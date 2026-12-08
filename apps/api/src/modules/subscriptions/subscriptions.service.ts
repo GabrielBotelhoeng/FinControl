@@ -67,6 +67,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
       available: (deps.billingAvailable ?? false) && deps.enforced,
       paymentMethod: sub.paymentMethod ?? null,
       paidPlan: sub.status === 'courtesy' ? null : sub.plan,
+      paidPixOrderId: sub.paymentMethod === 'pix' ? (sub.providerRef ?? null) : null,
       currentPeriodEnd: end?.toISOString() ?? null,
       cardLast4: sub.cardLast4 ?? null,
       pendingPlan: sub.pendingPlan ?? null,

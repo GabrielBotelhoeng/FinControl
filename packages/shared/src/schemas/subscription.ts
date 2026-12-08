@@ -45,6 +45,12 @@ export type BillingDTO = {
   canceledAt: string | null;
   /** Pix anual a 7 dias (ou menos) do fim: faixa para pagar o próximo ano (M4). */
   pixRenewalDue: boolean;
+  /**
+   * Id da última order de Pix aprovada e aplicada (o mesmo `orderId` do `PixChargeDTO`); nulo fora do Pix. A web
+   * confirma o QR pela order, não pelo plano, que numa renovação antecipada para outro plano só muda depois
+   * (CodeRabbit PR #49).
+   */
+  paidPixOrderId: string | null;
 };
 
 export type SubscriptionDTO = {
