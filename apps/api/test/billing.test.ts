@@ -260,6 +260,16 @@ describe('trocar plano, cancelar e trocar cartão (M7, M8; critérios 5 e 6)', (
     expect(local?.billingCycle).toBe(remote.frequencyMonths === 12 ? 'yearly' : 'monthly');
   });
 
+  it('"Manter meu plano atual": o change com o plano e o ciclo atuais limpa a troca agendada e volta o valor no Mercado Pago', async () => {
+    const { app, mp } = setup();
+    const user = await activeCard(app, 'mantem@fincontrol.dev', 'pro');
+    await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'essential', cycle: 'yearly' }).expect(200);
+    expect(await row(user.id)).toMatchObject({ pendingPlan: 'essential', pendingCycle: 'yearly' });
+    await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'pro', cycle: 'monthly' }).expect(200);
+    expect(mp.calls.at(-1)).toMatchObject({ op: 'updatePreapproval', args: ['pre_1', { amountCents: 1999, frequencyMonths: 1 }] });
+    expect(await row(user.id)).toMatchObject({ plan: 'pro', billingCycle: 'monthly', pendingPlan: null, pendingCycle: null });
+  });
+
   it('a mesma escolha não chama o Mercado Pago', async () => {
     const { app, mp } = setup();
     const user = await activeCard(app, 'igual@fincontrol.dev', 'pro');
