@@ -134,7 +134,10 @@ export function createBillingRepository(db: Db) {
               });
             },
             applyPix: async (orderId, plan, now) => {
-              const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, plan: true, currentPeriodEnd: true, pendingFrom: true } });
+              const sub = await tx.subscription.findUnique({
+                where: { userId },
+                select: { status: true, plan: true, currentPeriodEnd: true, pendingPlan: true, pendingFrom: true },
+              });
               if (!sub) return 'gone';
               const first = await tx.billingEvent.createMany({
                 data: [{ id: `pix-applied:${orderId}`, type: 'pix_applied', resourceId: orderId, receivedAt: now, processedAt: now }],
@@ -145,15 +148,20 @@ export function createBillingRepository(db: Db) {
               const base = early && sub.currentPeriodEnd ? sub.currentPeriodEnd : now;
               // Renovação antecipada para outro plano: o plano pago segue até o fim do período em vigor e a troca entra
               // depois, pela rotina diária (`applyPixRenewals`); o mesmo plano só soma o ano (CodeRabbit PR #49).
-              const scheduled = early && sub.plan !== null && sub.plan !== plan;
+              // Antes de comparar, a troca que já venceu (passou do `pending_from` e a rotina ainda não acertou a linha)
+              // vira o plano de agora, e a data dela é consumida: senão um Pix pago nessa janela apagaria o plano já pago
+              // (CodeRabbit PR #49, 3ª rodada).
+              const due = !!sub.pendingPlan && !!sub.pendingFrom && sub.pendingFrom <= now;
+              const current = due ? { plan: sub.pendingPlan, pendingFrom: null } : { plan: sub.plan, pendingFrom: sub.pendingFrom };
+              const scheduled = early && current.plan !== null && current.plan !== plan;
               await tx.subscription.update({
                 where: { userId },
                 data: {
-                  status: 'active', plan: scheduled ? sub.plan : plan, billingCycle: 'yearly', currentPeriodEnd: addMonthsUtc(base, 12),
+                  status: 'active', plan: scheduled ? current.plan : plan, billingCycle: 'yearly', currentPeriodEnd: addMonthsUtc(base, 12),
                   trialEndsAt: null, expiredAt: null, provider: 'mercadopago', providerRef: orderId, paymentMethod: 'pix', cardLast4: null,
                   canceledAt: null, pendingPlan: scheduled ? plan : null, pendingCycle: null,
                   // Dois Pix antecipados seguidos: a troca continua no fim do período que estava pago antes do primeiro.
-                  pendingFrom: scheduled ? (sub.pendingFrom ?? sub.currentPeriodEnd) : null,
+                  pendingFrom: scheduled ? (current.pendingFrom ?? sub.currentPeriodEnd) : null,
                 },
               });
               return 'applied';
