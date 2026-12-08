@@ -5,7 +5,16 @@ import { useState } from 'react';
  * O formulário oficial do Mercado Pago (Card Payment Brick, M2): o número do cartão vai direto ao Mercado Pago, e a
  * API recebe só o token de uso único. Sem parcelas e só crédito (é uma assinatura).
  */
-export function CardForm({ amountCents, onToken }: { amountCents: number; onToken: (token: string, last4: string | null) => Promise<void> }) {
+export function CardForm({
+  amountCents,
+  onToken,
+  submitLabel,
+}: {
+  amountCents: number;
+  onToken: (token: string, last4: string | null) => Promise<void>;
+  /** Texto do botão do Brick; sem ele, fica o padrão ("Pagar"). Na troca de cartão não há pagamento. */
+  submitLabel?: string;
+}) {
   const [error, setError] = useState<string | null>(null);
   return (
     <div className="grid gap-3">
@@ -14,7 +23,7 @@ export function CardForm({ amountCents, onToken }: { amountCents: number; onToke
         customization={{
           paymentMethods: { minInstallments: 1, maxInstallments: 1, types: { excluded: ['debit_card', 'prepaid_card'] } },
           // O título padrão do Brick é "Cartão de crédito ou débito", mesmo com o débito excluído.
-          visual: { texts: { formTitle: 'Cartão de crédito' } },
+          visual: { texts: { formTitle: 'Cartão de crédito', ...(submitLabel ? { formSubmit: submitLabel } : {}) } },
         }}
         onSubmit={async (formData, additionalData) => {
           setError(null);

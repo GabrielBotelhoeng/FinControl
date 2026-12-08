@@ -108,6 +108,7 @@ export function SubscriptionPanel() {
       {newCard && ensureMercadoPago() && (
         <Dialog open onOpenChange={(o) => !o && setNewCard(false)} title="Trocar o cartão" description="As próximas cobranças vão para o cartão novo.">
           <CardForm
+            submitLabel="Salvar cartão"
             amountCents={PLAN_PRICES_CENTS[b.paidPlan ?? 'pro'][sub.billingCycle ?? 'monthly']}
             onToken={async (cardToken, last4) => {
               await changeCard.mutateAsync({ cardToken, ...(last4 ? { cardLast4: last4 } : {}) });

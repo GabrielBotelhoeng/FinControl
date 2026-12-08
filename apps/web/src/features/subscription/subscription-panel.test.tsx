@@ -7,7 +7,14 @@ import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
 import { renderApp } from '../../test/render';
 import { SubscriptionPanel } from './subscription-panel';
 
-vi.mock('@mercadopago/sdk-react', () => ({ initMercadoPago: vi.fn(), CardPayment: () => <p>formulário do cartão</p> }));
+const brick = vi.hoisted(() => ({ props: null as null | { customization?: unknown } }));
+vi.mock('@mercadopago/sdk-react', () => ({
+  initMercadoPago: vi.fn(),
+  CardPayment: (props: { customization?: unknown }) => {
+    brick.props = props;
+    return <p>formulário do cartão</p>;
+  },
+}));
 vi.mock('../../lib/mercadopago', () => ({ mpPublicKey: () => 'TEST-chave', ensureMercadoPago: () => true }));
 
 const BILLING = {
@@ -38,6 +45,13 @@ describe('Perfil → Assinatura (sub-projeto 25, M8)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Sim, cancelar' }));
     expect(cancel).toHaveBeenCalled();
     expect(await screen.findByText(/Assinatura cancelada. Seu acesso vai até 11\/12/)).toBeInTheDocument();
+  });
+
+  it('trocar o cartão: o botão do formulário diz "Salvar cartão", não "Pagar"', async () => {
+    renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': ACTIVE }) });
+    await userEvent.click(await screen.findByRole('button', { name: 'Trocar cartão' }));
+    expect(await screen.findByText('formulário do cartão')).toBeInTheDocument();
+    expect(brick.props?.customization).toMatchObject({ visual: { texts: { formTitle: 'Cartão de crédito', formSubmit: 'Salvar cartão' } } });
   });
 
   it('teste cancelado: some o "Teste até", e o acesso vai até o fim do teste (E-009)', async () => {
