@@ -109,7 +109,7 @@ describe('POST /billing/subscribe (sub-projeto 25)', () => {
         real.withAccount(userId, (ops) => fn({ ...ops, saveCard: async () => { throw new Error('banco caiu'); } })),
     };
     const service = createBillingService({
-      repo, mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent'), webOrigin: 'https://app', testPayerEmail: null, webhookSecret: WEBHOOK_SECRET,
+      repo, mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent'), webOrigin: 'https://app', testPayerEmail: null, webhookSecret: WEBHOOK_SECRET, enforced: true,
     });
     const claims = { userId: user.id, isAnonymous: false, email: 'compensa@fincontrol.dev', name: null };
     await expect(service.subscribe(claims, { plan: 'pro', cycle: 'monthly', cardToken: 'tok', cardLast4: '4242' })).rejects.toThrow('banco caiu');
@@ -158,6 +158,16 @@ describe('POST /billing/subscribe (sub-projeto 25)', () => {
     const user = await freshUser(app, 'sandbox@fincontrol.dev');
     await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
     expect(mp.calls[0]!.args[0]).toMatchObject({ payerEmail: 'test_user_9@testuser.com' });
+  });
+
+  it('com BILLING_ENFORCED desligado, assinar e gerar Pix respondem 503 sem chamar o Mercado Pago (CodeRabbit PR #49)', async () => {
+    const mp = fakeMercadoPago();
+    const { app } = buildTestApp({ config: { ...config, BILLING_ENFORCED: false }, mercadoPago: mp.client });
+    const user = await freshUser(app, 'desligado@fincontrol.dev');
+    const sub = await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(503);
+    expect(sub.body.detail).toBe('O pagamento está indisponível agora. Tente de novo em alguns minutos.');
+    await request(app).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'pro' }).expect(503);
+    expect(mp.calls).toHaveLength(0);
   });
 
   it('sem Mercado Pago configurado: 503', async () => {
@@ -362,7 +372,7 @@ describe('excluir a conta com a assinatura em vigor (Review Focus 1)', () => {
     const { app, deps } = buildTestApp({ config, mercadoPago: mp.client });
     const user = await freshUser(app, 'nomeio@fincontrol.dev');
     const billing = createBillingService({
-      repo: createBillingRepository(testDb), mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent'), webOrigin: 'https://app', testPayerEmail: null, webhookSecret: WEBHOOK_SECRET,
+      repo: createBillingRepository(testDb), mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent'), webOrigin: 'https://app', testPayerEmail: null, webhookSecret: WEBHOOK_SECRET, enforced: true,
     });
     const claims = { userId: user.id, isAnonymous: false, email: 'nomeio@fincontrol.dev', name: null };
     let during: unknown = null;

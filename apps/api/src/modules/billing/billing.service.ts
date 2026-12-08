@@ -22,12 +22,23 @@ export type BillingServiceDeps = {
   /** Só no sandbox (M10): o comprador de teste no lugar do e-mail da conta. */
   testPayerEmail: string | null;
   webhookSecret: string | null;
+  /**
+   * `BILLING_ENFORCED`: sem ele ligado, nada cobra (assinar e Pix respondem 503), mesmo com as credenciais do Mercado
+   * Pago configuradas (CodeRabbit PR #49). Trocar, cancelar, cartão e o aviso seguem, para quem já paga.
+   */
+  enforced: boolean;
 };
 
 export function createBillingService(deps: BillingServiceDeps) {
   function client(): MercadoPagoClient {
     if (!deps.mp) throw new ServiceUnavailableError(UNAVAILABLE);
     return deps.mp;
+  }
+
+  /** Para criar um pagamento: o Mercado Pago configurado e a cobrança ligada (`BILLING_ENFORCED`). */
+  function payingClient(): MercadoPagoClient {
+    if (!deps.enforced) throw new ServiceUnavailableError(UNAVAILABLE);
+    return client();
   }
 
   /** Converte o erro do Mercado Pago na mensagem em português. Nos logs, só o status, o código e o detalhe sem e-mails (nunca o corpo nem o token). */
@@ -218,7 +229,7 @@ export function createBillingService(deps: BillingServiceDeps) {
      * cobrança no fim dele; quem já testou ou está `expired` é cobrado na hora, e o estado muda com o aviso da cobrança.
      */
     async subscribe(claims: AuthClaims, input: SubscribeInput): Promise<void> {
-      const mp = client();
+      const mp = payingClient();
       if (claims.isAnonymous) throw new ForbiddenError('A conta demo não assina planos. Crie sua conta para assinar.');
       const email = payerEmail(claims);
       const hash = claims.email ? emailHash(claims.email) : null;
@@ -261,7 +272,7 @@ export function createBillingService(deps: BillingServiceDeps) {
 
     /** M4: QR code do Pix anual. O estado só muda com o aviso de pagamento aprovado. */
     async pix(claims: AuthClaims, input: PixInput): Promise<PixChargeDTO> {
-      const mp = client();
+      const mp = payingClient();
       const email = payerEmail(claims);
       // Sob a trava da conta: um Pix não nasce no meio de uma assinatura no cartão sendo criada (CodeRabbit PR #49).
       const order = await locked(claims, async (ops) => {

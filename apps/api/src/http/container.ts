@@ -62,7 +62,7 @@ export function buildContainer(deps: AppDeps) {
   const mercadoPago = deps.mercadoPago ?? (MP_ACCESS_TOKEN ? createMercadoPagoClient({ accessToken: MP_ACCESS_TOKEN }) : null);
   const billing = createBillingService({
     repo: createBillingRepository(deps.db), mp: mercadoPago, clock: deps.clock, logger: deps.logger, webOrigin: deps.config.WEB_ORIGIN,
-    testPayerEmail: MP_TEST_PAYER_EMAIL ?? null, webhookSecret: MP_WEBHOOK_SECRET ?? null,
+    testPayerEmail: MP_TEST_PAYER_EMAIL ?? null, webhookSecret: MP_WEBHOOK_SECRET ?? null, enforced: deps.config.BILLING_ENFORCED,
   });
   const provisioner = createProvisioner(deps.db, { clock: deps.clock, courtesyEmails: deps.config.COURTESY_EMAILS, enforced: deps.config.BILLING_ENFORCED });
   const profile = createProfileService({
