@@ -230,7 +230,8 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     await request(on.app).get('/api/v1/me').set(user.auth).expect(200);
     await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'courtesy' } });
     const first = routineWith({ failDataOnce: true });
-    await expect(first.profile.deleteAccount(user.id)).rejects.toThrow(/banco indisponível/);
+    // Passou do Auth: o pedido está aceito e em andamento (202 na rota), não um erro (CodeRabbit PR #49).
+    expect(await first.profile.deleteAccount(user.id)).toBe('pending');
     expect(first.authAdmin.deleted).toEqual([user.id]);
     expect(await testDb.deletedUser.findUnique({ where: { id: user.id } })).not.toBeNull();
     expect(await testDb.profile.findUnique({ where: { id: user.id } })).not.toBeNull();

@@ -75,9 +75,11 @@ export function createProfileService(deps: {
       try {
         await deps.repo.delete(userId, remember);
       } catch (err) {
-        // Passou do Auth: a marca fica e a rotina diária termina, já na próxima rodada (sem espera).
+        // Passou do Auth: a marca fica e a rotina diária termina, já na próxima rodada (sem espera). Para a pessoa, o
+        // pedido está aceito e em andamento (202), não um erro (CodeRabbit PR #49).
+        deps.logger?.error({ userId, err: err instanceof Error ? err.message : String(err) }, 'exclusão da conta parada nos dados depois do Auth');
         await deps.repo.dropClaim(userId, claimId, 0).catch(() => undefined);
-        throw err;
+        return 'pending';
       }
       deps.provisioner.forget(userId);
       return 'deleted';
