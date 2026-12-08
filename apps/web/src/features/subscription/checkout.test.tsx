@@ -64,6 +64,17 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     });
   });
 
+  it('quem já assina vê "Seu plano" desabilitado no plano atual e "Mudar para" nos outros (QA, obs. d)', async () => {
+    renderApp(<PlansPage />, { api: fakeApi({ 'GET /me/subscription': { ...TRIAL, billingCycle: 'monthly' } }) });
+    expect(await screen.findByRole('button', { name: 'Seu plano' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Mudar para o Essencial' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Mudar para o Pro' })).not.toBeInTheDocument();
+    // O mesmo plano no outro ciclo é uma mudança (agendada para a renovação, M7).
+    await userEvent.click(screen.getByRole('radio', { name: 'Anual' }));
+    expect(screen.getByRole('button', { name: 'Mudar para o Pro' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Seu plano' })).not.toBeInTheDocument();
+  });
+
   it('conta aguardando pagamento vê só a escolha do plano, no lugar do app (M5)', async () => {
     renderApp(<AppShell />, { path: '/*', api: fakeApi({ 'GET /me/subscription': INCOMPLETE }) });
     expect(await screen.findByRole('heading', { name: /Escolha seu plano/ })).toBeInTheDocument();
