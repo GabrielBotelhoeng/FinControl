@@ -96,6 +96,16 @@ describe('rotina diária das assinaturas (critério 4)', () => {
     expect(await testDb.profile.findUnique({ where: { id } })).not.toBeNull();
   });
 
+  it('com a chave desligada, ainda termina as exclusões que pararam depois do Auth (CodeRabbit PR #49)', async () => {
+    const pending = await account({ status: 'active', plan: 'pro', currentPeriodEnd: ahead(30) });
+    await testDb.deletedUser.create({ data: { id: pending } });
+    const old = await account({ status: 'expired', expiredAt: ago(60) });
+    expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 1, failed: 0 });
+    expect(await testDb.profile.findUnique({ where: { id: pending } })).toBeNull();
+    // Expirar e apagar por idade continuam atrás da chave.
+    expect(await testDb.profile.findUnique({ where: { id: old } })).not.toBeNull();
+  });
+
   it('exige o segredo do cron', async () => {
     expect((await request(on.app).get('/api/v1/internal/cron/subscriptions')).status).toBe(401);
     expect((await request(on.app).post('/api/v1/internal/cron/subscriptions').set('Authorization', 'Bearer errado')).status).toBe(401);

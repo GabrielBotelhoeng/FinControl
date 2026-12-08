@@ -107,20 +107,10 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
 
     /** Rotina diária (P4): expira quem terminou e apaga quem está bloqueado há mais de 30 dias. Desligada, não faz nada. */
     async runDaily(): Promise<{ enforced: boolean; expired: number; deleted: number; failed: number }> {
-      if (!deps.enforced) return { enforced: false, expired: 0, deleted: 0, failed: 0 };
-      const now = deps.clock();
-      const switched = await deps.repo.applyPixRenewals(now);
-      if (switched.length) deps.logger.info({ count: switched.length }, 'troca de plano agendada no Pix aplicada');
-      const expired = await deps.repo.expireDue(now);
-      for (const { userId, expiredAt } of expired) {
-        // P5: a porta fica pronta; um aviso que falha nunca impede a rotina.
-        await deps.notifier
-          .subscriptionExpired({ userId, deleteAt: new Date(expiredAt.getTime() + GRACE_DAYS * DAY_MS) })
-          .catch((err: unknown) => deps.logger.error({ err, userId }, 'falha ao avisar o fim da assinatura'));
-      }
       let deleted = 0;
       let failed = 0;
-      // Primeiro, as exclusões que pararam depois do Auth (a pessoa já não consegue entrar para pedir de novo).
+      // Primeiro, as exclusões que pararam depois do Auth (a pessoa já não consegue entrar para pedir de novo). Roda
+      // mesmo com a chave desligada: o DELETE /me existe nos dois modos (CodeRabbit PR #49).
       for (const userId of await deps.repo.pendingDeletions(deps.deleteBatch ?? DELETE_BATCH)) {
         try {
           if (!(await deps.profile.deleteAccountAuthFirstIf(userId, async () => true))) continue;
@@ -130,6 +120,18 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
           failed += 1;
           deps.logger.error({ err, userId }, 'falha ao terminar a exclusão pendente');
         }
+      }
+      // Expirar e apagar por idade seguem atrás da chave.
+      if (!deps.enforced) return { enforced: false, expired: 0, deleted, failed };
+      const now = deps.clock();
+      const switched = await deps.repo.applyPixRenewals(now);
+      if (switched.length) deps.logger.info({ count: switched.length }, 'troca de plano agendada no Pix aplicada');
+      const expired = await deps.repo.expireDue(now);
+      for (const { userId, expiredAt } of expired) {
+        // P5: a porta fica pronta; um aviso que falha nunca impede a rotina.
+        await deps.notifier
+          .subscriptionExpired({ userId, deleteAt: new Date(expiredAt.getTime() + GRACE_DAYS * DAY_MS) })
+          .catch((err: unknown) => deps.logger.error({ err, userId }, 'falha ao avisar o fim da assinatura'));
       }
       const cutoff = new Date(now.getTime() - GRACE_DAYS * DAY_MS);
       const ids = await deps.repo.expiredBefore(cutoff, deps.deleteBatch ?? DELETE_BATCH);
