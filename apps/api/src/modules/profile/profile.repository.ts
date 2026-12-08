@@ -39,10 +39,6 @@ export function createProfileRepository(db: Db) {
         return true;
       });
     },
-    /** Desfaz a marca de `delete` quando a exclusão no Auth falha: a pessoa ainda existe e precisa poder voltar. */
-    async forgetDeleted(userId: string) {
-      await db.deletedUser.deleteMany({ where: { id: userId } });
-    },
   };
 }
 

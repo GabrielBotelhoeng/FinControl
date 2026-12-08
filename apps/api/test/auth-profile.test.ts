@@ -94,12 +94,29 @@ describe('provisionamento e /me', () => {
     expect(authAdmin.deleted).toEqual([user.id]);
   });
 
-  it('se a exclusão no Auth falha, a pessoa ainda consegue voltar (revisão final)', async () => {
+  it('se a exclusão no Auth falha, nada é apagado e a pessoa recebe 503 para tentar de novo (E-010)', async () => {
     const user = await newUser();
     await request(app).get('/api/v1/me').set(user.auth);
+    const account = await testDb.account.create({ data: { userId: user.id, name: 'C', type: 'checking', color: '#000000' } });
+    await testDb.transaction.create({
+      data: { userId: user.id, type: 'expense', amount: 100n, description: 'X', accountId: account.id, dueDate: fromDateOnly('2026-11-01') },
+    });
     authAdmin.failNext = true;
-    expect((await request(app).delete('/api/v1/me').set(user.auth)).status).toBe(500);
+
+    const res = await request(app).delete('/api/v1/me').set(user.auth);
+    expect(res.status).toBe(503);
+    expect(res.body.detail).toBe('Não foi possível excluir a conta agora e nada foi apagado. Tente de novo em alguns minutos.');
+    expect(authAdmin.deleted).not.toContain(user.id);
+    expect(await testDb.profile.count({ where: { id: user.id } })).toBe(1);
+    expect(await testDb.transaction.count({ where: { userId: user.id } })).toBe(1);
+    expect(await testDb.deletedUser.count({ where: { id: user.id } })).toBe(0);
     expect((await request(app).get('/api/v1/me').set(user.auth)).status).toBe(200);
+
+    // A nova tentativa, com o Auth de volta, apaga tudo.
+    expect((await request(app).delete('/api/v1/me').set(user.auth)).status).toBe(204);
+    expect(authAdmin.deleted).toContain(user.id);
+    expect(await testDb.profile.count({ where: { id: user.id } })).toBe(0);
+    expect(await testDb.transaction.count({ where: { userId: user.id } })).toBe(0);
   });
 
   it('depois de excluir a conta, o token antigo não recria o perfil (auditoria final, LGPD)', async () => {

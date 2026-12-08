@@ -1,6 +1,7 @@
 import { notificationPrefs, type ProfileDTO, type ThemePreference, type UpdateProfileInput } from '@fincontrol/shared';
-import { NotFoundError } from '../../http/errors';
+import { NotFoundError, ServiceUnavailableError } from '../../http/errors';
 import type { AuthAdmin } from '../../infra/auth-admin';
+import type { Logger } from '../../infra/logger';
 import type { DbClient } from '../../infra/prisma';
 import type { AuthClaims } from '../../infra/token-verifier';
 import type { ProfileRepository } from './profile.repository';
@@ -18,6 +19,7 @@ export function createProfileService(deps: {
   authAdmin: AuthAdmin;
   /** Sub-projeto 25: cancela a assinatura no Mercado Pago antes de apagar (lança se não conseguir). */
   beforeDelete?: (userId: string) => Promise<void>;
+  logger?: Pick<Logger, 'error'>;
 }) {
   return {
     async get(claims: AuthClaims): Promise<ProfileDTO> {
@@ -29,20 +31,22 @@ export function createProfileService(deps: {
       return toDTO(await deps.repo.update(claims.userId, input), claims.email);
     },
     /**
-     * LGPD: apaga os dados (cascata a partir do perfil) e depois o usuário no Supabase Auth. `remember` guarda o id
+     * LGPD, na ordem da rotina do sub-projeto 24 (E-010): cancela no Mercado Pago, apaga o login no Supabase Auth e só
+     * então os dados (cascata a partir do perfil). Se o Auth falha, nada é apagado e a pessoa recebe 503 para tentar de
+     * novo; antes, os dados sumiam e o login ficava, e a conta renascia bloqueada. Se os dados falham depois do Auth, o
+     * token ainda vale até expirar e a nova tentativa passa direto pelo Auth (404 = já apagado). `remember` guarda o id
      * para um token antigo não recriar o perfil; a limpeza da demo não precisa (os tokens dela já expiraram).
      */
     async deleteAccount(userId: string, { remember = true }: { remember?: boolean } = {}): Promise<void> {
       await deps.beforeDelete?.(userId);
-      await deps.repo.delete(userId, remember);
-      deps.provisioner.forget(userId);
       try {
         await deps.authAdmin.deleteUser(userId);
       } catch (err) {
-        // A pessoa continua no Auth: sem desfazer a marca, ela ficaria com 401 para sempre (revisão final).
-        if (remember) await deps.repo.forgetDeleted(userId);
-        throw err;
+        deps.logger?.error({ userId, err: err instanceof Error ? err.message : String(err) }, 'exclusão da conta parada: falha no Supabase Auth');
+        throw new ServiceUnavailableError('Não foi possível excluir a conta agora e nada foi apagado. Tente de novo em alguns minutos.');
       }
+      await deps.repo.delete(userId, remember);
+      deps.provisioner.forget(userId);
     },
     /**
      * Exclusão sem ninguém olhando (rotina diária das assinaturas, sub-projeto 24), em três passos (CodeRabbit PR #48):

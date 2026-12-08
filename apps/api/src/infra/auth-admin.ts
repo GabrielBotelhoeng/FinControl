@@ -4,8 +4,12 @@ export interface AuthAdmin {
   deleteUser(userId: string): Promise<void>;
 }
 
-export function createSupabaseAuthAdmin(supabaseUrl: string, serviceRoleKey: string): AuthAdmin {
-  const client = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
+/** `fetchFn` só nos testes: o 404 (usuário já apagado) é sucesso, qualquer outra falha lança. */
+export function createSupabaseAuthAdmin(supabaseUrl: string, serviceRoleKey: string, fetchFn?: typeof fetch): AuthAdmin {
+  const client = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    ...(fetchFn ? { global: { fetch: fetchFn } } : {}),
+  });
   return {
     async deleteUser(userId) {
       const { error } = await client.auth.admin.deleteUser(userId);
