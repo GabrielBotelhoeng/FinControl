@@ -2,6 +2,9 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config/env';
 import { DAY_MS } from '../src/domain/plans';
+import { createLogger } from '../src/infra/logger';
+import { createBillingRepository } from '../src/modules/billing/billing.repository';
+import { createBillingService } from '../src/modules/billing/billing.service';
 import { emailHash } from '../src/modules/subscriptions/subscriptions.repository';
 import { buildTestApp, FIXED_NOW } from './helpers/app';
 import { newUser } from './helpers/auth';
@@ -91,6 +94,24 @@ describe('POST /billing/subscribe (sub-projeto 25)', () => {
     await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(503);
     expect(mp.calls.filter((c) => c.op === 'createPreapproval')).toHaveLength(1);
     expect(await row(user.id)).toMatchObject({ providerRef: 'pre_1', canceledAt: null });
+  });
+
+  it('assinatura criada no Mercado Pago e gravação local falhou: a recorrência é cancelada lá (compensação, CodeRabbit PR #49)', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'compensa@fincontrol.dev');
+    const real = createBillingRepository(testDb);
+    const repo = {
+      ...real,
+      withAccount: <T>(userId: string, fn: Parameters<typeof real.withAccount<T>>[1]) =>
+        real.withAccount(userId, (ops) => fn({ ...ops, saveCard: async () => { throw new Error('banco caiu'); } })),
+    };
+    const service = createBillingService({
+      repo, mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent'), webOrigin: 'https://app', testPayerEmail: null, webhookSecret: WEBHOOK_SECRET,
+    });
+    const claims = { userId: user.id, isAnonymous: false, email: 'compensa@fincontrol.dev', name: null };
+    await expect(service.subscribe(claims, { plan: 'pro', cycle: 'monthly', cardToken: 'tok', cardLast4: '4242' })).rejects.toThrow('banco caiu');
+    expect(mp.preapprovals.get('pre_1')!.status).toBe('cancelled');
+    expect(await row(user.id)).toMatchObject({ status: 'incomplete', providerRef: null });
   });
 
   it('o e-mail que já testou nasce bloqueado e assina sem outro teste', async () => {

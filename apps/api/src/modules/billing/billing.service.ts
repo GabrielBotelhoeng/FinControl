@@ -89,6 +89,16 @@ export function createBillingService(deps: BillingServiceDeps) {
     }
   }
 
+  /** Cancela uma assinatura criada que não chegou a ser gravada; se nem isso der, deixa no log para cancelar à mão. */
+  async function compensate(userId: string, preapprovalId: string): Promise<void> {
+    try {
+      await cancelRemote(client(), preapprovalId, UNAVAILABLE);
+      deps.logger.warn({ userId, preapprovalId }, 'assinatura criada e não gravada: cancelada no Mercado Pago');
+    } catch {
+      deps.logger.error({ userId, preapprovalId }, 'assinatura criada e não gravada, e o cancelamento falhou: cancelar pelo painel do Mercado Pago');
+    }
+  }
+
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const SAFE_ID = /^[\w-]{1,64}$/;
   const PIX_REF = /^pix_([0-9a-f-]{36})_(essential|pro)$/i;
@@ -186,6 +196,8 @@ export function createBillingService(deps: BillingServiceDeps) {
       if (claims.isAnonymous) throw new ForbiddenError('A conta demo não assina planos. Crie sua conta para assinar.');
       const email = payerEmail(claims);
       const hash = claims.email ? emailHash(claims.email) : null;
+      // A assinatura criada no Mercado Pago, até a gravação aqui dar certo (compensação, CodeRabbit PR #49).
+      let created: string | null = null;
       // Tudo sob a trava da conta (Review Focus 4). Um erro aqui dentro desfaz a reserva do teste.
       const done = await locked(claims, async (ops) => {
         const sub = await ops.read();
@@ -210,8 +222,13 @@ export function createBillingService(deps: BillingServiceDeps) {
             }),
           REFUSED,
         );
+        created = pre.id;
         await ops.saveCard({ trialEndsAt: startDate, plan: input.plan, cycle: input.cycle, providerRef: pre.id, cardLast4: input.cardLast4 ?? null });
         return { preapprovalId: pre.id, trial };
+      }).catch(async (err: unknown) => {
+        // Criada lá e não gravada aqui (ou o commit falhou): cancela lá, para não sobrar uma recorrência sem conta.
+        if (created) await compensate(claims.userId, created);
+        throw err;
       });
       deps.logger.info({ userId: claims.userId, ...done }, 'assinatura no cartão criada');
     },
