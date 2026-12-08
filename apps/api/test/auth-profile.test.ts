@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config/env';
 import { fromDateOnly } from '../src/infra/date-mapping';
 import { buildTestApp } from './helpers/app';
 import { newUser, tokenFor } from './helpers/auth';
@@ -130,4 +131,29 @@ describe('provisionamento e /me', () => {
     expect(await testDb.profile.count({ where: { id: user.id } })).toBe(0);
     expect(await testDb.category.count({ where: { userId: user.id } })).toBe(0);
   });
+});
+
+describe('conta lembrada como excluída (CodeRabbit PR #49, segurança)', () => {
+  beforeEach(resetDb);
+
+  for (const enforced of [true, false]) {
+    for (const status of ['active', 'courtesy', 'trial'] as const) {
+      it(`BILLING_ENFORCED=${enforced}, conta ${status} com o perfil em cache: a marca de exclusão barra toda rota com 401`, async () => {
+        const { app: built } = buildTestApp({ config: { ...loadConfig(), BILLING_ENFORCED: enforced } });
+        const user = await newUser({ email: `marca-${randomUUID()}@fincontrol.dev` });
+        // Primeiro acesso: o perfil entra no cache do provisionamento.
+        await request(built).get('/api/v1/me').set(user.auth).expect(200);
+        const end = new Date(Date.now() + 86_400_000 * 30);
+        await testDb.subscription.update({
+          where: { userId: user.id },
+          data: { status, plan: status === 'active' ? 'pro' : null, currentPeriodEnd: status === 'active' ? end : null, trialEndsAt: status === 'trial' ? end : null },
+        });
+        await request(built).get('/api/v1/accounts').set(user.auth).expect(200);
+        // O Auth já foi apagado e os dados falharam: só a marca separa esta conta das outras.
+        await testDb.deletedUser.create({ data: { id: user.id } });
+        expect((await request(built).get('/api/v1/accounts').set(user.auth)).status).toBe(401);
+        expect((await request(built).get('/api/v1/me').set(user.auth)).status).toBe(401);
+      });
+    }
+  }
 });

@@ -145,10 +145,6 @@ export function createSubscriptionsRepository(db: Db) {
     async touch(userId: string): Promise<void> {
       await db.$executeRaw`UPDATE "subscriptions" SET "updated_at" = now() WHERE "user_id" = ${userId}::uuid`;
     },
-    /** A conta já está lembrada como excluída (passo A da exclusão da rotina, ou a exclusão pedida pela pessoa)? */
-    async isRemembered(userId: string): Promise<boolean> {
-      return (await db.deletedUser.count({ where: { id: userId } })) > 0;
-    },
     /** Releitura dentro da transação da exclusão: ainda sem plano e com os 30 dias vencidos antes de `cutoff`? */
     async stillExpiredBefore(tx: DbClient, userId: string, cutoff: Date): Promise<boolean> {
       const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, expiredAt: true, createdAt: true } });

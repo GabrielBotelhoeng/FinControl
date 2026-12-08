@@ -21,6 +21,9 @@ export function createProvisioner(db: Db, opts: { clock: () => Date; courtesyEma
   const known = new Set<string>();
   return {
     async ensure(claims) {
+      // Toda requisição autenticada, com ou sem cache, em qualquer status e com a chave ligada ou não: conta lembrada
+      // como excluída (admissão da exclusão, ou Auth apagado e dados pendentes) não passa (CodeRabbit PR #49).
+      if (await db.deletedUser.findUnique({ where: { id: claims.userId }, select: { id: true } })) throw new UnauthorizedError();
       if (known.has(claims.userId)) return;
       const existing = await db.profile.findUnique({ where: { id: claims.userId }, select: { id: true } });
       if (!existing) {
