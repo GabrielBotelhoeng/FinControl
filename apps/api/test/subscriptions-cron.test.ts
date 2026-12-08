@@ -327,6 +327,17 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     expect(await testDb.profile.findUnique({ where: { id: old } })).not.toBeNull();
   });
 
+  it('pendentes que falham sempre não tomam todas as vagas: as expiradas têm a metade delas (CodeRabbit PR #49, 3ª rodada)', async () => {
+    const a = await account({ status: 'courtesy' });
+    const b = await account({ status: 'courtesy' });
+    await testDb.deletedUser.createMany({ data: [{ id: a }, { id: b }] });
+    const old = (await expiredUser()).id;
+    const run1 = routineWith({ failAuthFor: new Set([a, b]), deleteBatch: 2 });
+    expect(await run1.service.runDaily()).toMatchObject({ deleted: 1, failed: 1 });
+    expect(run1.authAdmin.deleted).toEqual([old]);
+    expect(await testDb.profile.findUnique({ where: { id: old } })).toBeNull();
+  });
+
   it('contas que falham sempre vão para o fim da fila: a que ficou de fora do lote é processada na rodada seguinte', async () => {
     const a = await expiredUser();
     const b = await expiredUser();

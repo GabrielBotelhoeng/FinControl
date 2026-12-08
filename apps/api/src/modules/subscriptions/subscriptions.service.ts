@@ -110,11 +110,13 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     async runDaily(): Promise<{ enforced: boolean; expired: number; deleted: number; failed: number }> {
       let deleted = 0;
       let failed = 0;
-      // Um orçamento por rodada (CodeRabbit PR #49): as pendentes gastam primeiro, as expiradas usam o que sobrar.
-      let budget = deps.deleteBatch ?? DELETE_BATCH;
+      // Um orçamento por rodada (CodeRabbit PR #49): as pendentes usam no máximo a metade (25 de 50), e as expiradas
+      // ficam com o resto, nunca menos que a outra metade, para pendentes que falham sempre não tomarem todas as vagas.
+      const total = deps.deleteBatch ?? DELETE_BATCH;
+      let budget = total;
       // Primeiro, as exclusões que pararam depois do Auth (a pessoa já não consegue entrar para pedir de novo). Roda
       // mesmo com a chave desligada: o DELETE /me existe nos dois modos (CodeRabbit PR #49).
-      for (const userId of await deps.repo.pendingDeletions(budget)) {
+      for (const userId of await deps.repo.pendingDeletions(Math.ceil(total / 2))) {
         budget -= 1;
         try {
           if (!(await deps.profile.deleteAccountAuthFirstIf(userId, async () => true))) continue;
