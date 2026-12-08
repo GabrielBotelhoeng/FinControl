@@ -356,9 +356,20 @@ describe('rotina diária, sub-projeto 25', () => {
     await holding;
     // O Prisma só dispara a consulta no `then`: o Promise.resolve a manda já, enquanto a renovação segura a linha.
     const expiring = Promise.resolve(createSubscriptionsRepository(testDb).expireDue(FIXED_NOW));
-    // A expiração já leu a linha antiga e espera a trava da renovação.
-    await new Promise((r) => setTimeout(r, 500));
-    release();
+    try {
+      // Espera a expiração ficar de fato parada na trava da linha (com prazo), em vez de um tempo fixo.
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const [blocked] = await testDb.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND query ILIKE '%UPDATE "subscriptions"%expired%'`;
+        if (blocked && blocked.n > 0) break;
+        if (Date.now() > deadline) throw new Error('a expiração não chegou a esperar a trava da renovação');
+        await new Promise((r) => setImmediate(r));
+      }
+    } finally {
+      release();
+    }
     await renewal;
     expect(await expiring).toEqual([]);
     expect(await testDb.subscription.findUnique({ where: { userId: id } })).toMatchObject({ status: 'active', plan: 'pro', currentPeriodEnd: ahead(365) });
