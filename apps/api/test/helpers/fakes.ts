@@ -34,6 +34,8 @@ export function fakeMercadoPago() {
   const orders = new Map<string, MpOrder>();
   const calls: { op: string; args: unknown[] }[] = [];
   let failNext: MercadoPagoError | null = null;
+  /** A próxima `updatePreapproval` aplica a mudança na hora e só responde depois de `ms` (rede lenta). */
+  let slowNext = 0;
 
   function step(op: string, args: unknown[]) {
     calls.push({ op, args });
@@ -67,6 +69,9 @@ export function fakeMercadoPago() {
       if (patch.status) p.status = patch.status;
       if (patch.amountCents !== undefined) p.amountCents = patch.amountCents;
       if (patch.frequencyMonths) p.frequencyMonths = patch.frequencyMonths;
+      const wait = slowNext;
+      slowNext = 0;
+      if (wait) await new Promise((r) => setTimeout(r, wait));
       return { ...p };
     },
     async getAuthorizedPayment(id) {
@@ -99,6 +104,9 @@ export function fakeMercadoPago() {
     },
     goDown() {
       failNext = new MercadoPagoError(503, null);
+    },
+    slowUpdate(ms: number) {
+      slowNext = ms;
     },
   };
 }

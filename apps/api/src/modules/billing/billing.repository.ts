@@ -8,13 +8,20 @@ const SELECT = {
   providerRef: true, paymentMethod: true, cardLast4: true, pendingPlan: true, pendingCycle: true, canceledAt: true,
 } as const;
 
-/** O que o `subscribe` faz dentro da trava. */
-export type SubscribeOps = {
+type PlanChange = { plan: PaidPlan; cycle: BillingCycle; pendingPlan: PaidPlan | null; pendingCycle: BillingCycle | null };
+
+/** O que as ações da pessoa fazem dentro da trava da conta (leitura → Mercado Pago → gravação). */
+export type AccountOps = {
   read(): Promise<SubscriptionState | null>;
   /** Reserva o teste do e-mail. Falso se o e-mail já testou. */
   claimTrial(emailHash: string, now: Date): Promise<boolean>;
   /** Com `trialEndsAt`, vira `trial`; sem, fica como está até o aviso da primeira cobrança. */
   saveCard(data: { trialEndsAt: Date | null; plan: PaidPlan; cycle: BillingCycle; providerRef: string; cardLast4: string | null }): Promise<void>;
+  /** M7: plano e ciclo de agora e o que entra na renovação. Só na assinatura do cartão que ainda é a da conta. */
+  applyChange(providerRef: string, data: PlanChange): Promise<boolean>;
+  /** M6 e M8: cancelada; o acesso segue até o fim do período (a rotina diária expira depois). */
+  markCanceled(providerRef: string, now: Date): Promise<boolean>;
+  setCard(providerRef: string, cardLast4: string | null): Promise<boolean>;
 };
 
 /**
@@ -36,15 +43,19 @@ export function createBillingRepository(db: Db) {
       return db.subscription.findUnique({ where: { userId }, select: SELECT });
     },
     /**
-     * Assinar (Review Focus 4): a conta fica travada durante a chamada ao Mercado Pago (até 10 s, o limite do cliente).
-     * Dois "Assinar" ao mesmo tempo viram um: o segundo espera e lê o estado novo. Se algo lançar (cartão recusado,
-     * Mercado Pago fora do ar), a transação desfaz a reserva do teste sozinha. Nulo = a conta já foi apagada.
+     * Ações da pessoa (assinar, trocar, cancelar, cartão, Pix; Review Focus 4 e CodeRabbit PR #49): a conta fica
+     * travada da leitura até a gravação, incluindo a chamada ao Mercado Pago (até 10 s, o limite do cliente). Duas
+     * ações ao mesmo tempo viram uma fila: a segunda espera e lê o estado novo, e o Mercado Pago e a conta mudam na
+     * mesma ordem. Se algo lançar, a transação desfaz o que foi gravado (inclusive a reserva do teste). Nulo = a conta
+     * já foi apagada (ou está sendo).
      */
-    subscribeLocked<T>(userId: string, fn: (ops: SubscribeOps) => Promise<T>): Promise<T | null> {
+    withAccount<T>(userId: string, fn: (ops: AccountOps) => Promise<T>): Promise<T | null> {
       return db.$transaction(
         async (tx) => {
           await lockProfile(tx, userId);
           if (await tx.deletedUser.findUnique({ where: { id: userId }, select: { id: true } })) return null;
+          const canceled = async (providerRef: string, now: Date) =>
+            (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null } })).count === 1;
           return fn({
             read: () => tx.subscription.findUnique({ where: { userId }, select: SELECT }),
             // P9: `skipDuplicates` + `count`, como na criação da conta.
@@ -59,40 +70,19 @@ export function createBillingRepository(db: Db) {
                 },
               });
             },
+            applyChange: async (providerRef, data) =>
+              (
+                await tx.subscription.updateMany({
+                  where: { userId, providerRef, canceledAt: null },
+                  data: { plan: data.plan, billingCycle: data.cycle, pendingPlan: data.pendingPlan, pendingCycle: data.pendingCycle },
+                })
+              ).count === 1,
+            markCanceled: canceled,
+            setCard: async (providerRef, cardLast4) => (await tx.subscription.updateMany({ where: { userId, providerRef }, data: { cardLast4 } })).count === 1,
           });
         },
         { maxWait: 10_000, timeout: 30_000 },
       );
-    },
-    /** M7: plano e ciclo de agora e o que entra na renovação. Só na assinatura do cartão que ainda é a da conta. */
-    async applyChange(
-      userId: string,
-      providerRef: string,
-      data: { plan: PaidPlan; cycle: BillingCycle; pendingPlan: PaidPlan | null; pendingCycle: BillingCycle | null },
-    ): Promise<boolean> {
-      return locked(
-        userId,
-        async (tx) =>
-          (
-            await tx.subscription.updateMany({
-              where: { userId, providerRef, canceledAt: null },
-              data: { plan: data.plan, billingCycle: data.cycle, pendingPlan: data.pendingPlan, pendingCycle: data.pendingCycle },
-            })
-          ).count === 1,
-        false,
-      );
-    },
-    /** M6 e M8: cancelada; o acesso segue até o fim do período (a rotina diária expira depois). */
-    async markCanceled(userId: string, providerRef: string, now: Date): Promise<boolean> {
-      return locked(
-        userId,
-        async (tx) =>
-          (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null } })).count === 1,
-        false,
-      );
-    },
-    async setCard(userId: string, providerRef: string, cardLast4: string | null): Promise<boolean> {
-      return locked(userId, async (tx) => (await tx.subscription.updateMany({ where: { userId, providerRef }, data: { cardLast4 } })).count === 1, false);
     },
     /** M9: registra o aviso. Falso se ele já foi processado; um que falhou antes é processado de novo. */
     async beginEvent(id: string, type: string, resourceId: string, now: Date): Promise<boolean> {

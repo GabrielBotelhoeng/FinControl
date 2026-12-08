@@ -188,6 +188,22 @@ describe('trocar plano, cancelar e trocar cartão (M7, M8; critérios 5 e 6)', (
     expect(await row(user.id)).toMatchObject({ status: 'trial', plan: 'essential', billingCycle: 'yearly', pendingPlan: null });
   });
 
+  it('duas trocas ao mesmo tempo: a conta fica com o ciclo que o Mercado Pago vai cobrar (CodeRabbit PR #49)', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'corrida@fincontrol.dev');
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    // A primeira troca muda o Mercado Pago na hora e demora a responder; a segunda passa por ela se não houver trava.
+    mp.slowUpdate(400);
+    const first = request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'essential', cycle: 'monthly' }).then((r) => r);
+    await new Promise((r) => setTimeout(r, 100));
+    const second = request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'essential', cycle: 'yearly' }).then((r) => r);
+    expect((await first).status).toBe(200);
+    expect((await second).status).toBe(200);
+    const remote = mp.preapprovals.get('pre_1')!;
+    const local = await row(user.id);
+    expect(local?.billingCycle).toBe(remote.frequencyMonths === 12 ? 'yearly' : 'monthly');
+  });
+
   it('a mesma escolha não chama o Mercado Pago', async () => {
     const { app, mp } = setup();
     const user = await activeCard(app, 'igual@fincontrol.dev', 'pro');

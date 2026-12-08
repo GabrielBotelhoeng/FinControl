@@ -7,7 +7,7 @@ import { isCanceledStatus, MercadoPagoError, type MercadoPagoClient } from '../.
 import { verifyMercadoPagoSignature } from '../../infra/mercadopago-signature';
 import type { AuthClaims } from '../../infra/token-verifier';
 import { emailHash } from '../subscriptions/subscriptions.repository';
-import type { BillingRepository } from './billing.repository';
+import type { AccountOps, BillingRepository } from './billing.repository';
 
 export const REFUSED = 'Cartão recusado. Confira os dados ou use outro cartão.';
 export const UNAVAILABLE = 'O pagamento está indisponível agora. Tente de novo em alguns minutos.';
@@ -54,22 +54,23 @@ export function createBillingService(deps: BillingServiceDeps) {
     return email;
   }
 
-  async function current(claims: AuthClaims): Promise<SubscriptionState> {
-    if (claims.isAnonymous) throw new ForbiddenError('A conta demo não assina planos. Crie sua conta para assinar.');
-    const sub = await deps.repo.find(claims.userId);
-    if (!sub) throw new ConflictError('Não achamos sua assinatura. Recarregue a página.');
-    return sub;
-  }
-
   /** Assinatura do cartão em vigor (não cancelada). */
   const cardLive = (sub: SubscriptionState): boolean =>
     sub.paymentMethod === 'card' && !!sub.providerRef && !sub.canceledAt && (sub.status === 'trial' || sub.status === 'active');
 
   /** A assinatura do cartão em vigor, ou 409. */
-  async function liveCard(claims: AuthClaims): Promise<SubscriptionState & { providerRef: string }> {
-    const sub = await current(claims);
+  function liveCard(sub: SubscriptionState | null): SubscriptionState & { providerRef: string } {
+    if (!sub) throw new ConflictError('Não achamos sua assinatura. Recarregue a página.');
     if (!cardLive(sub)) throw new ConflictError('Sua conta não tem uma assinatura no cartão em vigor.');
     return sub as SubscriptionState & { providerRef: string };
+  }
+
+  /** Roda a ação da pessoa sob a trava da conta (CodeRabbit PR #49); 409 se a conta foi apagada no meio. */
+  async function locked<T>(claims: AuthClaims, fn: (ops: AccountOps) => Promise<T>): Promise<T> {
+    if (claims.isAnonymous) throw new ForbiddenError('A conta demo não assina planos. Crie sua conta para assinar.');
+    const done = await deps.repo.withAccount(claims.userId, fn);
+    if (done === null) throw new ConflictError('Sua conta foi excluída.');
+    return done;
   }
 
   /** Cancela no Mercado Pago; se ele recusar porque já estava cancelada, também vale. Lança o erro traduzido. */
@@ -183,7 +184,7 @@ export function createBillingService(deps: BillingServiceDeps) {
       const email = payerEmail(claims);
       const hash = claims.email ? emailHash(claims.email) : null;
       // Tudo sob a trava da conta (Review Focus 4). Um erro aqui dentro desfaz a reserva do teste.
-      const done = await deps.repo.subscribeLocked(claims.userId, async (ops) => {
+      const done = await locked(claims, async (ops) => {
         const sub = await ops.read();
         if (!sub) throw new ConflictError('Não achamos sua assinatura. Recarregue a página.');
         if (sub.status !== 'incomplete' && sub.status !== 'expired') {
@@ -202,19 +203,20 @@ export function createBillingService(deps: BillingServiceDeps) {
         await ops.saveCard({ trialEndsAt: startDate, plan: input.plan, cycle: input.cycle, providerRef: pre.id, cardLast4: input.cardLast4 ?? null });
         return { preapprovalId: pre.id, trial };
       });
-      if (!done) throw new ConflictError('Sua conta foi excluída.');
       deps.logger.info({ userId: claims.userId, ...done }, 'assinatura no cartão criada');
     },
 
     /** M4: QR code do Pix anual. O estado só muda com o aviso de pagamento aprovado. */
     async pix(claims: AuthClaims, input: PixInput): Promise<PixChargeDTO> {
       const mp = client();
-      const sub = await current(claims);
-      if (cardLive(sub)) throw new ConflictError('Sua assinatura é no cartão. Para pagar no Pix, cancele a assinatura no Perfil primeiro.');
-      if (sub.status === 'courtesy') throw new ConflictError('Sua conta já tem o Pro de cortesia.');
       const email = payerEmail(claims);
-      const now = deps.clock();
-      const order = await callMp(
+      // Sob a trava da conta: um Pix não nasce no meio de uma assinatura no cartão sendo criada (CodeRabbit PR #49).
+      const order = await locked(claims, async (ops) => {
+        const sub = await ops.read();
+        if (!sub) throw new ConflictError('Não achamos sua assinatura. Recarregue a página.');
+        if (cardLive(sub)) throw new ConflictError('Sua assinatura é no cartão. Para pagar no Pix, cancele a assinatura no Perfil primeiro.');
+        if (sub.status === 'courtesy') throw new ConflictError('Sua conta já tem o Pro de cortesia.');
+        return callMp(
         () =>
           mp.createPixOrder({
             userId: claims.userId, plan: input.plan, payerEmail: email, idempotencyKey: randomUUID(),
@@ -222,7 +224,9 @@ export function createBillingService(deps: BillingServiceDeps) {
             ...(deps.testPayerEmail ? { payerFirstName: 'APRO' } : {}),
           }),
         'Não foi possível gerar o Pix agora. Tente de novo em alguns minutos.',
-      );
+        );
+      });
+      const now = deps.clock();
       if (!order.qrCode || !order.qrCodeBase64) {
         deps.logger.error({ orderId: order.id }, 'order do Pix sem QR code');
         throw new ServiceUnavailableError(UNAVAILABLE);
@@ -238,32 +242,38 @@ export function createBillingService(deps: BillingServiceDeps) {
      */
     async change(claims: AuthClaims, input: ChangePlanInput): Promise<void> {
       const mp = client();
-      const sub = await liveCard(claims);
-      const nowPlan: PaidPlan = sub.plan ?? 'essential';
-      const nowCycle: BillingCycle = sub.billingCycle ?? 'monthly';
-      const target = { plan: sub.pendingPlan ?? nowPlan, cycle: sub.pendingCycle ?? nowCycle };
-      if (target.plan === input.plan && target.cycle === input.cycle) return;
-      await callMp(
-        () => mp.updatePreapproval(sub.providerRef, { amountCents: PLAN_PRICES_CENTS[input.plan][input.cycle], frequencyMonths: CYCLE_MONTHS[input.cycle] }),
-        'Não foi possível mudar o plano agora. Tente de novo em alguns minutos.',
-      );
-      let data: { plan: PaidPlan; cycle: BillingCycle; pendingPlan: PaidPlan | null; pendingCycle: BillingCycle | null };
-      if (sub.status === 'trial') {
-        data = { plan: input.plan, cycle: input.cycle, pendingPlan: null, pendingCycle: null };
-      } else {
-        const plan: PaidPlan = input.plan === 'pro' ? 'pro' : nowPlan;
-        data = { plan, cycle: nowCycle, pendingPlan: input.plan === plan ? null : input.plan, pendingCycle: input.cycle === nowCycle ? null : input.cycle };
-      }
-      if (!(await deps.repo.applyChange(claims.userId, sub.providerRef, data))) throw new ConflictError('Sua assinatura mudou. Recarregue a página.');
+      // Leitura → Mercado Pago → gravação sob a trava da conta: duas trocas seguidas não se cruzam (CodeRabbit PR #49).
+      await locked(claims, async (ops) => {
+        const sub = liveCard(await ops.read());
+        const nowPlan: PaidPlan = sub.plan ?? 'essential';
+        const nowCycle: BillingCycle = sub.billingCycle ?? 'monthly';
+        const target = { plan: sub.pendingPlan ?? nowPlan, cycle: sub.pendingCycle ?? nowCycle };
+        if (target.plan === input.plan && target.cycle === input.cycle) return;
+        await callMp(
+          () => mp.updatePreapproval(sub.providerRef, { amountCents: PLAN_PRICES_CENTS[input.plan][input.cycle], frequencyMonths: CYCLE_MONTHS[input.cycle] }),
+          'Não foi possível mudar o plano agora. Tente de novo em alguns minutos.',
+        );
+        let data: { plan: PaidPlan; cycle: BillingCycle; pendingPlan: PaidPlan | null; pendingCycle: BillingCycle | null };
+        if (sub.status === 'trial') {
+          data = { plan: input.plan, cycle: input.cycle, pendingPlan: null, pendingCycle: null };
+        } else {
+          const plan: PaidPlan = input.plan === 'pro' ? 'pro' : nowPlan;
+          data = { plan, cycle: nowCycle, pendingPlan: input.plan === plan ? null : input.plan, pendingCycle: input.cycle === nowCycle ? null : input.cycle };
+        }
+        if (!(await ops.applyChange(sub.providerRef, data))) throw new ConflictError('Sua assinatura mudou. Recarregue a página.');
+      });
     },
 
     /** M8: cancela no Mercado Pago; o acesso segue até o fim do período. */
     async cancel(claims: AuthClaims): Promise<void> {
       const mp = client();
-      const sub = await liveCard(claims);
-      await cancelRemote(mp, sub.providerRef, 'Não foi possível cancelar agora. Tente de novo em alguns minutos.');
-      await deps.repo.markCanceled(claims.userId, sub.providerRef, deps.clock());
-      deps.logger.info({ userId: claims.userId, preapprovalId: sub.providerRef }, 'assinatura cancelada pela pessoa');
+      const ref = await locked(claims, async (ops) => {
+        const sub = liveCard(await ops.read());
+        await cancelRemote(mp, sub.providerRef, 'Não foi possível cancelar agora. Tente de novo em alguns minutos.');
+        await ops.markCanceled(sub.providerRef, deps.clock());
+        return sub.providerRef;
+      });
+      deps.logger.info({ userId: claims.userId, preapprovalId: ref }, 'assinatura cancelada pela pessoa');
     },
 
     /**
@@ -285,9 +295,11 @@ export function createBillingService(deps: BillingServiceDeps) {
     /** M8: troca o cartão da assinatura (token novo de uso único). */
     async card(claims: AuthClaims, input: CardInput): Promise<void> {
       const mp = client();
-      const sub = await liveCard(claims);
-      await callMp(() => mp.updatePreapproval(sub.providerRef, { cardTokenId: input.cardToken }), REFUSED);
-      await deps.repo.setCard(claims.userId, sub.providerRef, input.cardLast4 ?? null);
+      await locked(claims, async (ops) => {
+        const sub = liveCard(await ops.read());
+        await callMp(() => mp.updatePreapproval(sub.providerRef, { cardTokenId: input.cardToken }), REFUSED);
+        await ops.setCard(sub.providerRef, input.cardLast4 ?? null);
+      });
     },
   };
 }
