@@ -395,7 +395,7 @@ describe('excluir a conta com a assinatura em vigor (Review Focus 1)', () => {
     const { app, mp, authAdmin } = setup();
     const user = await freshUser(app, 'cancelafica@fincontrol.dev');
     await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
-    authAdmin.failNext = true;
+    authAdmin.refuseNext = true;
     await request(app).delete('/api/v1/me').set(user.auth).expect(503);
     expect(mp.preapprovals.get('pre_1')!.status).toBe('cancelled');
     expect(await row(user.id)).toMatchObject({ canceledAt: FIXED_NOW });

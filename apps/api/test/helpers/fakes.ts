@@ -1,15 +1,21 @@
 import { createHmac } from 'node:crypto';
 import { CYCLE_MONTHS, PLAN_PRICES_CENTS } from '@fincontrol/shared';
-import type { AuthAdmin } from '../../src/infra/auth-admin';
+import { AuthRefusedError, type AuthAdmin } from '../../src/infra/auth-admin';
 import { MercadoPagoError, type MercadoPagoClient, type MpAuthorizedPayment, type MpOrder, type MpPreapproval } from '../../src/infra/mercadopago-client';
 
-export function fakeAuthAdmin(): AuthAdmin & { deleted: string[]; failNext: boolean } {
+export function fakeAuthAdmin(): AuthAdmin & { deleted: string[]; failNext: boolean; refuseNext: boolean } {
   const deleted: string[] = [];
   const fake = {
     deleted,
-    /** A próxima exclusão no Auth falha (uma vez), como uma queda do Supabase. */
+    /** A próxima exclusão no Auth falha (uma vez) com resultado desconhecido, como uma queda ou timeout do Supabase. */
     failNext: false,
+    /** A próxima exclusão no Auth é recusada com clareza (uma vez), como a chave inválida do E-010 (401). */
+    refuseNext: false,
     async deleteUser(userId: string) {
+      if (fake.refuseNext) {
+        fake.refuseNext = false;
+        throw new AuthRefusedError(401, 'Falha ao excluir usuário no Auth: Invalid API key');
+      }
       if (fake.failNext) {
         fake.failNext = false;
         throw new Error('Supabase Auth indisponível');

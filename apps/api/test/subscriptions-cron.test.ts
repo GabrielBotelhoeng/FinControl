@@ -275,7 +275,18 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     expect(await testDb.profile.findUnique({ where: { id } })).toBeNull();
   });
 
-  it('DELETE novo que falha no Auth desfaz a marca que ele mesmo criou', async () => {
+  it('DELETE novo com recusa clara do Auth (ex.: 401) desfaz a marca que ele mesmo criou', async () => {
+    const id = await account({ status: 'courtesy' });
+    const authAdmin = fakeAuthAdmin();
+    authAdmin.refuseNext = true;
+    const profile = createProfileService({
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
+    });
+    await expect(profile.deleteAccount(id)).rejects.toMatchObject({ status: 503 });
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).toBeNull();
+  });
+
+  it('DELETE novo com resultado desconhecido no Auth (timeout, rede, 5xx): a marca fica, sem dono, e a rotina retoma (CodeRabbit PR #49, 4ª rodada)', async () => {
     const id = await account({ status: 'courtesy' });
     const authAdmin = fakeAuthAdmin();
     authAdmin.failNext = true;
@@ -283,7 +294,10 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
       repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
     });
     await expect(profile.deleteAccount(id)).rejects.toMatchObject({ status: 503 });
-    expect(await testDb.deletedUser.findUnique({ where: { id } })).toBeNull();
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).toMatchObject({ claimedUntil: null });
+    const cron = routineWith();
+    expect(await cron.service.runDaily()).toMatchObject({ deleted: 1 });
+    expect(await testDb.profile.findUnique({ where: { id } })).toBeNull();
   });
 
   it('só o dono da tentativa desfaz a marca; posse vencida pode ser assumida (CodeRabbit PR #49)', async () => {

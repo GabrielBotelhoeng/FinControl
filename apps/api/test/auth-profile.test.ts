@@ -102,7 +102,7 @@ describe('provisionamento e /me', () => {
     await testDb.transaction.create({
       data: { userId: user.id, type: 'expense', amount: 100n, description: 'X', accountId: account.id, dueDate: fromDateOnly('2026-11-01') },
     });
-    authAdmin.failNext = true;
+    authAdmin.refuseNext = true;
 
     const res = await request(app).delete('/api/v1/me').set(user.auth);
     expect(res.status).toBe(503);

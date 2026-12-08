@@ -1,6 +1,6 @@
 import { notificationPrefs, type ProfileDTO, type ThemePreference, type UpdateProfileInput } from '@fincontrol/shared';
 import { ConflictError, NotFoundError, ServiceUnavailableError } from '../../http/errors';
-import type { AuthAdmin } from '../../infra/auth-admin';
+import { AuthRefusedError, type AuthAdmin } from '../../infra/auth-admin';
 import type { Logger } from '../../infra/logger';
 import type { DbClient } from '../../infra/prisma';
 import type { AuthClaims } from '../../infra/token-verifier';
@@ -57,7 +57,10 @@ export function createProfileService(deps: {
       try {
         await deps.authAdmin.deleteUser(userId);
       } catch (err) {
-        await giveBack();
+        // Só uma recusa clara do Auth garante que o login ficou: aí a marca nova é desfeita. Timeout, rede ou 5xx podem
+        // ter apagado o login; a marca fica, sem dono, e a rotina retoma (404 do Auth = já apagado; CodeRabbit PR #49).
+        if (err instanceof AuthRefusedError) await giveBack();
+        else await deps.repo.dropClaim(userId, claimId, 0);
         deps.logger?.error({ userId, err: err instanceof Error ? err.message : String(err) }, 'exclusão da conta parada: falha no Supabase Auth');
         throw new ServiceUnavailableError('Não foi possível excluir a conta agora e nada foi apagado. Tente de novo em alguns minutos.');
       }
