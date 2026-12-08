@@ -74,7 +74,7 @@ const centsOf = (v: unknown): number | null => {
   return Number.isFinite(n) ? Math.round(n * 100) : null;
 };
 const SAFE_ID = /^[\w-]{1,64}$/;
-const EMAIL = /[^\s'"@]+@[^\s'"@]+/g;
+const EMAIL = /[^\s'"@,;<>()]+@[^\s'"@,;<>()]+/g;
 /** Trecho numérico, com ou sem separadores (. - / ( ) e espaço): 123.456.789-00, (11) 91234-5678, 4509 9535 6623 3704. */
 const NUMBER_RUN = /\(?\d[\d.\-/() ]*\d/g;
 /** CPF, telefone e cartão somam 11 dígitos ou mais; datas e valores curtos ficam. */
@@ -87,12 +87,23 @@ function safeDetail(v: unknown): string | null {
   return s ? maskLongNumbers(s.replace(EMAIL, '[e-mail]')).slice(0, 200) : null;
 }
 
-/** As APIs antigas respondem `cause[]` (ou `error`); a de Orders responde `errors[]` com `code` e `details`. */
+/**
+ * A de Orders responde `errors[]` com `code` e `details`; a de assinaturas (preapproval) responde
+ * `{ message, error, status, cause }`, com `cause` em lista ou objeto e às vezes vazio. Tudo passa pelas máscaras.
+ */
 function errorOf(data: Raw): { code: string | null; detail: string | null } {
-  const first = (key: string): Raw | undefined => (Array.isArray(data[key]) ? (data[key] as Raw[])[0] : undefined);
+  const first = (key: string): Raw | undefined => {
+    const v = data[key];
+    if (Array.isArray(v)) return v.find((item): item is Raw => typeof item === 'object' && item !== null);
+    return typeof v === 'object' && v !== null ? (v as Raw) : undefined;
+  };
   const order = first('errors');
-  if (order) return { code: text(order.code), detail: safeDetail(order.details) };
-  return { code: text(first('cause')?.code) ?? text(data.error), detail: null };
+  if (order) return { code: safeDetail(order.code), detail: safeDetail(order.details) ?? safeDetail(order.message) };
+  const cause = first('cause');
+  return {
+    code: safeDetail(cause?.code) ?? safeDetail(data.code) ?? safeDetail(data.error),
+    detail: safeDetail(cause?.description) ?? safeDetail(data.message),
+  };
 }
 
 function toPreapproval(r: Raw): MpPreapproval {

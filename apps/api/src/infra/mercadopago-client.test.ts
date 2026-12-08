@@ -93,6 +93,25 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     expect((err as Error).message).not.toContain('Card token');
   });
 
+  it('erro da API de assinaturas (preapproval) traz o código e o detalhe, com as máscaras', async () => {
+    const f = fakeFetch(400, {
+      message: 'Card rejected for payer test_user_123@testuser.com, document 123.456.789-00',
+      error: 'bad_request',
+      status: 400,
+      cause: [{ code: 'cc_rejected_other_reason', description: 'OTHE: card 4509 9535 6623 3704 rejected for test_user_123@testuser.com' }],
+    });
+    const err = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn })
+      .createPreapproval({ userId: 'u1', plan: 'pro', cycle: 'monthly', cardTokenId: 'tok', payerEmail: 'a@b.com', startDate: null, backUrl: 'https://app/perfil' })
+      .catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 400, code: 'cc_rejected_other_reason', detail: 'OTHE: card [número] rejected for [e-mail]', refused: true });
+  });
+
+  it('erro de assinatura sem cause usa error e message, com as máscaras', async () => {
+    const f = fakeFetch(400, { message: 'Card rejected for test_user_123@testuser.com, document 123.456.789-00', error: 'bad_request', status: 400, cause: [] });
+    const err = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getPreapproval('x').catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 400, code: 'bad_request', detail: 'Card rejected for [e-mail], document [número]' });
+  });
+
   it('erro da API de Orders traz o código e o detalhe, sem e-mail', async () => {
     const f = fakeFetch(400, { errors: [{ code: 'invalid_properties', message: 'x', details: ['payer.email a@b.com is invalid'] }] });
     const err = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getOrder('ORD1').catch((e: unknown) => e);
