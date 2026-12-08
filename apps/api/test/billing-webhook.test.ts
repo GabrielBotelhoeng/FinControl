@@ -89,6 +89,22 @@ describe('webhook do Mercado Pago (sub-projeto 25, critério 3)', () => {
     expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'essential', billingCycle: 'yearly', pendingPlan: null, pendingCycle: null });
   });
 
+  it('a mesma cobrança reprocessada depois de um downgrade agendado não aplica a troca nem mexe no período (CodeRabbit PR #49)', async () => {
+    const { app, mp, notify } = setup();
+    const user = await subscribed(app, 'reaplica@fincontrol.dev');
+    const next = new Date(FIXED_NOW.getTime() + 30 * DAY_MS);
+    mp.preapprovals.get('pre_1')!.nextPaymentDate = next;
+    mp.authorized.set('905', { id: '905', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved' });
+    await notify('subscription_authorized_payment', '905', 'ev30').expect(200);
+    // Como se o fim do evento ev30 não tivesse sido gravado: o mesmo evento volta a ser processado.
+    await testDb.billingEvent.update({ where: { id: 'ev30' }, data: { processedAt: null } });
+    await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'essential', cycle: 'monthly' }).expect(200);
+    mp.preapprovals.get('pre_1')!.nextPaymentDate = new Date(FIXED_NOW.getTime() + 60 * DAY_MS);
+    await notify('subscription_authorized_payment', '905', 'ev30').expect(200);
+    await notify('subscription_authorized_payment', '905', 'ev31', signWebhook('905', { now: FIXED_NOW, requestId: 'outro' })).expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'pro', billingCycle: 'monthly', pendingPlan: 'essential', currentPeriodEnd: next });
+  });
+
   it('assinatura cancelada pelo Mercado Pago: canceled_at, e a rotina expira no fim do período (critério 4)', async () => {
     const { app, mp, notify } = setup();
     const user = await subscribed(app, 'desistiu@fincontrol.dev');

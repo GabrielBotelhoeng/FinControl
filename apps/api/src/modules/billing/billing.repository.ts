@@ -105,14 +105,27 @@ export function createBillingRepository(db: Db) {
     },
     /**
      * Cobrança do cartão aprovada: `active` com o plano e o ciclo da assinatura no Mercado Pago (o que estava agendado
-     * entra aqui) e o período até a próxima cobrança, nunca para trás. Só a assinatura que é a da conta.
+     * entra aqui) e o período até a próxima cobrança, nunca para trás. Só a assinatura que é a da conta. Cada cobrança
+     * vale uma vez (`charge-applied:<id>`, na mesma transação): um reenvio dela, depois de uma troca agendada, não relê
+     * o preço atual nem aplica a troca sem renovação (CodeRabbit PR #49).
      */
-    async activateFromCharge(userId: string, providerRef: string, data: { plan: PaidPlan; cycle: BillingCycle; periodEnd: Date }): Promise<boolean> {
-      return locked(
+    async activateFromCharge(
+      userId: string,
+      providerRef: string,
+      chargeId: string,
+      data: { plan: PaidPlan; cycle: BillingCycle; periodEnd: Date },
+      now: Date,
+    ): Promise<'applied' | 'duplicate' | 'other'> {
+      return locked<'applied' | 'duplicate' | 'other'>(
         userId,
         async (tx) => {
           const sub = await tx.subscription.findFirst({ where: { userId, providerRef }, select: { currentPeriodEnd: true } });
-          if (!sub) return false;
+          if (!sub) return 'other';
+          const first = await tx.billingEvent.createMany({
+            data: [{ id: `charge-applied:${chargeId}`, type: 'charge_applied', resourceId: chargeId, receivedAt: now, processedAt: now }],
+            skipDuplicates: true,
+          });
+          if (first.count === 0) return 'duplicate';
           const end = sub.currentPeriodEnd && sub.currentPeriodEnd > data.periodEnd ? sub.currentPeriodEnd : data.periodEnd;
           await tx.subscription.update({
             where: { userId },
@@ -121,9 +134,9 @@ export function createBillingRepository(db: Db) {
               currentPeriodEnd: end, trialEndsAt: null, expiredAt: null, paymentMethod: 'card',
             },
           });
-          return true;
+          return 'applied';
         },
-        false,
+        'other',
       );
     },
     async markCanceledByProvider(userId: string, providerRef: string, now: Date): Promise<boolean> {

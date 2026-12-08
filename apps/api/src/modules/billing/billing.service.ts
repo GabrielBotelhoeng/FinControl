@@ -118,8 +118,9 @@ export function createBillingService(deps: BillingServiceDeps) {
       return;
     }
     const periodEnd = pre.nextPaymentDate ?? addMonthsUtc(deps.clock(), pre.frequencyMonths ?? 1);
-    const done = await deps.repo.activateFromCharge(userId, pre.id, { ...chosen, periodEnd });
-    if (!done) deps.logger.warn({ userId, preapprovalId: pre.id }, 'cobrança aprovada de uma assinatura que não é a da conta');
+    const result = await deps.repo.activateFromCharge(userId, pre.id, charge.id || id, { ...chosen, periodEnd }, deps.clock());
+    if (result === 'other') deps.logger.warn({ userId, preapprovalId: pre.id }, 'cobrança aprovada de uma assinatura que não é a da conta');
+    else if (result === 'duplicate') deps.logger.info({ type: 'subscription_authorized_payment', resourceId: id }, 'Aviso repetido ignorado');
   }
 
   async function onOrder(id: string): Promise<void> {
