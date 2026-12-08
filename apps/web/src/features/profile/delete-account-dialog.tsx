@@ -17,9 +17,11 @@ export function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
 
   async function confirm() {
     try {
-      await remove.mutateAsync();
+      const result = await remove.mutateAsync();
       await signOut();
-      toast.success('Sua conta e todos os seus dados foram excluídos.');
+      // 202: a exclusão termina sozinha; não é um "foi excluída", é um "recebemos" (o texto vem da API).
+      if (result?.status === 'pending') toast.info(result.detail);
+      else toast.success('Sua conta e todos os seus dados foram excluídos.');
       navigate('/entrar', { replace: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Não foi possível excluir agora.');
