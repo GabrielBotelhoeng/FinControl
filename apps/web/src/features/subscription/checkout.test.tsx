@@ -35,6 +35,7 @@ const BILLING = {
   pendingCycle: null,
   canceledAt: null,
   pixRenewalDue: false,
+  paidPixOrderId: null,
 };
 const INCOMPLETE: SubscriptionDTO = {
   ...PRO_SUBSCRIPTION,
@@ -154,7 +155,14 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
       plan: 'pro',
       billingCycle: 'yearly',
       enforced: true,
-      billing: { ...BILLING, paymentMethod: 'pix', paidPlan: 'pro', currentPeriodEnd: '2026-12-12T15:00:00.000Z', pixRenewalDue: true },
+      billing: {
+        ...BILLING,
+        paymentMethod: 'pix',
+        paidPlan: 'pro',
+        currentPeriodEnd: '2026-12-12T15:00:00.000Z',
+        pixRenewalDue: true,
+        paidPixOrderId: 'ORD-ANTIGA',
+      },
     };
     const onPaid = vi.fn();
     const pix = vi.fn(() => ({ orderId: 'ORD2', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-12-08T15:30:00.000Z' }));
@@ -163,6 +171,34 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     expect(await screen.findByText(/Esperando o pagamento/)).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 50));
     expect(onPaid).not.toHaveBeenCalled();
+  });
+
+  it('renovação antecipada Pro → Essencial no Pix: confirma pela order paga, mesmo com o Pro até o fim do período (CodeRabbit 2a rodada)', async () => {
+    const paidPro: SubscriptionDTO = {
+      ...PRO_SUBSCRIPTION,
+      status: 'active',
+      plan: 'pro',
+      billingCycle: 'yearly',
+      enforced: true,
+      billing: { ...BILLING, paymentMethod: 'pix', paidPlan: 'pro', currentPeriodEnd: '2026-12-12T15:00:00.000Z', pixRenewalDue: true, paidPixOrderId: 'ORD-ANTIGA' },
+    };
+    let paid = false;
+    // Depois do aviso, a order nova está aplicada; o plano pago continua Pro até o fim do período (a rotina troca depois).
+    const getSub = vi.fn(() => (paid ? { ...paidPro, billing: { ...paidPro.billing!, paidPixOrderId: 'ORD3', pendingPlan: 'essential' as const } } : paidPro));
+    const pix = vi.fn(() => ({ orderId: 'ORD3', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-12-08T15:30:00.000Z' }));
+    const onPaid = vi.fn();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderApp(<PixCharge plan="essential" onPaid={onPaid} />, { api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/pix': pix }) });
+      await userEvent.click(await screen.findByRole('button', { name: 'Gerar QR code do Pix' }));
+      expect(await screen.findByText(/Esperando o pagamento/)).toBeInTheDocument();
+      expect(onPaid).not.toHaveBeenCalled();
+      paid = true;
+      await vi.advanceTimersByTimeAsync(5_100);
+      await waitFor(() => expect(onPaid).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('sem o Mercado Pago na API: aviso de pagamento indisponível', async () => {
