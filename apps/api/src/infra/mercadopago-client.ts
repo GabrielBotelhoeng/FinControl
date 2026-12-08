@@ -106,7 +106,17 @@ function errorOf(data: Raw): { code: string | null; detail: string | null } {
   };
 }
 
+/**
+ * Um 2xx sem o id ou o status do recurso não é uma resposta válida: lança, para o aviso virar 500 e o Mercado Pago
+ * reenviar, em vez de ser lido como "ainda não pago" e marcado como processado (CodeRabbit PR #49).
+ */
+function requireFields(r: Raw, what: string): Raw {
+  if (Array.isArray(r) || text(r.id) === null || text(r.status) === null) throw new Error(`Mercado Pago respondeu ${what} sem os campos obrigatórios`);
+  return r;
+}
+
 function toPreapproval(r: Raw): MpPreapproval {
+  requireFields(r, 'a assinatura');
   const auto = (r.auto_recurring ?? {}) as Raw;
   const next = text(r.next_payment_date);
   return {
@@ -120,6 +130,7 @@ function toPreapproval(r: Raw): MpPreapproval {
 }
 
 function toOrder(r: Raw): MpOrder {
+  requireFields(r, 'a order');
   const payments = ((r.transactions as Raw | undefined)?.payments ?? []) as Raw[];
   const method = (payments[0]?.payment_method ?? {}) as Raw;
   return {
@@ -199,7 +210,7 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
       return toPreapproval(await call('PUT', `/preapproval/${id(preapprovalId)}`, body));
     },
     async getAuthorizedPayment(paymentId) {
-      const r = await call('GET', `/authorized_payments/${id(paymentId)}`);
+      const r = requireFields(await call('GET', `/authorized_payments/${id(paymentId)}`), 'a cobrança');
       const payment = (r.payment ?? {}) as Raw;
       return { id: text(r.id) ?? '', preapprovalId: text(r.preapproval_id), status: text(r.status) ?? 'unknown', paymentStatus: text(payment.status) };
     },

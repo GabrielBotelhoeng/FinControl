@@ -147,6 +147,24 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     await expect(createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: fn as unknown as typeof fetch }).getOrder('ORD1')).rejects.toThrow(/ilegível/);
   });
 
+  it.each([
+    ['getOrder', {}],
+    ['getOrder', []],
+    ['getOrder', { id: 'ORD1' }],
+    ['getPreapproval', {}],
+    ['getPreapproval', { id: 'pre_1' }],
+    ['getAuthorizedPayment', { id: 77 }],
+  ] as const)('2xx sem os campos obrigatórios lança (%s com %j), para o aviso voltar (CodeRabbit PR #49)', async (op, body) => {
+    const f = fakeFetch(200, body);
+    const mp = createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn });
+    await expect(mp[op]('x1')).rejects.toThrow(/sem os campos/);
+  });
+
+  it('order válida ainda não paga continua aceita', async () => {
+    const f = fakeFetch(200, { id: 'ORD1', status: 'action_required' });
+    expect(await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getOrder('ORD1')).toMatchObject({ id: 'ORD1', status: 'action_required' });
+  });
+
   it('ids com caracteres estranhos não viram caminho na URL', async () => {
     const f = fakeFetch(200, {});
     await expect(createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getOrder('../v1/payments')).rejects.toThrow(/id inválido/);
