@@ -145,7 +145,10 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
       // Bem abaixo dos 22 s que o Mercado Pago espera pela resposta do aviso.
       signal: AbortSignal.timeout(10_000),
     });
-    const data = (await res.json().catch(() => ({}))) as Raw;
+    const parsed = (await res.json().catch(() => undefined)) as Raw | undefined;
+    // Corpo ilegível só é tolerado ao montar o erro; num 2xx, lança (o aviso vira 500 e o Mercado Pago reenvia).
+    if (res.ok && (parsed === undefined || parsed === null || typeof parsed !== 'object')) throw new Error('Mercado Pago respondeu um corpo ilegível');
+    const data = parsed ?? {};
     if (!res.ok) {
       const { code, detail } = errorOf(data);
       throw new MercadoPagoError(res.status, code, detail);

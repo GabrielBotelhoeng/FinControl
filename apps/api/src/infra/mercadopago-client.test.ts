@@ -142,6 +142,11 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     expect(json(f.calls[0]!).external_reference).toMatch(/^[\w-]{1,64}$/);
   });
 
+  it('resposta 2xx com corpo ilegível lança (o aviso vira 500 e o Mercado Pago reenvia)', async () => {
+    const fn = vi.fn(async () => new Response('<html>oops</html>', { status: 200 }));
+    await expect(createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: fn as unknown as typeof fetch }).getOrder('ORD1')).rejects.toThrow(/ilegível/);
+  });
+
   it('ids com caracteres estranhos não viram caminho na URL', async () => {
     const f = fakeFetch(200, {});
     await expect(createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getOrder('../v1/payments')).rejects.toThrow(/id inválido/);
