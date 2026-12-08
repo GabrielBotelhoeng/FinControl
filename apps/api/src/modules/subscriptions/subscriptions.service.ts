@@ -67,7 +67,8 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     const pixRenewalDue =
       sub.paymentMethod === 'pix' && sub.status === 'active' && end !== null && end > now && end.getTime() - now.getTime() <= PIX_RENEWAL_NOTICE_DAYS * DAY_MS;
     return {
-      available: deps.billingAvailable ?? false,
+      // Dá para criar um pagamento: credenciais e a cobrança ligada, como no `subscribe` e no `pix` (CodeRabbit PR #49).
+      available: (deps.billingAvailable ?? false) && deps.enforced,
       paymentMethod: sub.paymentMethod ?? null,
       paidPlan: sub.status === 'courtesy' ? null : sub.plan,
       currentPeriodEnd: end?.toISOString() ?? null,

@@ -170,6 +170,16 @@ describe('POST /billing/subscribe (sub-projeto 25)', () => {
     expect(mp.calls).toHaveLength(0);
   });
 
+  it('com BILLING_ENFORCED desligado, o resumo diz que o pagamento está indisponível mesmo com credenciais', async () => {
+    const mp = fakeMercadoPago();
+    const off = buildTestApp({ config: { ...config, BILLING_ENFORCED: false }, mercadoPago: mp.client }).app;
+    const user = await freshUser(off, 'resumodesligado@fincontrol.dev');
+    const res = await request(off).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(res.body.billing).toMatchObject({ available: false });
+    const { app } = setup();
+    expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing).toMatchObject({ available: true });
+  });
+
   it('sem Mercado Pago configurado: 503', async () => {
     const { app } = buildTestApp({ config: { ...config, MP_ACCESS_TOKEN: undefined, MP_WEBHOOK_SECRET: undefined } });
     const user = await freshUser(app, 'semmp@fincontrol.dev');
