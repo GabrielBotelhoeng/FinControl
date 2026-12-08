@@ -13,7 +13,7 @@ const normalize = (email: string | null): string | null => email?.trim().toLower
 
 const SELECT = {
   status: true, plan: true, billingCycle: true, trialEndsAt: true, currentPeriodEnd: true, expiredAt: true, createdAt: true,
-  providerRef: true, paymentMethod: true, cardLast4: true, pendingPlan: true, pendingCycle: true, canceledAt: true,
+  providerRef: true, paymentMethod: true, cardLast4: true, pendingPlan: true, pendingCycle: true, pendingFrom: true, canceledAt: true,
 } as const;
 
 const NO_DATES = {
@@ -120,15 +120,15 @@ export function createSubscriptionsRepository(db: Db) {
         RETURNING s."user_id"::text AS "userId", s."expired_at" AS "expiredAt"`;
     },
     /**
-     * Troca de plano agendada por uma renovação antecipada no Pix: entra quando o período que já estava pago acaba,
-     * que é o fim de agora menos o ano somado pelo Pix (CodeRabbit PR #49). Uma linha por vez, sem CTE.
+     * Troca de plano agendada por uma renovação antecipada no Pix: acerta a linha depois da data guardada em
+     * `pending_from` (o acesso já usa o plano novo desde a data, pelo `planNow`; CodeRabbit PR #49).
      */
     applyPixRenewals(now: Date): Promise<{ userId: string }[]> {
       return db.$queryRaw<{ userId: string }[]>`
         UPDATE "subscriptions"
-        SET "plan" = "pending_plan", "pending_plan" = NULL, "pending_cycle" = NULL, "updated_at" = now()
+        SET "plan" = "pending_plan", "pending_plan" = NULL, "pending_cycle" = NULL, "pending_from" = NULL, "updated_at" = now()
         WHERE "payment_method" = 'pix' AND "status" = 'active' AND "pending_plan" IS NOT NULL
-          AND "current_period_end" IS NOT NULL AND "current_period_end" - interval '12 months' <= ${now}
+          AND "pending_from" IS NOT NULL AND "pending_from" <= ${now}
         RETURNING "user_id"::text AS "userId"`;
     },
     /**

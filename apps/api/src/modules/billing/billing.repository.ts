@@ -5,7 +5,7 @@ import { lockProfile } from '../../infra/profile-lock';
 
 const SELECT = {
   status: true, plan: true, billingCycle: true, trialEndsAt: true, currentPeriodEnd: true, expiredAt: true, createdAt: true,
-  providerRef: true, paymentMethod: true, cardLast4: true, pendingPlan: true, pendingCycle: true, canceledAt: true,
+  providerRef: true, paymentMethod: true, cardLast4: true, pendingPlan: true, pendingCycle: true, pendingFrom: true, canceledAt: true,
 } as const;
 
 type PlanChange = { plan: PaidPlan; cycle: BillingCycle; pendingPlan: PaidPlan | null; pendingCycle: BillingCycle | null };
@@ -76,7 +76,7 @@ export function createBillingRepository(db: Db) {
           await lockProfile(tx, userId);
           if (await tx.deletedUser.findUnique({ where: { id: userId }, select: { id: true } })) return null;
           const canceled = async (providerRef: string, now: Date) =>
-            (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null } })).count === 1;
+            (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null, pendingFrom: null } })).count === 1;
           return fn({
             read: () => tx.subscription.findUnique({ where: { userId }, select: SELECT }),
             // P9: `skipDuplicates` + `count`, como na criação da conta.
@@ -86,7 +86,7 @@ export function createBillingRepository(db: Db) {
                 where: { userId },
                 data: {
                   ...(data.trialEndsAt ? { status: 'trial', trialEndsAt: data.trialEndsAt } : {}),
-                  plan: data.plan, billingCycle: data.cycle, pendingPlan: null, pendingCycle: null,
+                  plan: data.plan, billingCycle: data.cycle, pendingPlan: null, pendingCycle: null, pendingFrom: null,
                   provider: 'mercadopago', providerRef: data.providerRef, paymentMethod: 'card', cardLast4: data.cardLast4, canceledAt: null,
                 },
               });
@@ -95,7 +95,7 @@ export function createBillingRepository(db: Db) {
               (
                 await tx.subscription.updateMany({
                   where: { userId, providerRef, canceledAt: null },
-                  data: { plan: data.plan, billingCycle: data.cycle, pendingPlan: data.pendingPlan, pendingCycle: data.pendingCycle },
+                  data: { plan: data.plan, billingCycle: data.cycle, pendingPlan: data.pendingPlan, pendingCycle: data.pendingCycle, pendingFrom: null },
                 })
               ).count === 1,
             markCanceled: canceled,
@@ -119,7 +119,7 @@ export function createBillingRepository(db: Db) {
                 data: {
                   status: 'active', currentPeriodEnd: end, trialEndsAt: null, expiredAt: null, paymentMethod: 'card',
                   ...(matches || sub.plan === null
-                    ? { plan: data.charged.plan, billingCycle: data.charged.cycle, pendingPlan: null, pendingCycle: null }
+                    ? { plan: data.charged.plan, billingCycle: data.charged.cycle, pendingPlan: null, pendingCycle: null, pendingFrom: null }
                     : {}),
                 },
               });
@@ -134,7 +134,7 @@ export function createBillingRepository(db: Db) {
               });
             },
             applyPix: async (orderId, plan, now) => {
-              const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, plan: true, currentPeriodEnd: true } });
+              const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, plan: true, currentPeriodEnd: true, pendingFrom: true } });
               if (!sub) return 'gone';
               const first = await tx.billingEvent.createMany({
                 data: [{ id: `pix-applied:${orderId}`, type: 'pix_applied', resourceId: orderId, receivedAt: now, processedAt: now }],
@@ -152,6 +152,8 @@ export function createBillingRepository(db: Db) {
                   status: 'active', plan: scheduled ? sub.plan : plan, billingCycle: 'yearly', currentPeriodEnd: addMonthsUtc(base, 12),
                   trialEndsAt: null, expiredAt: null, provider: 'mercadopago', providerRef: orderId, paymentMethod: 'pix', cardLast4: null,
                   canceledAt: null, pendingPlan: scheduled ? plan : null, pendingCycle: null,
+                  // Dois Pix antecipados seguidos: a troca continua no fim do período que estava pago antes do primeiro.
+                  pendingFrom: scheduled ? (sub.pendingFrom ?? sub.currentPeriodEnd) : null,
                 },
               });
               return 'applied';
@@ -176,13 +178,13 @@ export function createBillingRepository(db: Db) {
      * ainda é a da conta: se outra tomou o lugar no meio, nada muda.
      */
     async recordCanceled(userId: string, providerRef: string, now: Date): Promise<void> {
-      await db.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null } });
+      await db.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null, pendingFrom: null } });
     },
     async markCanceledByProvider(userId: string, providerRef: string, now: Date): Promise<boolean> {
       return locked(
         userId,
         async (tx) =>
-          (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null } })).count === 1,
+          (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null, pendingFrom: null } })).count === 1,
         false,
       );
     },

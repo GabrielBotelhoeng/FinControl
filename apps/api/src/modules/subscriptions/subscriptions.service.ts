@@ -1,5 +1,5 @@
 import type { BillingDTO, EffectivePlan, SubscriptionDTO } from '@fincontrol/shared';
-import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, PIX_RENEWAL_NOTICE_DAYS, trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, PIX_RENEWAL_NOTICE_DAYS, planNow, trialEndFrom, type SubscriptionState } from '../../domain/plans';
 import type { Logger } from '../../infra/logger';
 import type { Notifier } from '../../infra/notifier';
 import type { AuthClaims } from '../../infra/token-verifier';
@@ -66,12 +66,12 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
       // Dá para criar um pagamento: credenciais e a cobrança ligada, como no `subscribe` e no `pix` (CodeRabbit PR #49).
       available: (deps.billingAvailable ?? false) && deps.enforced,
       paymentMethod: sub.paymentMethod ?? null,
-      paidPlan: sub.status === 'courtesy' ? null : sub.plan,
+      paidPlan: sub.status === 'courtesy' ? null : planNow(sub, now).plan,
       paidPixOrderId: sub.paymentMethod === 'pix' ? (sub.providerRef ?? null) : null,
       currentPeriodEnd: end?.toISOString() ?? null,
       cardLast4: sub.cardLast4 ?? null,
-      pendingPlan: sub.pendingPlan ?? null,
-      pendingCycle: sub.pendingCycle ?? null,
+      pendingPlan: planNow(sub, now).pendingPlan,
+      pendingCycle: planNow(sub, now).pendingCycle,
       canceledAt: sub.canceledAt?.toISOString() ?? null,
       pixRenewalDue,
     };

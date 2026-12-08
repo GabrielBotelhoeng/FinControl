@@ -260,16 +260,40 @@ describe('Pix anual pelo aviso da order (critério 2, Review Focus 2)', () => {
     mp.orders.get(orderId)!.status = 'processed';
     await notify('order', orderId, 'ev50').expect(200);
     const renewedEnd = new Date('2027-11-16T15:00:00Z');
-    expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'pro', pendingPlan: 'essential', currentPeriodEnd: renewedEnd, providerRef: orderId });
+    expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'pro', pendingPlan: 'essential', pendingFrom: end, currentPeriodEnd: renewedEnd, providerRef: orderId });
     // A web confirma pela order, não pelo plano (que ainda é Pro): o resumo diz qual Pix foi pago e aplicado.
     const summary = (await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body;
     expect(summary.billing).toMatchObject({ paidPlan: 'pro', pendingPlan: 'essential', paidPixOrderId: orderId });
     // A rotina diária faz a troca quando o período pago do Pro acaba (aqui, simulado puxando o fim para trás).
     await request(app).get('/api/v1/internal/cron/subscriptions').set({ Authorization: `Bearer ${config.CRON_SECRET}` }).expect(200);
     expect(await row(user.id)).toMatchObject({ plan: 'pro', pendingPlan: 'essential' });
-    await testDb.subscription.update({ where: { userId: user.id }, data: { currentPeriodEnd: new Date(FIXED_NOW.getTime() + 360 * DAY_MS) } });
+    await testDb.subscription.update({ where: { userId: user.id }, data: { pendingFrom: new Date(FIXED_NOW.getTime() - 1000) } });
     await request(app).get('/api/v1/internal/cron/subscriptions').set({ Authorization: `Bearer ${config.CRON_SECRET}` }).expect(200);
     expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'essential', pendingPlan: null });
+  });
+
+  it('troca agendada no Pix vale a partir da data guardada, sem esperar a rotina; dois Pix seguidos mantêm a data original (CodeRabbit PR #49)', async () => {
+    const { app, mp, notify } = setup();
+    const user = await newUser({ email: 'pixdata@fincontrol.dev' });
+    await request(app).get('/api/v1/me').set(user.auth).expect(200);
+    const end = new Date(FIXED_NOW.getTime() + 5 * DAY_MS);
+    await testDb.subscription.update({
+      where: { userId: user.id },
+      data: { status: 'active', plan: 'essential', billingCycle: 'yearly', currentPeriodEnd: end, paymentMethod: 'pix', provider: 'mercadopago', providerRef: 'ORD_old' },
+    });
+    for (const ev of ['ev80', 'ev81']) {
+      const orderId = (await request(app).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'pro' }).expect(200)).body.orderId as string;
+      mp.orders.get(orderId)!.status = 'processed';
+      await notify('order', orderId, ev).expect(200);
+    }
+    expect(await row(user.id)).toMatchObject({ plan: 'essential', pendingPlan: 'pro', pendingFrom: end, currentPeriodEnd: new Date('2028-11-16T15:00:00Z') });
+    expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body).toMatchObject({ plan: 'essential' });
+    // O período do Essencial acabou (a rotina ainda não rodou): o Pro já vale.
+    await testDb.subscription.update({ where: { userId: user.id }, data: { pendingFrom: new Date(FIXED_NOW.getTime() - 1000) } });
+    const after = (await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body;
+    expect(after).toMatchObject({ plan: 'pro', billing: { paidPlan: 'pro', pendingPlan: null } });
+    await request(app).get('/api/v1/internal/cron/subscriptions').set({ Authorization: `Bearer ${config.CRON_SECRET}` }).expect(200);
+    expect(await row(user.id)).toMatchObject({ plan: 'pro', pendingPlan: null, pendingFrom: null });
   });
 
   it('renovação antecipada no Pix com o mesmo plano soma o ano na hora, sem troca agendada', async () => {

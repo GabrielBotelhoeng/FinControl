@@ -554,6 +554,8 @@ model Subscription {
   /// Sub-projeto 25 (M7): o que muda na próxima renovação (downgrade, troca de ciclo).
   pendingPlan      PaidPlan?          @map("pending_plan")
   pendingCycle     BillingCycle?      @map("pending_cycle")
+  /// Sub-projeto 25 (CodeRabbit PR #49): a troca agendada no Pix vale a partir daqui (o fim do período já pago).
+  pendingFrom      DateTime?          @map("pending_from") @db.Timestamptz
   paymentMethod    PaymentMethod?     @map("payment_method")
   /// Só os 4 últimos dígitos, para o Perfil (M11). Nenhum outro dado do cartão.
   cardLast4        String?            @map("card_last4")

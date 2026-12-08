@@ -19,8 +19,19 @@ export type SubscriptionState = {
   cardLast4?: string | null;
   pendingPlan?: PaidPlan | null;
   pendingCycle?: BillingCycle | null;
+  /** Troca agendada no Pix: vale a partir daqui (CodeRabbit PR #49). */
+  pendingFrom?: Date | null;
   canceledAt?: Date | null;
 };
+
+/**
+ * O plano pago e a troca agendada como valem agora: a troca do Pix com data passou a valer assim que a data chega,
+ * sem esperar a rotina diária, que só acerta a linha depois (CodeRabbit PR #49).
+ */
+export function planNow(sub: SubscriptionState, now: Date): { plan: PaidPlan | null; pendingPlan: PaidPlan | null; pendingCycle: BillingCycle | null } {
+  if (sub.pendingPlan && sub.pendingFrom && now.getTime() >= sub.pendingFrom.getTime()) return { plan: sub.pendingPlan, pendingPlan: null, pendingCycle: null };
+  return { plan: sub.plan, pendingPlan: sub.pendingPlan ?? null, pendingCycle: sub.pendingCycle ?? null };
+}
 
 /**
  * Tolerância de cobrança (sub-projeto 25, decisão do usuário): o Mercado Pago cobra "no dia" e o aviso chega depois, e
@@ -61,7 +72,7 @@ export function effectivePlan(sub: SubscriptionState | null, now: Date, enforced
   if (sub.status === 'expired' || sub.status === 'incomplete') return 'blocked';
   const end = accessEndsAt(sub);
   if (end !== null && now.getTime() >= end.getTime()) return 'blocked';
-  return sub.status === 'trial' ? 'pro' : (sub.plan ?? 'essential');
+  return sub.status === 'trial' ? 'pro' : (planNow(sub, now).plan ?? 'essential');
 }
 
 /** Quando a conta bloqueada será apagada (P4): fim do acesso + 30 dias. Nulo se ela não está bloqueada. */
