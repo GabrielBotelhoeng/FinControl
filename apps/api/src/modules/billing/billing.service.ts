@@ -194,6 +194,13 @@ export function createBillingService(deps: BillingServiceDeps) {
           throw new ConflictError('Sua conta já tem um plano. Para mudar, use "Trocar plano" no Perfil.');
         }
         const now = deps.clock();
+        // Uma recorrência anterior ainda viva (ex.: expirada aguardando a primeira cobrança) é cancelada antes, para a
+        // conta nunca ficar com duas no Mercado Pago e só uma aqui (CodeRabbit PR #49). Sem conseguir, nada é criado.
+        if (cardAgreement(sub)) {
+          await cancelRemote(mp, sub.providerRef, UNAVAILABLE);
+          await ops.markCanceled(sub.providerRef, now);
+          deps.logger.info({ userId: claims.userId, preapprovalId: sub.providerRef }, 'recorrência anterior cancelada antes de assinar de novo');
+        }
         const trial = sub.status === 'incomplete' && (hash === null || (await ops.claimTrial(hash, now)));
         const startDate = trial ? trialEndFrom(now) : null;
         const pre = await callMp(

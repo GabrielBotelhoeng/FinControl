@@ -71,6 +71,28 @@ describe('POST /billing/subscribe (sub-projeto 25)', () => {
     expect(await row(user.id)).toMatchObject({ status: 'expired', providerRef: 'pre_1', paymentMethod: 'card' });
   });
 
+  it('expirada com um cartão aguardando ativação: assinar de novo cancela a primeira recorrência antes de criar a segunda (CodeRabbit PR #49)', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'segunda@fincontrol.dev');
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: FIXED_NOW } });
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send({ ...card, plan: 'essential' }).expect(200);
+    expect(mp.preapprovals.get('pre_1')!.status).toBe('cancelled');
+    expect(mp.calls.map((c) => c.op)).toEqual(['createPreapproval', 'updatePreapproval', 'createPreapproval']);
+    expect(await row(user.id)).toMatchObject({ status: 'expired', providerRef: 'pre_2', plan: 'essential', canceledAt: null });
+  });
+
+  it('se não der para cancelar a primeira recorrência, a segunda não é criada', async () => {
+    const { app, mp } = setup();
+    const user = await freshUser(app, 'segundafalha@fincontrol.dev');
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: FIXED_NOW } });
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    mp.goDown();
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(503);
+    expect(mp.calls.filter((c) => c.op === 'createPreapproval')).toHaveLength(1);
+    expect(await row(user.id)).toMatchObject({ providerRef: 'pre_1', canceledAt: null });
+  });
+
   it('o e-mail que já testou nasce bloqueado e assina sem outro teste', async () => {
     const { app, mp } = setup();
     await testDb.trialHistory.create({ data: { emailHash: emailHash('ja@fincontrol.dev'), usedAt: FIXED_NOW } });
