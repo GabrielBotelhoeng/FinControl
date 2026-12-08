@@ -54,6 +54,9 @@ export function createBillingService(deps: BillingServiceDeps) {
     return email;
   }
 
+  /** Recorrência do cartão que ainda existe no Mercado Pago (não cancelada), com ou sem acesso aqui. */
+  const cardAgreement = (sub: SubscriptionState): sub is SubscriptionState & { providerRef: string } => sub.paymentMethod === 'card' && !!sub.providerRef && !sub.canceledAt;
+
   /** Assinatura do cartão em vigor (não cancelada). */
   const cardLive = (sub: SubscriptionState): boolean =>
     sub.paymentMethod === 'card' && !!sub.providerRef && !sub.canceledAt && (sub.status === 'trial' || sub.status === 'active');
@@ -268,7 +271,9 @@ export function createBillingService(deps: BillingServiceDeps) {
     async cancel(claims: AuthClaims): Promise<void> {
       const mp = client();
       const ref = await locked(claims, async (ops) => {
-        const sub = liveCard(await ops.read());
+        const sub = await ops.read();
+        // Pela recorrência, não pelo acesso: quem expirou com o cartão ainda ativo também cancela (CodeRabbit PR #49).
+        if (!sub || !cardAgreement(sub)) throw new ConflictError('Sua conta não tem uma assinatura no cartão em vigor.');
         await cancelRemote(mp, sub.providerRef, 'Não foi possível cancelar agora. Tente de novo em alguns minutos.');
         await ops.markCanceled(sub.providerRef, deps.clock());
         return sub.providerRef;

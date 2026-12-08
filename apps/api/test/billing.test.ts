@@ -223,6 +223,16 @@ describe('trocar plano, cancelar e trocar cartão (M7, M8; critérios 5 e 6)', (
     await request(app).post('/api/v1/billing/cancel').set(user.auth).expect(409);
   });
 
+  it('conta expirada com o cartão ainda não cancelado consegue cancelar a recorrência (CodeRabbit PR #49)', async () => {
+    const { app, mp } = setup();
+    const user = await activeCard(app, 'expirada@fincontrol.dev', 'pro');
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: FIXED_NOW, plan: null, billingCycle: null } });
+    await request(app).post('/api/v1/billing/cancel').set(user.auth).expect(200);
+    expect(mp.preapprovals.get('pre_1')!.status).toBe('cancelled');
+    expect(await row(user.id)).toMatchObject({ status: 'expired', canceledAt: FIXED_NOW });
+    await request(app).post('/api/v1/billing/cancel').set(user.auth).expect(409);
+  });
+
   it('cancelar quando o Mercado Pago já tinha cancelado: grava aqui também', async () => {
     const { app, mp } = setup();
     const user = await activeCard(app, 'jacancelada@fincontrol.dev', 'pro');
