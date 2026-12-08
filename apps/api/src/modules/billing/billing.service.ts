@@ -148,17 +148,34 @@ export function createBillingService(deps: BillingServiceDeps) {
       deps.logger.info({ chargeId: id, status: charge.status, paymentStatus: charge.paymentStatus }, 'cobrança da assinatura não aprovada');
       return;
     }
-    const pre = await mp.getPreapproval(charge.preapprovalId);
-    const userId = pre.externalReference;
-    const chosen = planFromPrice(pre.amountCents, pre.frequencyMonths);
-    if (!userId || !UUID.test(userId) || !chosen) {
-      deps.logger.error({ chargeId: id, preapprovalId: pre.id }, 'cobrança aprovada que não bate com nenhuma conta ou preço');
+    // Só para achar a conta: o resto é relido sob a trava (CodeRabbit PR #49).
+    const userId = (await mp.getPreapproval(charge.preapprovalId)).externalReference;
+    if (!userId || !UUID.test(userId)) {
+      deps.logger.error({ chargeId: id, preapprovalId: charge.preapprovalId }, 'cobrança aprovada que não bate com nenhuma conta ou preço');
       return;
     }
-    const periodEnd = pre.nextPaymentDate ?? addMonthsUtc(deps.clock(), pre.frequencyMonths ?? 1);
-    const result = await deps.repo.activateFromCharge(userId, pre.id, charge.id || id, { ...chosen, periodEnd }, deps.clock());
-    if (result === 'other') deps.logger.warn({ userId, preapprovalId: pre.id }, 'cobrança aprovada de uma assinatura que não é a da conta');
+    const preapprovalId = charge.preapprovalId;
+    const result =
+      (await deps.repo.withAccount(userId, async (ops) => {
+        const pre = await mp.getPreapproval(preapprovalId);
+        // O plano e o ciclo saem do valor desta cobrança (os quatro preços são distintos); sem ele, da assinatura.
+        const charged = chargedPlan(charge.amountCents ?? null) ?? planFromPrice(pre.amountCents, pre.frequencyMonths);
+        if (!charged) return 'unknown' as const;
+        const periodEnd = pre.nextPaymentDate ?? addMonthsUtc(deps.clock(), CYCLE_MONTHS[charged.cycle]);
+        return ops.activateCharge(pre.id, charge.id || id, { charged, periodEnd }, deps.clock());
+      })) ?? 'other';
+    if (result === 'unknown') deps.logger.error({ chargeId: id, preapprovalId }, 'cobrança aprovada que não bate com nenhuma conta ou preço');
+    else if (result === 'other') deps.logger.warn({ userId, preapprovalId }, 'cobrança aprovada de uma assinatura que não é a da conta');
     else if (result === 'duplicate') deps.logger.info({ type: 'subscription_authorized_payment', resourceId: id }, 'Aviso repetido ignorado');
+  }
+
+  /** Plano e ciclo pelo valor cobrado: cada um dos quatro preços é único. */
+  function chargedPlan(amountCents: number | null): { plan: PaidPlan; cycle: BillingCycle } | null {
+    if (amountCents === null) return null;
+    for (const plan of ['essential', 'pro'] as const) {
+      for (const cycle of ['monthly', 'yearly'] as const) if (PLAN_PRICES_CENTS[plan][cycle] === amountCents) return { plan, cycle };
+    }
+    return null;
   }
 
   async function onOrder(id: string): Promise<void> {

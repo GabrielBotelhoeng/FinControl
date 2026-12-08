@@ -29,7 +29,14 @@ export type MpPreapproval = {
   amountCents: number | null;
   frequencyMonths: number | null;
 };
-export type MpAuthorizedPayment = { id: string; preapprovalId: string | null; status: string; paymentStatus: string | null };
+export type MpAuthorizedPayment = {
+  id: string;
+  preapprovalId: string | null;
+  status: string;
+  paymentStatus: string | null;
+  /** O valor desta cobrança (não o configurado hoje na assinatura). */
+  amountCents?: number | null;
+};
 export type MpOrder = {
   id: string;
   status: string;
@@ -212,7 +219,10 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
     async getAuthorizedPayment(paymentId) {
       const r = requireFields(await call('GET', `/authorized_payments/${id(paymentId)}`), 'a cobrança');
       const payment = (r.payment ?? {}) as Raw;
-      return { id: text(r.id) ?? '', preapprovalId: text(r.preapproval_id), status: text(r.status) ?? 'unknown', paymentStatus: text(payment.status) };
+      return {
+        id: text(r.id) ?? '', preapprovalId: text(r.preapproval_id), status: text(r.status) ?? 'unknown', paymentStatus: text(payment.status),
+        amountCents: centsOf(r.transaction_amount),
+      };
     },
     async createPixOrder(input) {
       const amount = reaisText(PLAN_PRICES_CENTS[input.plan].yearly);

@@ -22,6 +22,18 @@ export type AccountOps = {
   /** M6 e M8: cancelada; o acesso segue até o fim do período (a rotina diária expira depois). */
   markCanceled(providerRef: string, now: Date): Promise<boolean>;
   setCard(providerRef: string, cardLast4: string | null): Promise<boolean>;
+  /**
+   * Cobrança do cartão aprovada (CodeRabbit PR #49): `active` e o período até a próxima cobrança, nunca para trás. O
+   * plano e o ciclo vêm do que foi cobrado (`charged`): se batem com o que a conta espera (a troca agendada, ou o plano
+   * de agora), entram e a troca sai; se não batem, houve uma mudança depois desta cobrança (ex.: upgrade na hora), e ela
+   * fica. Cada cobrança vale uma vez (`charge-applied:<id>`). Só a assinatura que é a da conta.
+   */
+  activateCharge(
+    providerRef: string,
+    chargeId: string,
+    data: { charged: { plan: PaidPlan; cycle: BillingCycle }; periodEnd: Date },
+    now: Date,
+  ): Promise<'applied' | 'duplicate' | 'other'>;
   /** Pix anual pago (M4): +12 meses a partir do fim do período em vigor (ou de agora), uma vez por order. */
   applyPix(orderId: string, plan: PaidPlan, now: Date): Promise<'applied' | 'duplicate' | 'gone'>;
 };
@@ -81,6 +93,31 @@ export function createBillingRepository(db: Db) {
               ).count === 1,
             markCanceled: canceled,
             setCard: async (providerRef, cardLast4) => (await tx.subscription.updateMany({ where: { userId, providerRef }, data: { cardLast4 } })).count === 1,
+            activateCharge: async (providerRef, chargeId, data, now) => {
+              const sub = await tx.subscription.findFirst({
+                where: { userId, providerRef },
+                select: { currentPeriodEnd: true, plan: true, billingCycle: true, pendingPlan: true, pendingCycle: true },
+              });
+              if (!sub) return 'other';
+              const first = await tx.billingEvent.createMany({
+                data: [{ id: `charge-applied:${chargeId}`, type: 'charge_applied', resourceId: chargeId, receivedAt: now, processedAt: now }],
+                skipDuplicates: true,
+              });
+              if (first.count === 0) return 'duplicate';
+              const expected = { plan: sub.pendingPlan ?? sub.plan, cycle: sub.pendingCycle ?? sub.billingCycle };
+              const matches = expected.plan === data.charged.plan && expected.cycle === data.charged.cycle;
+              const end = sub.currentPeriodEnd && sub.currentPeriodEnd > data.periodEnd ? sub.currentPeriodEnd : data.periodEnd;
+              await tx.subscription.update({
+                where: { userId },
+                data: {
+                  status: 'active', currentPeriodEnd: end, trialEndsAt: null, expiredAt: null, paymentMethod: 'card',
+                  ...(matches || sub.plan === null
+                    ? { plan: data.charged.plan, billingCycle: data.charged.cycle, pendingPlan: null, pendingCycle: null }
+                    : {}),
+                },
+              });
+              return 'applied';
+            },
             applyPix: async (orderId, plan, now) => {
               const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, plan: true, currentPeriodEnd: true } });
               if (!sub) return 'gone';
@@ -117,42 +154,6 @@ export function createBillingRepository(db: Db) {
     },
     async finishEvent(id: string, now: Date): Promise<void> {
       await db.billingEvent.update({ where: { id }, data: { processedAt: now } });
-    },
-    /**
-     * Cobrança do cartão aprovada: `active` com o plano e o ciclo da assinatura no Mercado Pago (o que estava agendado
-     * entra aqui) e o período até a próxima cobrança, nunca para trás. Só a assinatura que é a da conta. Cada cobrança
-     * vale uma vez (`charge-applied:<id>`, na mesma transação): um reenvio dela, depois de uma troca agendada, não relê
-     * o preço atual nem aplica a troca sem renovação (CodeRabbit PR #49).
-     */
-    async activateFromCharge(
-      userId: string,
-      providerRef: string,
-      chargeId: string,
-      data: { plan: PaidPlan; cycle: BillingCycle; periodEnd: Date },
-      now: Date,
-    ): Promise<'applied' | 'duplicate' | 'other'> {
-      return locked<'applied' | 'duplicate' | 'other'>(
-        userId,
-        async (tx) => {
-          const sub = await tx.subscription.findFirst({ where: { userId, providerRef }, select: { currentPeriodEnd: true } });
-          if (!sub) return 'other';
-          const first = await tx.billingEvent.createMany({
-            data: [{ id: `charge-applied:${chargeId}`, type: 'charge_applied', resourceId: chargeId, receivedAt: now, processedAt: now }],
-            skipDuplicates: true,
-          });
-          if (first.count === 0) return 'duplicate';
-          const end = sub.currentPeriodEnd && sub.currentPeriodEnd > data.periodEnd ? sub.currentPeriodEnd : data.periodEnd;
-          await tx.subscription.update({
-            where: { userId },
-            data: {
-              status: 'active', plan: data.plan, billingCycle: data.cycle, pendingPlan: null, pendingCycle: null,
-              currentPeriodEnd: end, trialEndsAt: null, expiredAt: null, paymentMethod: 'card',
-            },
-          });
-          return 'applied';
-        },
-        'other',
-      );
     },
     /**
      * Cancelamento feito no Mercado Pago durante uma exclusão de conta (a conta já está lembrada, por isso não passa

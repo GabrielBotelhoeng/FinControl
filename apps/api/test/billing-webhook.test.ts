@@ -106,6 +106,31 @@ describe('webhook do Mercado Pago (sub-projeto 25, critério 3)', () => {
     expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'pro', billingCycle: 'monthly', pendingPlan: 'essential', currentPeriodEnd: next });
   });
 
+  it('cobrança do Essencial processada depois de um upgrade para o Pro: o Pro feito depois fica (CodeRabbit PR #49)', async () => {
+    const { app, mp, notify } = setup();
+    const user = await newUser({ email: 'upgradedepois@fincontrol.dev' });
+    await request(app).get('/api/v1/me').set(user.auth).expect(200);
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send({ ...card, plan: 'essential' }).expect(200);
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'active', trialEndsAt: null, currentPeriodEnd: new Date(FIXED_NOW.getTime() + DAY_MS) } });
+    // O Mercado Pago cobrou o Essencial. O aviso lê a assinatura (ainda Essencial) e, logo depois dessa leitura, a
+    // pessoa sobe para o Pro (vale na hora), antes de o aviso gravar.
+    mp.authorized.set('906', { id: '906', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved', amountCents: 1099 });
+    const next = new Date(FIXED_NOW.getTime() + 31 * DAY_MS);
+    mp.preapprovals.get('pre_1')!.nextPaymentDate = next;
+    const realGet = mp.client.getPreapproval;
+    let first = true;
+    mp.client.getPreapproval = async (preId) => {
+      const snapshot = await realGet(preId);
+      if (first) {
+        first = false;
+        await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'pro', cycle: 'monthly' }).expect(200);
+      }
+      return snapshot;
+    };
+    await notify('subscription_authorized_payment', '906', 'ev32').expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'pro', billingCycle: 'monthly', currentPeriodEnd: next });
+  });
+
   it('assinatura cancelada pelo Mercado Pago: canceled_at, e a rotina expira no fim do período (critério 4)', async () => {
     const { app, mp, notify } = setup();
     const user = await subscribed(app, 'desistiu@fincontrol.dev');
