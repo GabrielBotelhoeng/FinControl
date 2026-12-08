@@ -90,7 +90,8 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Manter meu plano atual' }));
     await waitFor(() => expect(change).toHaveBeenCalled());
     expect(JSON.stringify(change.mock.calls[0])).toContain('"plan":"pro","cycle":"monthly"');
-    expect(screen.queryByRole('button', { name: 'Seu plano' })).not.toBeInTheDocument();
+    // Sem o agendamento, o card volta a ser "Seu plano".
+    expect(await screen.findByRole('button', { name: 'Seu plano' })).toBeDisabled();
   });
 
   it('conta aguardando pagamento vê só a escolha do plano, no lugar do app (M5)', async () => {
