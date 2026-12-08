@@ -40,6 +40,28 @@ describe('Perfil → Assinatura (sub-projeto 25, M8)', () => {
     expect(await screen.findByText(/Assinatura cancelada. Seu acesso vai até 11\/12/)).toBeInTheDocument();
   });
 
+  it('teste cancelado: some o "Teste até", e o acesso vai até o fim do teste (E-009)', async () => {
+    const trialCanceled: SubscriptionDTO = {
+      ...ACTIVE,
+      status: 'trial',
+      trialEndsAt: '2026-12-10T15:00:00.000Z',
+      trialDaysLeft: 2,
+      billing: { ...BILLING, currentPeriodEnd: null, canceledAt: '2026-12-08T15:00:00.000Z' },
+    };
+    renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': trialCanceled }) });
+    expect(await screen.findByText('Assinatura cancelada. Seu acesso vai até 10/12.')).toBeInTheDocument();
+    expect(screen.queryByText(/Teste até/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancelar assinatura' })).not.toBeInTheDocument();
+  });
+
+  it('ativo cancelado: o acesso vai até o fim do período pago, sem a próxima cobrança (E-009)', async () => {
+    renderApp(<SubscriptionPanel />, {
+      api: fakeApi({ 'GET /me/subscription': { ...ACTIVE, billing: { ...BILLING, canceledAt: '2026-12-08T15:00:00.000Z' } } }),
+    });
+    expect(await screen.findByText('Assinatura cancelada. Seu acesso vai até 11/12.')).toBeInTheDocument();
+    expect(screen.queryByText(/Próxima cobrança/)).not.toBeInTheDocument();
+  });
+
   it('Pix anual: vencimento e o botão de pagar o próximo ano', async () => {
     renderApp(<SubscriptionPanel />, {
       api: fakeApi({

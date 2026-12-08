@@ -31,7 +31,9 @@ export function SubscriptionPanel() {
   const [newCard, setNewCard] = useState(false);
   if (!sub?.enforced || !sub.billing) return null;
   const b = sub.billing;
-  const end = b.currentPeriodEnd ? formatDayMonth(b.currentPeriodEnd) : null;
+  // No teste ainda não há período pago: o acesso vai até o fim do teste (E-009).
+  const accessEndIso = b.currentPeriodEnd ?? (sub.status === 'trial' ? sub.trialEndsAt : null);
+  const end = accessEndIso ? formatDayMonth(accessEndIso) : null;
   const card = b.paymentMethod === 'card';
   const live = card && !b.canceledAt && (sub.status === 'trial' || sub.status === 'active');
 
@@ -40,7 +42,7 @@ export function SubscriptionPanel() {
       <div>
         <h2 className="font-semibold">Assinatura</h2>
         <p className="text-lg font-bold">{title(sub)}</p>
-        {sub.status === 'trial' && sub.trialEndsAt && card && (
+        {sub.status === 'trial' && sub.trialEndsAt && card && !b.canceledAt && (
           <p className="text-sm text-muted">Teste até {formatDayMonth(sub.trialEndsAt)}; a primeira cobrança é nesse dia.</p>
         )}
         {live && sub.status === 'active' && end && <p className="text-sm text-muted">Próxima cobrança em {end}.</p>}
