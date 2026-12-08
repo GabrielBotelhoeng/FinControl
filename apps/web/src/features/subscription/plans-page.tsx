@@ -27,6 +27,20 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
   const billing = data?.billing;
   const switching = billing?.paymentMethod === 'card' && !billing.canceledAt && (data?.status === 'trial' || data?.status === 'active');
 
+  function keepCurrent() {
+    if (!billing?.paidPlan || !data?.billingCycle) return;
+    change.mutate(
+      { plan: billing.paidPlan, cycle: data.billingCycle },
+      {
+        onSuccess: () => {
+          toast.success('Pronto: seu plano atual continua.');
+          navigate('/perfil');
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  }
+
   function pick(plan: PaidPlan) {
     if (!switching) {
       setChosen(plan);
@@ -81,10 +95,17 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
               ))}
             </ul>
             {switching && billing?.paidPlan === plan.id && data?.billingCycle === cycle ? (
-              // O plano e o ciclo de hoje: nada a mudar (QA, obs. d). O outro ciclo do mesmo plano é uma mudança (M7).
-              <Button className="mt-auto" variant="secondary" disabled>
-                Seu plano
-              </Button>
+              billing.pendingPlan || billing.pendingCycle ? (
+                // Há troca agendada: pedir o plano e o ciclo de hoje desfaz o agendamento na API (M7, CodeRabbit 12).
+                <Button className="mt-auto" variant="secondary" loading={change.isPending} onClick={keepCurrent}>
+                  Manter meu plano atual
+                </Button>
+              ) : (
+                // O plano e o ciclo de hoje: nada a mudar (QA, obs. d). O outro ciclo do mesmo plano é uma mudança (M7).
+                <Button className="mt-auto" variant="secondary" disabled>
+                  Seu plano
+                </Button>
+              )
             ) : (
               <Button className="mt-auto" loading={change.isPending && change.variables?.plan === plan.id} onClick={() => pick(plan.id)}>
                 {switching ? `Mudar para o ${plan.name}` : `Escolher ${plan.name}`}

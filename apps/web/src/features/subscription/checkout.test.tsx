@@ -76,6 +76,23 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     expect(screen.queryByRole('button', { name: 'Seu plano' })).not.toBeInTheDocument();
   });
 
+  it('com troca agendada, o plano atual oferece "Manter meu plano atual", que desfaz o agendamento (CodeRabbit 12)', async () => {
+    const scheduled: SubscriptionDTO = {
+      ...TRIAL,
+      status: 'active',
+      billingCycle: 'monthly',
+      trialEndsAt: null,
+      trialDaysLeft: null,
+      billing: { ...TRIAL.billing!, pendingPlan: 'essential' },
+    };
+    const change = vi.fn(() => ({ ...scheduled, billing: { ...scheduled.billing!, pendingPlan: null } }));
+    renderApp(<PlansPage />, { api: fakeApi({ 'GET /me/subscription': scheduled, 'POST /billing/change': change }) });
+    await userEvent.click(await screen.findByRole('button', { name: 'Manter meu plano atual' }));
+    await waitFor(() => expect(change).toHaveBeenCalled());
+    expect(JSON.stringify(change.mock.calls[0])).toContain('"plan":"pro","cycle":"monthly"');
+    expect(screen.queryByRole('button', { name: 'Seu plano' })).not.toBeInTheDocument();
+  });
+
   it('conta aguardando pagamento vê só a escolha do plano, no lugar do app (M5)', async () => {
     renderApp(<AppShell />, { path: '/*', api: fakeApi({ 'GET /me/subscription': INCOMPLETE }) });
     expect(await screen.findByRole('heading', { name: /Escolha seu plano/ })).toBeInTheDocument();
