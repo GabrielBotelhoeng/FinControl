@@ -171,10 +171,11 @@ export function createBillingRepository(db: Db) {
       await db.billingEvent.update({ where: { id }, data: { processedAt: now } });
     },
     /**
-     * Cancelamento feito no Mercado Pago durante uma exclusão de conta (a conta já está lembrada, por isso não passa
-     * pelo `locked`): fica gravado mesmo se a exclusão parar depois (CodeRabbit PR #49).
+     * Cancelamento já feito no Mercado Pago, gravado fora da transação de uma ação que falhou depois (a exclusão de
+     * conta, ou a assinatura nova recusada): fica mesmo se o resto parar (CodeRabbit PR #49). Só a assinatura que
+     * ainda é a da conta: se outra tomou o lugar no meio, nada muda.
      */
-    async markCanceledForDeletion(userId: string, providerRef: string, now: Date): Promise<void> {
+    async recordCanceled(userId: string, providerRef: string, now: Date): Promise<void> {
       await db.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null } });
     },
     async markCanceledByProvider(userId: string, providerRef: string, now: Date): Promise<boolean> {

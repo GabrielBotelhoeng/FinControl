@@ -259,6 +259,8 @@ export function createBillingService(deps: BillingServiceDeps) {
       const hash = claims.email ? emailHash(claims.email) : null;
       // A assinatura criada no Mercado Pago, até a gravação aqui dar certo (compensação, CodeRabbit PR #49).
       let created: string | null = null;
+      // A anterior, cancelada lá antes de criar a nova: o cancelamento vale mesmo se a nova falhar (CodeRabbit PR #49).
+      let canceledOld: string | null = null;
       // Tudo sob a trava da conta (Review Focus 4). Um erro aqui dentro desfaz a reserva do teste.
       const done = await locked(claims, async (ops) => {
         const sub = await ops.read();
@@ -271,6 +273,7 @@ export function createBillingService(deps: BillingServiceDeps) {
         // conta nunca ficar com duas no Mercado Pago e só uma aqui (CodeRabbit PR #49). Sem conseguir, nada é criado.
         if (cardAgreement(sub)) {
           await cancelRemote(mp, sub.providerRef, UNAVAILABLE);
+          canceledOld = sub.providerRef;
           await ops.markCanceled(sub.providerRef, now);
           deps.logger.info({ userId: claims.userId, preapprovalId: sub.providerRef }, 'recorrência anterior cancelada antes de assinar de novo');
         }
@@ -289,6 +292,12 @@ export function createBillingService(deps: BillingServiceDeps) {
       }).catch(async (err: unknown) => {
         // Criada lá e não gravada aqui (ou o commit falhou): cancela lá, para não sobrar uma recorrência sem conta.
         if (created) await compensate(claims.userId, created);
+        // A transação desfez o `markCanceled` (e a reserva do teste, que deve mesmo voltar); o cancelamento lá não volta.
+        if (canceledOld) {
+          await deps.repo.recordCanceled(claims.userId, canceledOld, deps.clock()).catch((e: unknown) =>
+            deps.logger.error({ err: e, userId: claims.userId, preapprovalId: canceledOld }, 'falha ao gravar o cancelamento da assinatura anterior'),
+          );
+        }
         throw err;
       });
       deps.logger.info({ userId: claims.userId, ...done }, 'assinatura no cartão criada');
@@ -379,7 +388,7 @@ export function createBillingService(deps: BillingServiceDeps) {
         deps.logger.error({ userId, preapprovalId: sub.providerRef }, 'não foi possível cancelar a assinatura antes de apagar a conta');
         throw new ServiceUnavailableError('Não foi possível cancelar sua assinatura agora, então nada foi apagado. Tente de novo em alguns minutos.');
       }
-      await deps.repo.markCanceledForDeletion(userId, sub.providerRef, deps.clock());
+      await deps.repo.recordCanceled(userId, sub.providerRef, deps.clock());
       deps.logger.info({ userId, preapprovalId: sub.providerRef }, 'assinatura cancelada antes de apagar a conta');
     },
 
