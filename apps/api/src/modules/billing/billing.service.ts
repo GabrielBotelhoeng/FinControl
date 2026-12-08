@@ -196,7 +196,13 @@ export function createBillingService(deps: BillingServiceDeps) {
     // não se perde, porque a order continua paga e o reenvio a aplica.
     const result =
       (await deps.repo.withAccount(match[1]!.toLowerCase(), async (ops) => {
+        // Já tratada: nada a fazer, e o cartão assinado depois não é tocado (CodeRabbit PR #49).
+        if (await ops.pixHandled(order.id)) return 'duplicate' as const;
         const sub = await ops.read();
+        if (sub?.status === 'courtesy') {
+          await ops.holdPix(order.id, deps.clock());
+          return 'held' as const;
+        }
         if (sub && cardAgreement(sub)) {
           await cancelForWebhook(mp, sub.providerRef);
           await ops.markCanceled(sub.providerRef, deps.clock());
@@ -205,6 +211,7 @@ export function createBillingService(deps: BillingServiceDeps) {
         return ops.applyPix(order.id, plan, deps.clock());
       })) ?? 'gone';
     if (result === 'gone') deps.logger.error({ orderId: id }, 'Pix pago de uma conta apagada: estornar pelo painel do Mercado Pago');
+    else if (result === 'held') deps.logger.error({ orderId: id }, 'Pix pago de uma conta em cortesia: não aplicado; estornar ou acertar à mão (billing_events pix-held)');
     // Outro aviso da mesma order (outro evento ou outro x-request-id) chega aqui com o Pix já aplicado.
     else if (result === 'duplicate') deps.logger.info({ type: 'order', resourceId: id }, 'Aviso repetido ignorado');
     else deps.logger.info({ orderId: id }, 'Pix anual aplicado');

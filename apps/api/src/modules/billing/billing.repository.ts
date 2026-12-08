@@ -34,6 +34,13 @@ export type AccountOps = {
     data: { charged: { plan: PaidPlan; cycle: BillingCycle }; periodEnd: Date },
     now: Date,
   ): Promise<'applied' | 'duplicate' | 'other'>;
+  /** Esta order de Pix já foi tratada (aplicada, ou guardada para tratamento manual)? */
+  pixHandled(orderId: string): Promise<boolean>;
+  /**
+   * Pix pago que não pode virar acesso agora (conta em cortesia, cuja regra apagaria o período): fica registrado em
+   * `billing_events` (`pix-held:<order>`) para estorno ou acerto manual, sem se perder (CodeRabbit PR #49).
+   */
+  holdPix(orderId: string, now: Date): Promise<void>;
   /** Pix anual pago (M4): +12 meses a partir do fim do período em vigor (ou de agora), uma vez por order. */
   applyPix(orderId: string, plan: PaidPlan, now: Date): Promise<'applied' | 'duplicate' | 'gone'>;
 };
@@ -117,6 +124,14 @@ export function createBillingRepository(db: Db) {
                 },
               });
               return 'applied';
+            },
+            pixHandled: async (orderId) =>
+              (await tx.billingEvent.count({ where: { id: { in: [`pix-applied:${orderId}`, `pix-held:${orderId}`] } } })) > 0,
+            holdPix: async (orderId, now) => {
+              await tx.billingEvent.createMany({
+                data: [{ id: `pix-held:${orderId}`, type: 'pix_held', resourceId: orderId, receivedAt: now, processedAt: now }],
+                skipDuplicates: true,
+              });
             },
             applyPix: async (orderId, plan, now) => {
               const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, plan: true, currentPeriodEnd: true } });

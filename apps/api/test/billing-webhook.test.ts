@@ -297,6 +297,34 @@ describe('Pix anual pelo aviso da order (critério 2, Review Focus 2)', () => {
     expect(after.billing).toMatchObject({ paymentMethod: 'pix', paidPixOrderId: orderId });
   });
 
+  it('aviso repetido de uma order já aplicada não cancela o cartão assinado depois (CodeRabbit PR #49)', async () => {
+    const { app, mp, notify } = setup();
+    const { user, orderId } = await pixUser(app, 'pixvelho@fincontrol.dev');
+    mp.orders.get(orderId)!.status = 'processed';
+    await notify('order', orderId, 'ev70').expect(200);
+    // O ano do Pix acabou; a pessoa assina no cartão.
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: FIXED_NOW, plan: null, billingCycle: null } });
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    const preId = (await row(user.id))!.providerRef!;
+    await notify('order', orderId, 'ev71', signWebhook(orderId, { now: FIXED_NOW, requestId: 'tarde' })).expect(200);
+    expect(mp.preapprovals.get(preId)!.status).toBe('authorized');
+    expect(await row(user.id)).toMatchObject({ paymentMethod: 'card', providerRef: preId, canceledAt: null });
+  });
+
+  it('Pix pago por conta em cortesia: não é aplicado (a cortesia o apagaria) e fica registrado para tratamento manual (CodeRabbit PR #49)', async () => {
+    const { app, mp, notify } = setup();
+    const { user, orderId } = await pixUser(app, 'pixcortesia@fincontrol.dev');
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'courtesy', plan: null, billingCycle: null } });
+    mp.orders.get(orderId)!.status = 'processed';
+    await notify('order', orderId, 'ev72').expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'courtesy', paymentMethod: null });
+    expect(await testDb.billingEvent.findUnique({ where: { id: `pix-applied:${orderId}` } })).toBeNull();
+    expect(await testDb.billingEvent.findUnique({ where: { id: `pix-held:${orderId}` } })).toMatchObject({ type: 'pix_held', resourceId: orderId });
+    // O reenvio não aplica nem duplica o registro.
+    await notify('order', orderId, 'ev73', signWebhook(orderId, { now: FIXED_NOW, requestId: 'de-novo' })).expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'courtesy' });
+  });
+
   it('duas orders pagas somam dois anos', async () => {
     const { app, mp, notify } = setup();
     const { user, orderId } = await pixUser(app, 'doispix@fincontrol.dev');
