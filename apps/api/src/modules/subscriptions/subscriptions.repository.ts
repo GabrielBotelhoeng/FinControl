@@ -119,6 +119,18 @@ export function createSubscriptionsRepository(db: Db) {
                      THEN make_interval(days => ${BILLING_GRACE_DAYS}::int) ELSE interval '0' END <= ${now}
         RETURNING s."user_id"::text AS "userId", s."expired_at" AS "expiredAt"`;
     },
+    /**
+     * Troca de plano agendada por uma renovação antecipada no Pix: entra quando o período que já estava pago acaba,
+     * que é o fim de agora menos o ano somado pelo Pix (CodeRabbit PR #49). Uma linha por vez, sem CTE.
+     */
+    applyPixRenewals(now: Date): Promise<{ userId: string }[]> {
+      return db.$queryRaw<{ userId: string }[]>`
+        UPDATE "subscriptions"
+        SET "plan" = "pending_plan", "pending_plan" = NULL, "pending_cycle" = NULL, "updated_at" = now()
+        WHERE "payment_method" = 'pix' AND "status" = 'active' AND "pending_plan" IS NOT NULL
+          AND "current_period_end" IS NOT NULL AND "current_period_end" - interval '12 months' <= ${now}
+        RETURNING "user_id"::text AS "userId"`;
+    },
     /** Manda a conta para o fim da fila da rotina depois de uma falha (CodeRabbit PR #48). */
     async touch(userId: string): Promise<void> {
       await db.$executeRaw`UPDATE "subscriptions" SET "updated_at" = now() WHERE "user_id" = ${userId}::uuid`;

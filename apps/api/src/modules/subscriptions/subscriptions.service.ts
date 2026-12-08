@@ -112,6 +112,8 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     async runDaily(): Promise<{ enforced: boolean; expired: number; deleted: number; failed: number }> {
       if (!deps.enforced) return { enforced: false, expired: 0, deleted: 0, failed: 0 };
       const now = deps.clock();
+      const switched = await deps.repo.applyPixRenewals(now);
+      if (switched.length) deps.logger.info({ count: switched.length }, 'troca de plano agendada no Pix aplicada');
       const expired = await deps.repo.expireDue(now);
       for (const { userId, expiredAt } of expired) {
         // P5: a porta fica pronta; um aviso que falha nunca impede a rotina.

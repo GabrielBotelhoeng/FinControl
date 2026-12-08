@@ -82,19 +82,24 @@ export function createBillingRepository(db: Db) {
             markCanceled: canceled,
             setCard: async (providerRef, cardLast4) => (await tx.subscription.updateMany({ where: { userId, providerRef }, data: { cardLast4 } })).count === 1,
             applyPix: async (orderId, plan, now) => {
-              const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, currentPeriodEnd: true } });
+              const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, plan: true, currentPeriodEnd: true } });
               if (!sub) return 'gone';
               const first = await tx.billingEvent.createMany({
                 data: [{ id: `pix-applied:${orderId}`, type: 'pix_applied', resourceId: orderId, receivedAt: now, processedAt: now }],
                 skipDuplicates: true,
               });
               if (first.count === 0) return 'duplicate';
-              const base = sub.status === 'active' && sub.currentPeriodEnd && sub.currentPeriodEnd > now ? sub.currentPeriodEnd : now;
+              const early = sub.status === 'active' && !!sub.currentPeriodEnd && sub.currentPeriodEnd > now;
+              const base = early && sub.currentPeriodEnd ? sub.currentPeriodEnd : now;
+              // Renovação antecipada para outro plano: o plano pago segue até o fim do período em vigor e a troca entra
+              // depois, pela rotina diária (`applyPixRenewals`); o mesmo plano só soma o ano (CodeRabbit PR #49).
+              const scheduled = early && sub.plan !== null && sub.plan !== plan;
               await tx.subscription.update({
                 where: { userId },
                 data: {
-                  status: 'active', plan, billingCycle: 'yearly', currentPeriodEnd: addMonthsUtc(base, 12), trialEndsAt: null, expiredAt: null,
-                  provider: 'mercadopago', providerRef: orderId, paymentMethod: 'pix', cardLast4: null, canceledAt: null, pendingPlan: null, pendingCycle: null,
+                  status: 'active', plan: scheduled ? sub.plan : plan, billingCycle: 'yearly', currentPeriodEnd: addMonthsUtc(base, 12),
+                  trialEndsAt: null, expiredAt: null, provider: 'mercadopago', providerRef: orderId, paymentMethod: 'pix', cardLast4: null,
+                  canceledAt: null, pendingPlan: scheduled ? plan : null, pendingCycle: null,
                 },
               });
               return 'applied';
