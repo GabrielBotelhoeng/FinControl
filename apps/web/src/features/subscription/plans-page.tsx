@@ -50,7 +50,14 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
       { plan, cycle },
       {
         onSuccess: () => {
-          toast.success(plan === 'pro' && billing?.paidPlan === 'essential' ? 'Pronto: o Pro já está liberado.' : 'Pronto: a mudança entra na próxima renovação.');
+          // No teste grátis a API troca na hora (não há período pago para esperar); fora dele, só o upgrade é imediato (M7).
+          toast.success(
+            data?.status === 'trial'
+              ? 'Pronto: o plano já mudou.'
+              : plan === 'pro' && billing?.paidPlan === 'essential'
+                ? 'Pronto: o Pro já está liberado.'
+                : 'Pronto: a mudança entra na próxima renovação.',
+          );
           navigate('/perfil');
         },
         onError: (err) => toast.error(err.message),

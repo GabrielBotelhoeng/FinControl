@@ -1,6 +1,7 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 import { describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../../app/app-shell';
 import { ApiError } from '../../lib/api-client';
@@ -92,6 +93,16 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     expect(JSON.stringify(change.mock.calls[0])).toContain('"plan":"pro","cycle":"monthly"');
     // Sem o agendamento, o card volta a ser "Seu plano".
     expect(await screen.findByRole('button', { name: 'Seu plano' })).toBeDisabled();
+  });
+
+  it('no teste grátis a troca de plano é na hora, e a mensagem diz isso (CodeRabbit)', async () => {
+    const success = vi.spyOn(toast, 'success');
+    const trial: SubscriptionDTO = { ...TRIAL, billingCycle: 'monthly' };
+    const change = vi.fn(() => ({ ...trial, billing: { ...trial.billing!, paidPlan: 'essential' as const } }));
+    renderApp(<PlansPage />, { api: fakeApi({ 'GET /me/subscription': trial, 'POST /billing/change': change }) });
+    await userEvent.click(await screen.findByRole('button', { name: 'Mudar para o Essencial' }));
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Pronto: o plano já mudou.'));
+    success.mockRestore();
   });
 
   it('conta aguardando pagamento vê só a escolha do plano, no lugar do app (M5)', async () => {
