@@ -154,6 +154,13 @@ export function createBillingRepository(db: Db) {
         'other',
       );
     },
+    /**
+     * Cancelamento feito no Mercado Pago durante uma exclusão de conta (a conta já está lembrada, por isso não passa
+     * pelo `locked`): fica gravado mesmo se a exclusão parar depois (CodeRabbit PR #49).
+     */
+    async markCanceledForDeletion(userId: string, providerRef: string, now: Date): Promise<void> {
+      await db.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null } });
+    },
     async markCanceledByProvider(userId: string, providerRef: string, now: Date): Promise<boolean> {
       return locked(
         userId,

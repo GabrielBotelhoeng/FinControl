@@ -181,7 +181,7 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
       repo: real, profile, notifier: silentNotifier, clock, enforced: true, courtesyEmails: [], logger: createLogger('silent'),
       ...(o.deleteBatch ? { deleteBatch: o.deleteBatch } : {}),
     });
-    return { service, authAdmin, real };
+    return { service, authAdmin, real, profile };
   }
 
   async function expiredUser() {
@@ -208,6 +208,21 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     const second = routineWith();
     expect(await second.service.runDaily()).toMatchObject({ deleted: 1, failed: 0 });
     expect(second.authAdmin.deleted).toEqual([user.id]);
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it('DELETE /me com os dados falhando depois do Auth: a conta fica lembrada e a rotina termina, até a cortesia (CodeRabbit PR #49)', async () => {
+    const user = await newUser({ email: `cortesia-${crypto.randomUUID()}@fincontrol.dev` });
+    await request(on.app).get('/api/v1/me').set(user.auth).expect(200);
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'courtesy' } });
+    const first = routineWith({ failDataOnce: true });
+    await expect(first.profile.deleteAccount(user.id)).rejects.toThrow(/banco indisponível/);
+    expect(first.authAdmin.deleted).toEqual([user.id]);
+    expect(await testDb.deletedUser.findUnique({ where: { id: user.id } })).not.toBeNull();
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).not.toBeNull();
+
+    const second = routineWith();
+    expect(await second.service.runDaily()).toMatchObject({ deleted: 1, failed: 0 });
     expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
   });
 

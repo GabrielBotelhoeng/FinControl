@@ -5,6 +5,9 @@ import { DAY_MS } from '../src/domain/plans';
 import { createLogger } from '../src/infra/logger';
 import { createBillingRepository } from '../src/modules/billing/billing.repository';
 import { createBillingService } from '../src/modules/billing/billing.service';
+import { createProfileRepository } from '../src/modules/profile/profile.repository';
+import { createProfileService } from '../src/modules/profile/profile.service';
+import { createProvisioner } from '../src/modules/profile/provisioning';
 import { emailHash } from '../src/modules/subscriptions/subscriptions.repository';
 import { buildTestApp, FIXED_NOW } from './helpers/app';
 import { newUser } from './helpers/auth';
@@ -18,8 +21,8 @@ type App = ReturnType<typeof buildTestApp>['app'];
 
 function setup() {
   const mp = fakeMercadoPago();
-  const { app } = buildTestApp({ config, mercadoPago: mp.client });
-  return { app, mp };
+  const { app, authAdmin } = buildTestApp({ config, mercadoPago: mp.client });
+  return { app, mp, authAdmin };
 }
 
 async function freshUser(app: App, email: string) {
@@ -339,6 +342,41 @@ describe('excluir a conta com a assinatura em vigor (Review Focus 1)', () => {
     await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: new Date(FIXED_NOW.getTime() - 31 * DAY_MS) } });
     await request(app).get('/api/v1/internal/cron/subscriptions').set({ Authorization: `Bearer ${config.CRON_SECRET}` }).expect(200);
     expect(mp.preapprovals.get('pre_1')!.status).toBe('cancelled');
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it('cancelou no Mercado Pago e o Auth falhou: o cancelamento fica gravado e os dados ficam (CodeRabbit PR #49)', async () => {
+    const { app, mp, authAdmin } = setup();
+    const user = await freshUser(app, 'cancelafica@fincontrol.dev');
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    authAdmin.failNext = true;
+    await request(app).delete('/api/v1/me').set(user.auth).expect(503);
+    expect(mp.preapprovals.get('pre_1')!.status).toBe('cancelled');
+    expect(await row(user.id)).toMatchObject({ canceledAt: FIXED_NOW });
+    expect(await testDb.deletedUser.count({ where: { id: user.id } })).toBe(0);
+    await request(app).get('/api/v1/me').set(user.auth).expect(200);
+  });
+
+  it('uma assinatura tentada no meio da exclusão é barrada: nada fica vivo no Mercado Pago (CodeRabbit PR #49)', async () => {
+    const mp = fakeMercadoPago();
+    const { app, deps } = buildTestApp({ config, mercadoPago: mp.client });
+    const user = await freshUser(app, 'nomeio@fincontrol.dev');
+    const billing = createBillingService({
+      repo: createBillingRepository(testDb), mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent'), webOrigin: 'https://app', testPayerEmail: null, webhookSecret: WEBHOOK_SECRET,
+    });
+    const claims = { userId: user.id, isAnonymous: false, email: 'nomeio@fincontrol.dev', name: null };
+    let during: unknown = null;
+    const profile = createProfileService({
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin: deps.authAdmin,
+      beforeDelete: async (userId) => {
+        // Outra aba assina enquanto a exclusão cancela o que havia.
+        during = await billing.subscribe(claims, { plan: 'pro', cycle: 'monthly', cardToken: 'tok', cardLast4: '4242' }).catch((e: unknown) => e);
+        await billing.cancelBeforeDelete(userId);
+      },
+    });
+    await profile.deleteAccount(user.id);
+    expect(during).toMatchObject({ status: 409 });
+    expect(mp.calls.filter((c) => c.op === 'createPreapproval')).toHaveLength(0);
     expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
   });
 

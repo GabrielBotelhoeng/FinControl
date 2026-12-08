@@ -16,13 +16,15 @@ export function createProfileRepository(db: Db) {
       await db.profile.update({ where: { id: userId }, data: { aiConsentAt: at } });
     },
     /**
-     * Apaga o perfil (cascata para todos os dados) e guarda o id em `deleted_users`, na mesma transação: um token
-     * antigo, ainda válido, não recria o perfil depois (auditoria final, LGPD).
+     * Apaga o perfil (cascata para todos os dados). A marca em `deleted_users` já foi gravada na admissão da exclusão
+     * (`markDeletedIf`): com `remember`, ela fica, e um token antigo, ainda válido, não recria o perfil (auditoria
+     * final, LGPD); sem (a limpeza da demo, cujos tokens já expiraram), sai junto, na mesma transação.
      */
     async delete(userId: string, remember = true) {
       await db.$transaction(async (tx) => {
         await lockProfile(tx, userId);
         if (remember) await tx.deletedUser.createMany({ data: [{ id: userId }], skipDuplicates: true });
+        else await tx.deletedUser.deleteMany({ where: { id: userId } });
         await tx.profile.deleteMany({ where: { id: userId } });
       });
     },
@@ -38,6 +40,10 @@ export function createProfileRepository(db: Db) {
         await tx.deletedUser.createMany({ data: [{ id: userId }], skipDuplicates: true });
         return true;
       });
+    },
+    /** Desfaz a admissão quando a exclusão para antes do Auth (ou nele): a pessoa ainda existe e precisa poder voltar. */
+    async forgetDeleted(userId: string) {
+      await db.deletedUser.deleteMany({ where: { id: userId } });
     },
   };
 }

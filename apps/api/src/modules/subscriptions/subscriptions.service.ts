@@ -121,10 +121,21 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
           .subscriptionExpired({ userId, deleteAt: new Date(expiredAt.getTime() + GRACE_DAYS * DAY_MS) })
           .catch((err: unknown) => deps.logger.error({ err, userId }, 'falha ao avisar o fim da assinatura'));
       }
-      const cutoff = new Date(now.getTime() - GRACE_DAYS * DAY_MS);
-      const ids = await deps.repo.expiredBefore(cutoff, deps.deleteBatch ?? DELETE_BATCH);
       let deleted = 0;
       let failed = 0;
+      // Primeiro, as exclusões que pararam depois do Auth (a pessoa já não consegue entrar para pedir de novo).
+      for (const userId of await deps.repo.pendingDeletions(deps.deleteBatch ?? DELETE_BATCH)) {
+        try {
+          if (!(await deps.profile.deleteAccountAuthFirstIf(userId, async () => true))) continue;
+          deleted += 1;
+          deps.logger.info({ userId }, 'exclusão de conta pendente terminada');
+        } catch (err) {
+          failed += 1;
+          deps.logger.error({ err, userId }, 'falha ao terminar a exclusão pendente');
+        }
+      }
+      const cutoff = new Date(now.getTime() - GRACE_DAYS * DAY_MS);
+      const ids = await deps.repo.expiredBefore(cutoff, deps.deleteBatch ?? DELETE_BATCH);
       for (const userId of ids) {
         try {
           // Confere de novo sob a trava: quem virou cortesia (ou pagou) desde a seleção fica (CodeRabbit PR #48).

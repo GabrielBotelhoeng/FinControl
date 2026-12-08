@@ -344,6 +344,7 @@ export function createBillingService(deps: BillingServiceDeps) {
         deps.logger.error({ userId, preapprovalId: sub.providerRef }, 'não foi possível cancelar a assinatura antes de apagar a conta');
         throw new ServiceUnavailableError('Não foi possível cancelar sua assinatura agora, então nada foi apagado. Tente de novo em alguns minutos.');
       }
+      await deps.repo.markCanceledForDeletion(userId, sub.providerRef, deps.clock());
       deps.logger.info({ userId, preapprovalId: sub.providerRef }, 'assinatura cancelada antes de apagar a conta');
     },
 

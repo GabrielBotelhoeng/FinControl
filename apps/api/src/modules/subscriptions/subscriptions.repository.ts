@@ -131,6 +131,16 @@ export function createSubscriptionsRepository(db: Db) {
           AND "current_period_end" IS NOT NULL AND "current_period_end" - interval '12 months' <= ${now}
         RETURNING "user_id"::text AS "userId"`;
     },
+    /**
+     * Exclusões que passaram do Auth e pararam nos dados: a conta está lembrada em `deleted_users` e o perfil ainda
+     * existe (CodeRabbit PR #49). Qualquer status, inclusive cortesia. As mais antigas primeiro.
+     */
+    async pendingDeletions(limit: number): Promise<string[]> {
+      const rows = await db.$queryRaw<{ id: string }[]>`
+        SELECT p."id"::text AS "id" FROM "profiles" p JOIN "deleted_users" d ON d."id" = p."id"
+        ORDER BY d."deleted_at" ASC LIMIT ${limit}`;
+      return rows.map((r) => r.id);
+    },
     /** Manda a conta para o fim da fila da rotina depois de uma falha (CodeRabbit PR #48). */
     async touch(userId: string): Promise<void> {
       await db.$executeRaw`UPDATE "subscriptions" SET "updated_at" = now() WHERE "user_id" = ${userId}::uuid`;
