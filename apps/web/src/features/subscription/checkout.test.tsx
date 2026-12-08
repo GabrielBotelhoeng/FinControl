@@ -6,6 +6,7 @@ import { AppShell } from '../../app/app-shell';
 import { ApiError } from '../../lib/api-client';
 import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
 import { renderApp } from '../../test/render';
+import { PixCharge } from './pix-charge';
 import PlansPage from './plans-page';
 
 // O Brick de verdade carrega um script do Mercado Pago; aqui, um botão que devolve um token como ele devolveria.
@@ -115,6 +116,24 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     expect(await screen.findByRole('img', { name: 'QR code do Pix' })).toHaveAttribute('src', 'data:image/png;base64,iVBORw0KGgo=');
     expect(screen.getByDisplayValue('00020126pix')).toBeInTheDocument();
     expect(screen.getByText(/Esperando o pagamento/)).toBeInTheDocument();
+  });
+
+  it('renovação no Pix: o ano já pago não conta como pagamento deste QR code (CodeRabbit 11)', async () => {
+    const paidYear: SubscriptionDTO = {
+      ...PRO_SUBSCRIPTION,
+      status: 'active',
+      plan: 'pro',
+      billingCycle: 'yearly',
+      enforced: true,
+      billing: { ...BILLING, paymentMethod: 'pix', paidPlan: 'pro', currentPeriodEnd: '2026-12-12T15:00:00.000Z', pixRenewalDue: true },
+    };
+    const onPaid = vi.fn();
+    const pix = vi.fn(() => ({ orderId: 'ORD2', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-12-08T15:30:00.000Z' }));
+    renderApp(<PixCharge plan="pro" onPaid={onPaid} />, { api: fakeApi({ 'GET /me/subscription': paidYear, 'POST /billing/pix': pix }) });
+    await userEvent.click(await screen.findByRole('button', { name: 'Gerar QR code do Pix' }));
+    expect(await screen.findByText(/Esperando o pagamento/)).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(onPaid).not.toHaveBeenCalled();
   });
 
   it('sem o Mercado Pago na API: aviso de pagamento indisponível', async () => {

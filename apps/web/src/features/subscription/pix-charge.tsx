@@ -12,8 +12,15 @@ import { usePix } from './billing-api';
 export function PixCharge({ plan, onPaid }: { plan: PaidPlan; onPaid: () => void }) {
   const pix = usePix();
   const [charge, setCharge] = useState<PixChargeDTO | null>(null);
+  // Fim do período quando o QR foi gerado: na renovação, o ano já pago não pode contar como o pagamento deste pedido.
+  const [endBefore, setEndBefore] = useState<string | null>(null);
   const sub = useSubscription({ refetchInterval: charge ? 5_000 : false });
-  const paid = sub.data?.status === 'active' && sub.data.billing?.paymentMethod === 'pix' && sub.data.billing.paidPlan === plan;
+  const b = sub.data?.billing;
+  const paid =
+    sub.data?.status === 'active' &&
+    b?.paymentMethod === 'pix' &&
+    b.paidPlan === plan &&
+    (endBefore === null || (b.currentPeriodEnd !== null && new Date(b.currentPeriodEnd) > new Date(endBefore)));
 
   useEffect(() => {
     if (charge && paid) {
@@ -28,7 +35,15 @@ export function PixCharge({ plan, onPaid }: { plan: PaidPlan; onPaid: () => void
     return (
       <div className="grid gap-3">
         <p className="text-sm text-muted">Pagamento único de {formatBRL(price)} por um ano. O Pix não renova sozinho: avisamos 7 dias antes do fim.</p>
-        <Button loading={pix.isPending} onClick={() => pix.mutate(plan, { onSuccess: setCharge, onError: (err) => toast.error(err.message) })}>
+        <Button loading={pix.isPending} onClick={() =>
+            pix.mutate(plan, {
+              onSuccess: (c) => {
+                setEndBefore(sub.data?.billing?.currentPeriodEnd ?? null);
+                setCharge(c);
+              },
+              onError: (err) => toast.error(err.message),
+            })
+          }>
           Gerar QR code do Pix
         </Button>
       </div>
