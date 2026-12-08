@@ -6,7 +6,14 @@ import { SUBSCRIPTION_KEY } from './api';
 /** As rotas de cobrança devolvem o resumo novo: o cache troca e a tela muda sem recarregar. */
 function useBillingMutation<T>(fn: (input: T) => Promise<SubscriptionDTO>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: fn, onSuccess: (sub) => qc.setQueryData(SUBSCRIPTION_KEY, sub) });
+  return useMutation({
+    mutationFn: fn,
+    // Uma busca da assinatura ainda em andamento traria o resumo de antes e apagaria este (como em profile/api.ts).
+    onSuccess: async (sub) => {
+      await qc.cancelQueries({ queryKey: SUBSCRIPTION_KEY });
+      qc.setQueryData(SUBSCRIPTION_KEY, sub);
+    },
+  });
 }
 
 export function useSubscribe() {
