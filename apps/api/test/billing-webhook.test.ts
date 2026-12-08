@@ -6,6 +6,7 @@ import { createLogger } from '../src/infra/logger';
 import { buildTestApp, FIXED_NOW } from './helpers/app';
 import { newUser } from './helpers/auth';
 import { resetDb, testDb } from './helpers/db';
+import { MercadoPagoError } from '../src/infra/mercadopago-client';
 import { fakeMercadoPago, signWebhook, WEBHOOK_SECRET } from './helpers/fakes';
 
 const config = { ...loadConfig(), BILLING_ENFORCED: true, MP_ACCESS_TOKEN: 'APP_USR-teste', MP_WEBHOOK_SECRET: WEBHOOK_SECRET };
@@ -186,6 +187,39 @@ describe('Pix anual pelo aviso da order (critério 2, Review Focus 2)', () => {
       { fields: { type: 'order', resourceId: orderId }, msg: 'Aviso repetido ignorado' },
       { fields: { type: 'order', resourceId: orderId }, msg: 'Aviso repetido ignorado' },
     ]);
+  });
+
+  it('Pix antigo pago depois de assinar no cartão: o cartão é cancelado no Mercado Pago antes, e o Pix vale (CodeRabbit PR #49)', async () => {
+    const { app, mp, notify } = setup();
+    const { user, orderId } = await pixUser(app, 'pixdepois@fincontrol.dev');
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    const preId = (await row(user.id))!.providerRef!;
+    mp.orders.get(orderId)!.status = 'processed';
+    await notify('order', orderId, 'ev40').expect(200);
+    expect(mp.preapprovals.get(preId)!.status).toBe('cancelled');
+    expect(await row(user.id)).toMatchObject({ status: 'active', paymentMethod: 'pix', providerRef: orderId, plan: 'pro', billingCycle: 'yearly' });
+  });
+
+  it('Pix pago com cartão ativo e o Mercado Pago fora do ar: 500, nada muda, e o reenvio aplica', async () => {
+    const { app, mp, notify } = setup();
+    const { user, orderId } = await pixUser(app, 'pixforadoar@fincontrol.dev');
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
+    const preId = (await row(user.id))!.providerRef!;
+    mp.orders.get(orderId)!.status = 'processed';
+    const realUpdate = mp.client.updatePreapproval;
+    let failed = false;
+    mp.client.updatePreapproval = async (...args) => {
+      if (!failed) {
+        failed = true;
+        throw new MercadoPagoError(503, null);
+      }
+      return realUpdate(...args);
+    };
+    await notify('order', orderId, 'ev41').expect(500);
+    expect(await row(user.id)).toMatchObject({ paymentMethod: 'card', providerRef: preId });
+    await notify('order', orderId, 'ev41').expect(200);
+    expect(mp.preapprovals.get(preId)!.status).toBe('cancelled');
+    expect(await row(user.id)).toMatchObject({ paymentMethod: 'pix', providerRef: orderId });
   });
 
   it('duas orders pagas somam dois anos', async () => {

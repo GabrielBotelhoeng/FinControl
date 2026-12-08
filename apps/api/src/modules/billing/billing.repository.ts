@@ -22,6 +22,8 @@ export type AccountOps = {
   /** M6 e M8: cancelada; o acesso segue até o fim do período (a rotina diária expira depois). */
   markCanceled(providerRef: string, now: Date): Promise<boolean>;
   setCard(providerRef: string, cardLast4: string | null): Promise<boolean>;
+  /** Pix anual pago (M4): +12 meses a partir do fim do período em vigor (ou de agora), uma vez por order. */
+  applyPix(orderId: string, plan: PaidPlan, now: Date): Promise<'applied' | 'duplicate' | 'gone'>;
 };
 
 /**
@@ -79,6 +81,24 @@ export function createBillingRepository(db: Db) {
               ).count === 1,
             markCanceled: canceled,
             setCard: async (providerRef, cardLast4) => (await tx.subscription.updateMany({ where: { userId, providerRef }, data: { cardLast4 } })).count === 1,
+            applyPix: async (orderId, plan, now) => {
+              const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, currentPeriodEnd: true } });
+              if (!sub) return 'gone';
+              const first = await tx.billingEvent.createMany({
+                data: [{ id: `pix-applied:${orderId}`, type: 'pix_applied', resourceId: orderId, receivedAt: now, processedAt: now }],
+                skipDuplicates: true,
+              });
+              if (first.count === 0) return 'duplicate';
+              const base = sub.status === 'active' && sub.currentPeriodEnd && sub.currentPeriodEnd > now ? sub.currentPeriodEnd : now;
+              await tx.subscription.update({
+                where: { userId },
+                data: {
+                  status: 'active', plan, billingCycle: 'yearly', currentPeriodEnd: addMonthsUtc(base, 12), trialEndsAt: null, expiredAt: null,
+                  provider: 'mercadopago', providerRef: orderId, paymentMethod: 'pix', cardLast4: null, canceledAt: null, pendingPlan: null, pendingCycle: null,
+                },
+              });
+              return 'applied';
+            },
           });
         },
         { maxWait: 10_000, timeout: 30_000 },
@@ -135,31 +155,6 @@ export function createBillingRepository(db: Db) {
         async (tx) =>
           (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null } })).count === 1,
         false,
-      );
-    },
-    /** Pix anual pago (M4): +12 meses a partir do fim do período em vigor (ou de agora), uma vez por order. */
-    async applyPix(userId: string, orderId: string, plan: PaidPlan, now: Date): Promise<'applied' | 'duplicate' | 'gone'> {
-      return locked<'applied' | 'duplicate' | 'gone'>(
-        userId,
-        async (tx) => {
-          const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, currentPeriodEnd: true } });
-          if (!sub) return 'gone';
-          const first = await tx.billingEvent.createMany({
-            data: [{ id: `pix-applied:${orderId}`, type: 'pix_applied', resourceId: orderId, receivedAt: now, processedAt: now }],
-            skipDuplicates: true,
-          });
-          if (first.count === 0) return 'duplicate';
-          const base = sub.status === 'active' && sub.currentPeriodEnd && sub.currentPeriodEnd > now ? sub.currentPeriodEnd : now;
-          await tx.subscription.update({
-            where: { userId },
-            data: {
-              status: 'active', plan, billingCycle: 'yearly', currentPeriodEnd: addMonthsUtc(base, 12), trialEndsAt: null, expiredAt: null,
-              provider: 'mercadopago', providerRef: orderId, paymentMethod: 'pix', cardLast4: null, canceledAt: null, pendingPlan: null, pendingCycle: null,
-            },
-          });
-          return 'applied';
-        },
-        'gone',
       );
     },
   };

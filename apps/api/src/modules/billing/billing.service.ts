@@ -89,6 +89,19 @@ export function createBillingService(deps: BillingServiceDeps) {
     }
   }
 
+  /** Cancela no Mercado Pago dentro de um aviso: o erro sai cru (500), para o Mercado Pago reenviar. */
+  async function cancelForWebhook(mp: MercadoPagoClient, preapprovalId: string): Promise<void> {
+    try {
+      await mp.updatePreapproval(preapprovalId, { status: 'cancelled' });
+    } catch (err) {
+      if (err instanceof MercadoPagoError && err.refused) {
+        const remote = await mp.getPreapproval(preapprovalId).catch(() => null);
+        if (remote && isCanceledStatus(remote.status)) return;
+      }
+      throw err;
+    }
+  }
+
   /** Cancela uma assinatura criada que não chegou a ser gravada; se nem isso der, deixa no log para cancelar à mão. */
   async function compensate(userId: string, preapprovalId: string): Promise<void> {
     try {
@@ -149,7 +162,20 @@ export function createBillingService(deps: BillingServiceDeps) {
       deps.logger.error({ orderId: id }, 'Pix pago que não bate com nenhuma conta ou preço');
       return;
     }
-    const result = await deps.repo.applyPix(match[1]!.toLowerCase(), order.id, plan, deps.clock());
+    const mp = client();
+    // Sob a trava da conta: um cartão assinado depois de gerar este Pix é cancelado no Mercado Pago antes de o Pix
+    // tomar o lugar dele (CodeRabbit PR #49). Se o cancelamento falhar, nada muda e o aviso volta (500); o pagamento
+    // não se perde, porque a order continua paga e o reenvio a aplica.
+    const result =
+      (await deps.repo.withAccount(match[1]!.toLowerCase(), async (ops) => {
+        const sub = await ops.read();
+        if (sub && cardAgreement(sub)) {
+          await cancelForWebhook(mp, sub.providerRef);
+          await ops.markCanceled(sub.providerRef, deps.clock());
+          deps.logger.info({ orderId: id, preapprovalId: sub.providerRef }, 'cartão cancelado para o Pix pago tomar o lugar');
+        }
+        return ops.applyPix(order.id, plan, deps.clock());
+      })) ?? 'gone';
     if (result === 'gone') deps.logger.error({ orderId: id }, 'Pix pago de uma conta apagada: estornar pelo painel do Mercado Pago');
     // Outro aviso da mesma order (outro evento ou outro x-request-id) chega aqui com o Pix já aplicado.
     else if (result === 'duplicate') deps.logger.info({ type: 'order', resourceId: id }, 'Aviso repetido ignorado');
