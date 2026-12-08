@@ -136,7 +136,9 @@ export function createBillingService(deps: BillingServiceDeps) {
     }
     const result = await deps.repo.applyPix(match[1]!.toLowerCase(), order.id, plan, deps.clock());
     if (result === 'gone') deps.logger.error({ orderId: id }, 'Pix pago de uma conta apagada: estornar pelo painel do Mercado Pago');
-    else deps.logger.info({ orderId: id, result }, 'Pix anual aplicado');
+    // Outro aviso da mesma order (outro evento ou outro x-request-id) chega aqui com o Pix já aplicado.
+    else if (result === 'duplicate') deps.logger.info({ type: 'order', resourceId: id }, 'Aviso repetido ignorado');
+    else deps.logger.info({ orderId: id }, 'Pix anual aplicado');
   }
 
   const HANDLERS: Record<string, (id: string) => Promise<void>> = {
@@ -160,7 +162,10 @@ export function createBillingService(deps: BillingServiceDeps) {
       const handler = type ? HANDLERS[type] : undefined;
       if (!type || !handler || !input.dataId || !SAFE_ID.test(input.dataId)) return 'ignored';
       const eventId = input.eventId && SAFE_ID.test(input.eventId) ? input.eventId : `${type}:${input.dataId}:${input.xRequestId ?? ''}`;
-      if (!(await deps.repo.beginEvent(eventId, type, input.dataId, now))) return 'duplicate';
+      if (!(await deps.repo.beginEvent(eventId, type, input.dataId, now))) {
+        deps.logger.info({ type, resourceId: input.dataId }, 'Aviso repetido ignorado');
+        return 'duplicate';
+      }
       // Sem o callMp de propósito: a falha precisa virar 500, para o Mercado Pago reenviar, e não 422/503.
       await handler(input.dataId);
       await deps.repo.finishEvent(eventId, now);

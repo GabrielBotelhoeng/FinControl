@@ -1,7 +1,8 @@
 import request from 'supertest';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config/env';
 import { DAY_MS } from '../src/domain/plans';
+import { createLogger } from '../src/infra/logger';
 import { buildTestApp, FIXED_NOW } from './helpers/app';
 import { newUser } from './helpers/auth';
 import { resetDb, testDb } from './helpers/db';
@@ -14,14 +15,18 @@ type App = ReturnType<typeof buildTestApp>['app'];
 
 function setup() {
   const mp = fakeMercadoPago();
-  const { app } = buildTestApp({ config, mercadoPago: mp.client });
+  const logger = createLogger('silent');
+  const info = vi.spyOn(logger, 'info');
+  const { app } = buildTestApp({ config, mercadoPago: mp.client, logger });
   /** Um aviso como o Mercado Pago manda: data.id e type na query, assinado; o corpo só tem o id do evento. */
   const notify = (type: string, dataId: string, eventId: string, headers = signWebhook(dataId, { now: FIXED_NOW })) =>
     request(app)
       .post(`/api/v1/billing/webhook?data.id=${encodeURIComponent(dataId)}&type=${type}`)
       .set(headers)
       .send({ id: eventId, type, action: 'updated', data: { id: dataId } });
-  return { app, mp, notify };
+  /** Mensagens de info do log, na ordem. */
+  const infos = () => info.mock.calls.map((c) => ({ fields: c[0] as unknown, msg: c[1] as unknown }));
+  return { app, mp, notify, infos };
 }
 
 async function subscribed(app: App, email: string) {
@@ -150,6 +155,21 @@ describe('Pix anual pelo aviso da order (critério 2, Review Focus 2)', () => {
     await notify('order', orderId, 'ev10').expect(200);
     await notify('order', orderId, 'ev11', signWebhook(orderId, { now: FIXED_NOW, requestId: 'outro' })).expect(200);
     expect(await row(user.id)).toMatchObject(after);
+  });
+
+  it('aviso repetido do Pix loga "Aviso repetido ignorado", não "Pix anual aplicado" (QA, obs. c)', async () => {
+    const { app, mp, notify, infos } = setup();
+    const { orderId } = await pixUser(app, 'pixlog@fincontrol.dev');
+    mp.orders.get(orderId)!.status = 'processed';
+    await notify('order', orderId, 'ev20').expect(200);
+    await notify('order', orderId, 'ev20').expect(200);
+    await notify('order', orderId, 'ev21', signWebhook(orderId, { now: FIXED_NOW, requestId: 'outro' })).expect(200);
+    const pix = infos().filter((l) => l.msg === 'Pix anual aplicado' || l.msg === 'Aviso repetido ignorado');
+    expect(pix).toEqual([
+      { fields: { orderId }, msg: 'Pix anual aplicado' },
+      { fields: { type: 'order', resourceId: orderId }, msg: 'Aviso repetido ignorado' },
+      { fields: { type: 'order', resourceId: orderId }, msg: 'Aviso repetido ignorado' },
+    ]);
   });
 
   it('duas orders pagas somam dois anos', async () => {
