@@ -80,7 +80,7 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
   it('lê a cobrança da assinatura', async () => {
     const f = fakeFetch(200, { id: 77, preapproval_id: 'pre_1', status: 'processed', payment: { id: 555, status: 'approved' } });
     expect(await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getAuthorizedPayment('77')).toEqual({
-      id: '77', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved',
+      id: '77', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved', amountCents: null,
     });
     expect(f.calls[0]!.url).toBe('https://api.mercadopago.com/authorized_payments/77');
   });
