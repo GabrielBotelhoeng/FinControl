@@ -259,12 +259,12 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
   });
 
-  it('DELETE que herda a marca de uma exclusão anterior e falha no Auth: a marca fica para a rotina terminar (CodeRabbit PR #49, 3ª rodada)', async () => {
+  it('DELETE que herda a marca de uma exclusão anterior e recebe recusa clara do Auth: 503 e a marca fica para a rotina terminar (CodeRabbit PR #49, 3ª rodada)', async () => {
     const id = await account({ status: 'courtesy' });
     // A exclusão anterior apagou o Auth, parou nos dados e soltou a posse (espera zero).
     await testDb.deletedUser.create({ data: { id, claimId: crypto.randomUUID(), claimedUntil: null, attempts: 1, lastAttemptAt: ago(0) } });
     const authAdmin = fakeAuthAdmin();
-    authAdmin.failNext = true;
+    authAdmin.refuseNext = true;
     const profile = createProfileService({
       repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
     });
@@ -293,7 +293,7 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     const profile = createProfileService({
       repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
     });
-    await expect(profile.deleteAccount(id)).rejects.toMatchObject({ status: 503 });
+    expect(await profile.deleteAccount(id)).toBe('pending');
     expect(await testDb.deletedUser.findUnique({ where: { id } })).toMatchObject({ claimedUntil: null });
     const cron = routineWith();
     expect(await cron.service.runDaily()).toMatchObject({ deleted: 1 });

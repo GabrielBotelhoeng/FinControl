@@ -10,6 +10,9 @@ import type { Provisioner } from './provisioning';
 /** A rotina diária roda uma vez por dia: quem falhou espera quase um dia, e a rodada seguinte tenta outras antes. */
 const RETRY_AFTER_MINUTES = 20 * 60;
 
+/** Resposta do DELETE /me quando a exclusão ficou para a rotina terminar (202). */
+export const PENDING_DELETION = 'Recebemos o seu pedido. A exclusão da conta está em andamento e será concluída automaticamente.';
+
 type ProfileRecord = { id: string; name: string; isDemo: boolean; theme: ThemePreference; notificationPrefs: unknown };
 
 const toDTO = (p: ProfileRecord, email: string | null): ProfileDTO => ({
@@ -41,7 +44,7 @@ export function createProfileService(deps: {
      * apagado e a pessoa recebe 503 para tentar de novo. Se D falha, a marca fica e a rotina diária termina a exclusão
      * (`pendingDeletions`), seja qual for o status da conta, inclusive cortesia.
      */
-    async deleteAccount(userId: string, { remember = true }: { remember?: boolean } = {}): Promise<void> {
+    async deleteAccount(userId: string, { remember = true }: { remember?: boolean } = {}): Promise<'deleted' | 'pending'> {
       const claim = await deps.repo.claimDeletion(userId, async () => true);
       if (!claim) throw new ConflictError('A exclusão da sua conta já está em andamento. Aguarde alguns minutos.');
       const { claimId } = claim;
@@ -59,10 +62,15 @@ export function createProfileService(deps: {
       } catch (err) {
         // Só uma recusa clara do Auth garante que o login ficou: aí a marca nova é desfeita. Timeout, rede ou 5xx podem
         // ter apagado o login; a marca fica, sem dono, e a rotina retoma (404 do Auth = já apagado; CodeRabbit PR #49).
-        if (err instanceof AuthRefusedError) await giveBack();
-        else await deps.repo.dropClaim(userId, claimId, 0);
         deps.logger?.error({ userId, err: err instanceof Error ? err.message : String(err) }, 'exclusão da conta parada: falha no Supabase Auth');
-        throw new ServiceUnavailableError('Não foi possível excluir a conta agora e nada foi apagado. Tente de novo em alguns minutos.');
+        if (err instanceof AuthRefusedError) {
+          await giveBack();
+          throw new ServiceUnavailableError('Não foi possível excluir a conta agora e nada foi apagado. Tente de novo em alguns minutos.');
+        }
+        // Resultado desconhecido: o pedido foi aceito e a rotina termina; a pessoa não pode ouvir "nada foi apagado"
+        // (CodeRabbit PR #49, 5ª rodada). A rota responde 202 com `PENDING_DELETION`.
+        await deps.repo.dropClaim(userId, claimId, 0);
+        return 'pending';
       }
       try {
         await deps.repo.delete(userId, remember);
@@ -72,6 +80,7 @@ export function createProfileService(deps: {
         throw err;
       }
       deps.provisioner.forget(userId);
+      return 'deleted';
     },
     /**
      * Exclusão sem ninguém olhando (rotina diária das assinaturas, sub-projeto 24), em três passos (CodeRabbit PR #48):

@@ -120,6 +120,20 @@ describe('provisionamento e /me', () => {
     expect(await testDb.transaction.count({ where: { userId: user.id } })).toBe(0);
   });
 
+  it('Auth com resultado desconhecido: 202 "exclusão em andamento", a marca fica e nada diz que foi tudo apagado (CodeRabbit PR #49, 5ª rodada)', async () => {
+    const user = await newUser();
+    await request(app).get('/api/v1/me').set(user.auth);
+    authAdmin.failNext = true;
+    const res = await request(app).delete('/api/v1/me').set(user.auth);
+    expect(res.status).toBe(202);
+    expect(res.body).toEqual({
+      status: 'pending',
+      detail: 'Recebemos o seu pedido. A exclusão da conta está em andamento e será concluída automaticamente.',
+    });
+    expect(await testDb.deletedUser.count({ where: { id: user.id } })).toBe(1);
+    expect((await request(app).get('/api/v1/me').set(user.auth)).status).toBe(401);
+  });
+
   it('depois de excluir a conta, o token antigo não recria o perfil (auditoria final, LGPD)', async () => {
     const user = await newUser();
     await request(app).get('/api/v1/me').set(user.auth);

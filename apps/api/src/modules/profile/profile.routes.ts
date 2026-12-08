@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { authOf } from '../../http/auth';
 import { parse } from '../../http/validate';
 import type { DataExporter } from './data-export';
-import type { ProfileService } from './profile.service';
+import { PENDING_DELETION, type ProfileService } from './profile.service';
 
 export function profileRouter(service: ProfileService, dataExport: DataExporter, clock: () => Date): Router {
   const r = Router();
@@ -14,7 +14,10 @@ export function profileRouter(service: ProfileService, dataExport: DataExporter,
     res.json(await service.update(authOf(res), parse(updateProfileSchema, req.body)));
   });
   r.delete('/', async (_req, res) => {
-    await service.deleteAccount(authOf(res).userId);
+    if ((await service.deleteAccount(authOf(res).userId)) === 'pending') {
+      res.status(202).json({ status: 'pending', detail: PENDING_DELETION });
+      return;
+    }
     res.status(204).end();
   });
   r.get('/export', async (_req, res) => {
