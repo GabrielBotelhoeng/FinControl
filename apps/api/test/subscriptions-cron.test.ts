@@ -252,4 +252,26 @@ describe('rotina diária, sub-projeto 25', () => {
     await run(on.app).expect(200);
     expect(await testDb.subscription.findUnique({ where: { userId: live } })).toMatchObject({ status: 'expired', expiredAt: FIXED_NOW });
   });
+
+  it('renovação que trava a linha antes da expiração: a expiração relê a própria linha e não derruba a renovada (CodeRabbit PR #49)', async () => {
+    const id = await account({ status: 'active', plan: 'pro', billingCycle: 'monthly', currentPeriodEnd: ago(1), paymentMethod: 'pix', providerRef: 'ORD1' });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => { locked = r; });
+    const renewal = testDb.$transaction(async (tx) => {
+      await tx.subscription.update({ where: { userId: id }, data: { currentPeriodEnd: ahead(365) } });
+      locked();
+      await gate;
+    }, { timeout: 20_000 });
+    await holding;
+    // O Prisma só dispara a consulta no `then`: o Promise.resolve a manda já, enquanto a renovação segura a linha.
+    const expiring = Promise.resolve(createSubscriptionsRepository(testDb).expireDue(FIXED_NOW));
+    // A expiração já leu a linha antiga e espera a trava da renovação.
+    await new Promise((r) => setTimeout(r, 500));
+    release();
+    await renewal;
+    expect(await expiring).toEqual([]);
+    expect(await testDb.subscription.findUnique({ where: { userId: id } })).toMatchObject({ status: 'active', plan: 'pro', currentPeriodEnd: ahead(365) });
+  });
 });

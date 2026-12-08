@@ -102,21 +102,21 @@ export function createSubscriptionsRepository(db: Db) {
     /**
      * Teste ou período pago que acabou vira `expired`, com o momento em que o acesso acabou (a carência conta daí).
      * Assinatura do cartão em vigor: só depois da tolerância de cobrança (sub-projeto 25), como no `effectivePlan`.
+     * O status e o fim são conferidos na própria linha (sem CTE): se uma renovação segura a linha, o Postgres relê a
+     * versão nova depois da trava e a conta renovada não expira (CodeRabbit PR #49).
      */
     expireDue(now: Date): Promise<{ userId: string; expiredAt: Date }[]> {
       return db.$queryRaw<{ userId: string; expiredAt: Date }[]>`
-        WITH due AS (
-          SELECT "user_id",
-                 CASE WHEN "status" = 'trial' THEN "trial_ends_at" ELSE "current_period_end" END
-                   + CASE WHEN "payment_method" = 'card' AND "provider_ref" IS NOT NULL AND "canceled_at" IS NULL
-                          THEN make_interval(days => ${BILLING_GRACE_DAYS}::int) ELSE interval '0' END AS "ends_at"
-          FROM "subscriptions"
-          WHERE ("status" = 'trial' AND "trial_ends_at" IS NOT NULL) OR ("status" = 'active' AND "current_period_end" IS NOT NULL)
-        )
         UPDATE "subscriptions" s
-        SET "status" = 'expired', "expired_at" = due."ends_at", "plan" = NULL, "billing_cycle" = NULL, "updated_at" = now()
-        FROM due
-        WHERE s."user_id" = due."user_id" AND due."ends_at" <= ${now}
+        SET "status" = 'expired',
+            "expired_at" = CASE WHEN s."status" = 'trial' THEN s."trial_ends_at" ELSE s."current_period_end" END
+              + CASE WHEN s."payment_method" = 'card' AND s."provider_ref" IS NOT NULL AND s."canceled_at" IS NULL
+                     THEN make_interval(days => ${BILLING_GRACE_DAYS}::int) ELSE interval '0' END,
+            "plan" = NULL, "billing_cycle" = NULL, "updated_at" = now()
+        WHERE ((s."status" = 'trial' AND s."trial_ends_at" IS NOT NULL) OR (s."status" = 'active' AND s."current_period_end" IS NOT NULL))
+          AND CASE WHEN s."status" = 'trial' THEN s."trial_ends_at" ELSE s."current_period_end" END
+              + CASE WHEN s."payment_method" = 'card' AND s."provider_ref" IS NOT NULL AND s."canceled_at" IS NULL
+                     THEN make_interval(days => ${BILLING_GRACE_DAYS}::int) ELSE interval '0' END <= ${now}
         RETURNING s."user_id"::text AS "userId", s."expired_at" AS "expiredAt"`;
     },
     /** Manda a conta para o fim da fila da rotina depois de uma falha (CodeRabbit PR #48). */
