@@ -50,10 +50,19 @@ export function usePix() {
   return useMutation({ mutationFn: (plan: PaidPlan) => api.post<PixChargeDTO>('/billing/pix', { plan }) });
 }
 
-/** Sub-projeto 26 (U2): QR do Pix da diferença do upgrade Essencial anual → Pro anual. */
+/**
+ * Sub-projeto 26 (U2): QR do Pix da diferença do upgrade Essencial anual → Pro anual. Se o pagamento anterior já tinha
+ * sido pago e o aviso não chegou, a API aplica o Pro na hora e responde `{ status: 'approved' }`, sem QR.
+ */
 export function useUpgradePix() {
   const api = useApi();
-  return useMutation({ mutationFn: (_: void) => api.post<PixChargeDTO>('/billing/upgrade', { method: 'pix' }) });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (_: void) => api.post<PixChargeDTO | CardUpgradeDTO>('/billing/upgrade', { method: 'pix' }),
+    onSuccess: async (result) => {
+      if ('status' in result) await qc.invalidateQueries({ queryKey: SUBSCRIPTION_KEY });
+    },
+  });
 }
 
 /** Sub-projeto 26 (U2): a diferença no cartão, pagamento avulso. `approved` já é Pro; `pending` vira Pro com o aviso. */

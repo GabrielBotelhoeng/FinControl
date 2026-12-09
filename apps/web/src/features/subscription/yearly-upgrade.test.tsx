@@ -181,6 +181,16 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
     }
   });
 
+  it('Pix: se o pagamento anterior já tinha sido pago, a API aplica o Pro e responde approved, sem QR; a tela termina (Backend 024a06d)', async () => {
+    const onDone = vi.fn();
+    const upgrade = vi.fn(() => ({ status: 'approved' }));
+    renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY, 'POST /billing/upgrade': upgrade }) });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Pix' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Gerar QR code do Pix' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('img', { name: 'QR code do Pix' })).not.toBeInTheDocument();
+  });
+
   it('Pix: gera o QR da diferença e termina quando a conta vira Pro', async () => {
     const onDone = vi.fn();
     let approved = false;

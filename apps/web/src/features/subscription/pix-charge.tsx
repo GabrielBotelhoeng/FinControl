@@ -1,4 +1,4 @@
-import type { PaidPlan, PixChargeDTO, SubscriptionDTO } from '@fincontrol/shared';
+import type { CardUpgradeDTO, PaidPlan, PixChargeDTO, SubscriptionDTO } from '@fincontrol/shared';
 import type { UseMutationResult } from '@tanstack/react-query';
 import { Copy } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -15,7 +15,8 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 
 type PixFlowProps<T> = {
   intro: ReactNode;
-  request: UseMutationResult<PixChargeDTO, Error, T>;
+  /** No upgrade, a API pode responder `{ status: 'approved' }` em vez do QR: o Pro já foi aplicado. */
+  request: UseMutationResult<PixChargeDTO | CardUpgradeDTO, Error, T>;
   input: T;
   /** Quando o pagamento deste QR já foi aplicado, lido no resumo perguntado a cada 5 s. */
   isPaid: (sub: SubscriptionDTO, charge: PixChargeDTO) => boolean;
@@ -48,6 +49,11 @@ function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid }: PixF
   const generate = () =>
     request.mutate(input, {
       onSuccess: (c) => {
+        if ('status' in c) {
+          toast.success(paidMessage);
+          onPaid();
+          return;
+        }
         setExpired(false);
         setCharge(c);
       },
