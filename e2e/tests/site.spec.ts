@@ -64,22 +64,24 @@ test('com sessão, a / continua sendo o painel', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Seu dinheiro, sob controle.' })).toHaveCount(0);
 });
 
-test('a chave dos planos troca o preço do Completo', async ({ page }) => {
+test('a chave dos planos troca o preço do Pro (preços da fonte única, sub-projeto 26)', async ({ page }) => {
   await openSite(page, '/#planos');
-  const price = page.getByTestId('preco-complete');
+  const price = page.getByTestId('preco-pro');
   await expect(price).toContainText('por mês');
-  await expect(price).toContainText('9,90');
+  await expect(price).toContainText('19,99');
   await page.getByRole('radiogroup', { name: 'Forma de pagamento' }).getByRole('radio', { name: /Anual/ }).click();
   await expect(price).toContainText('por ano');
-  await expect(price).toContainText('99,00');
-  await expect(page.getByText('Preços de lançamento, provisórios')).toBeVisible();
+  await expect(price).toContainText('199,90');
+  await expect(page.getByText('Preços de lançamento, provisórios')).toHaveCount(0);
+  // Até o lançamento (BILLING_LIVE falso), o site continua avisando que hoje tudo é grátis.
+  await expect(page.getByText('Hoje todos os recursos estão liberados de graça.', { exact: true })).toBeVisible();
 });
 
 test('os botões escuros sobre o limão têm texto visível (QA E-001)', async ({ page }) => {
   await openSite(page, '/');
   await scrollThrough(page);
   const buttons = [
-    page.getByRole('button', { name: 'Experimentar o Completo' }),
+    page.getByRole('button', { name: 'Experimentar o Pro' }),
     page.getByRole('region', { name: /Comece agora/ }).getByRole('button', { name: 'Experimentar sem cadastro' }),
   ];
   for (const button of buttons) {
