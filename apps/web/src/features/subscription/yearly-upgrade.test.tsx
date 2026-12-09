@@ -53,7 +53,7 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
 
   it('cartão aprovado: manda o pagamento avulso com o payment_method_id e termina', async () => {
     const onDone = vi.fn();
-    const upgrade = vi.fn(() => ({ status: 'approved' }));
+    const upgrade = vi.fn(() => ({ status: 'approved', attemptId: 'K1' }));
     renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY, 'POST /billing/upgrade': upgrade }) });
     await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
@@ -252,7 +252,7 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
 
   it('Pix: se o pagamento anterior já tinha sido pago, a API aplica o Pro e responde approved, sem QR; a tela termina (Backend 024a06d)', async () => {
     const onDone = vi.fn();
-    const upgrade = vi.fn(() => ({ status: 'approved' }));
+    const upgrade = vi.fn(() => ({ status: 'approved', attemptId: 'K1' }));
     renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY, 'POST /billing/upgrade': upgrade }) });
     await userEvent.click(await screen.findByRole('tab', { name: 'Pix' }));
     await userEvent.click(screen.getByRole('button', { name: 'Gerar QR code do Pix' }));
