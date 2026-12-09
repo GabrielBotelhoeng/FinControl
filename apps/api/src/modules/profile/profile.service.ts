@@ -68,8 +68,11 @@ export function createProfileService(deps: {
           throw new ServiceUnavailableError('Não foi possível excluir a conta agora e nada foi apagado. Tente de novo em alguns minutos.');
         }
         // Resultado desconhecido: o pedido foi aceito e a rotina termina; a pessoa não pode ouvir "nada foi apagado"
-        // (CodeRabbit PR #49, 5ª rodada). A rota responde 202 com `PENDING_DELETION`.
-        await deps.repo.dropClaim(userId, claimId, 0);
+        // (CodeRabbit PR #49, 5ª rodada). A rota responde 202 com `PENDING_DELETION`. Soltar a posse é melhor esforço:
+        // se falhar, a marca fica e a posse vence em minutos, e a rotina retoma do mesmo jeito (6ª rodada).
+        await deps.repo.dropClaim(userId, claimId, 0).catch((dropErr: unknown) =>
+          deps.logger?.error({ userId, err: dropErr instanceof Error ? dropErr.message : String(dropErr) }, 'falha ao soltar a posse da exclusão'),
+        );
         return 'pending';
       }
       try {
@@ -78,7 +81,9 @@ export function createProfileService(deps: {
         // Passou do Auth: a marca fica e a rotina diária termina, já na próxima rodada (sem espera). Para a pessoa, o
         // pedido está aceito e em andamento (202), não um erro (CodeRabbit PR #49).
         deps.logger?.error({ userId, err: err instanceof Error ? err.message : String(err) }, 'exclusão da conta parada nos dados depois do Auth');
-        await deps.repo.dropClaim(userId, claimId, 0).catch(() => undefined);
+        await deps.repo.dropClaim(userId, claimId, 0).catch((dropErr: unknown) =>
+          deps.logger?.error({ userId, err: dropErr instanceof Error ? dropErr.message : String(dropErr) }, 'falha ao soltar a posse da exclusão'),
+        );
         return 'pending';
       }
       deps.provisioner.forget(userId);

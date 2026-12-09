@@ -301,6 +301,19 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     expect(await testDb.profile.findUnique({ where: { id } })).toBeNull();
   });
 
+  it('Auth com resultado desconhecido e o dropClaim falhando: continua "em andamento" e a marca fica (CodeRabbit PR #49, 6ª rodada)', async () => {
+    const id = await account({ status: 'courtesy' });
+    const authAdmin = fakeAuthAdmin();
+    authAdmin.failNext = true;
+    const real = createProfileRepository(testDb);
+    const repo = { ...real, dropClaim: async () => Promise.reject(new Error('banco caiu ao soltar a posse')) };
+    const profile = createProfileService({
+      repo, provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
+    });
+    expect(await profile.deleteAccount(id)).toBe('pending');
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).not.toBeNull();
+  });
+
   it('só o dono da tentativa desfaz a marca; posse vencida pode ser assumida (CodeRabbit PR #49)', async () => {
     const id = await account({ status: 'courtesy' });
     const repo = createProfileRepository(testDb);
