@@ -1,19 +1,15 @@
 import { z } from 'zod';
 import { todayInSaoPaulo, type DateOnly } from '../dates';
+import { PLAN_PRICES_CENTS, type BillingCycle, type PaidPlan } from '../prices';
 
 /** Sub-projetos 24 e 25: assinatura e plano efetivo. `incomplete` = conta nova esperando o cartão ou o Pix (M5). */
 export type SubscriptionStatus = 'incomplete' | 'trial' | 'active' | 'expired' | 'courtesy';
-export type PaidPlan = 'essential' | 'pro';
 /** O que a conta usa agora: o plano, ou `blocked` (sem plano, P4). */
 export type EffectivePlan = PaidPlan | 'blocked';
-export type BillingCycle = 'monthly' | 'yearly';
 export type PaymentMethod = 'card' | 'pix';
 
-/** P1: preços em centavos. Fonte única para a web e a API. */
-export const PLAN_PRICES_CENTS: Record<PaidPlan, Record<BillingCycle, number>> = {
-  essential: { monthly: 1099, yearly: 10990 },
-  pro: { monthly: 1999, yearly: 19990 },
-};
+// Preços e os dois tipos moram em `prices.ts` (sem zod, para o site; sub-projeto 26) e continuam saindo daqui.
+export { PLAN_PRICES_CENTS, type BillingCycle, type PaidPlan } from '../prices';
 
 export const CYCLE_MONTHS: Record<BillingCycle, 1 | 12> = { monthly: 1, yearly: 12 };
 
