@@ -180,4 +180,56 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     expect(mp.preapprovals.get('pre_1')).toMatchObject({ amountCents: 19990, frequencyMonths: 12 });
     expect(await row(user.id)).toMatchObject({ plan: 'pro', currentPeriodEnd: END, paymentMethod: 'card', providerRef: 'pre_1' });
   });
+
+  it('B) Pix em aberto: pedir de novo devolve a MESMA order, sem criar outra; cartão no meio dá 409', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'mesmopix@fincontrol.dev', 'pix');
+    const first = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body;
+    const second = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body;
+    expect(second).toEqual(first);
+    expect(mp.calls.filter((c) => c.op === 'createPixOrder')).toHaveLength(1);
+    const res = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(409);
+    expect(res.body).toMatchObject({ code: 'upgrade_in_progress', detail: 'Já existe um pagamento da diferença em andamento.' });
+    expect(mp.calls.filter((c) => c.op === 'createPayment')).toHaveLength(0);
+  });
+
+  it('B) Pix vencido (30 min) ou não mais pendente: gera uma order nova', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'pixvencido@fincontrol.dev', 'pix');
+    const first = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
+    await testDb.billingEvent.update({ where: { id: `upgrade-open:${user.id}` }, data: { receivedAt: new Date(FIXED_NOW.getTime() - 31 * 60_000) } });
+    const second = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
+    expect(second).not.toBe(first);
+    mp.orders.get(second)!.status = 'expired';
+    const third = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
+    expect(third).not.toBe(second);
+  });
+
+  it('B) cartão pendente: outro pedido (cartão ou Pix) dá 409, até o pagamento sair do pendente', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'cartaoaberto@fincontrol.dev', 'card');
+    mp.nextPayment('in_process');
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202);
+    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(409)).body.code).toBe('upgrade_in_progress');
+    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(409)).body.code).toBe('upgrade_in_progress');
+    expect(mp.calls.filter((c) => c.op === 'createPayment')).toHaveLength(1);
+    const paymentId = [...mp.payments.keys()][0]!;
+    mp.payments.get(paymentId)!.status = 'rejected';
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200);
+  });
+
+  it('C) cartão aprovado que não pode virar Pro: 409 claro com o código upgrade_held, e fica registrado', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'cartaoheld@fincontrol.dev', 'card');
+    const realCreate = mp.client.createPayment;
+    mp.client.createPayment = async (input) => ({ ...(await realCreate(input)), amountCents: 100 });
+    const res = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(409);
+    expect(res.body).toMatchObject({
+      code: 'upgrade_held',
+      detail: 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.',
+    });
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+    const paymentId = [...mp.payments.keys()][0]!;
+    expect(await testDb.billingEvent.findUnique({ where: { id: `upgrade-held:${paymentId}` } })).not.toBeNull();
+  });
 });

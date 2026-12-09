@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { CYCLE_MONTHS, PLAN_PRICES_CENTS, planFromPrice, type BillingCycle, type CardInput, type ChangePlanInput, type PaidPlan, type CardUpgradeDTO, type PixChargeDTO, type PixInput, type SubscribeInput, type UpgradeInput } from '@fincontrol/shared';
+import { CYCLE_MONTHS, PLAN_PRICES_CENTS, planFromPrice, type BillingCycle, type CardInput, type ChangePlanInput, type PaidPlan, type CardUpgradeDTO, type PixChargeDTO, type PixInput, type SubscribeInput, type UpgradeInput, UPGRADE_HELD, UPGRADE_IN_PROGRESS } from '@fincontrol/shared';
 import { addMonthsUtc, trialEndFrom, yearlyUpgradeOffer, type SubscriptionState } from '../../domain/plans';
 import { ConflictError, ForbiddenError, ServiceUnavailableError, UnauthorizedError, UnprocessableError } from '../../http/errors';
 import type { Logger } from '../../infra/logger';
@@ -129,6 +129,32 @@ export function createBillingService(deps: BillingServiceDeps) {
   /** Sub-projeto 26: a diferença do upgrade, no Pix (order) ou no cartão avulso (payment). */
   const UPGRADE_REF = /^upg_([0-9a-f-]{36})$/i;
   const UPGRADE_UNAVAILABLE = 'O upgrade com desconto não está disponível para a sua assinatura agora.';
+  const UPGRADE_BUSY = 'Já existe um pagamento da diferença em andamento.';
+  const UPGRADE_HELD_MESSAGE = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
+  /** Pagamento avulso no cartão que ainda pode virar aprovado (ou aprovado esperando o aviso aplicar). */
+  const CARD_OPEN = new Set(['pending', 'in_process', 'authorized', 'approved']);
+
+  /**
+   * Sub-projeto 26 (QA, item B): um pagamento da diferença em aberto não deixa nascer outro. Pix ainda válido (30 min e
+   * pendente no Mercado Pago): o mesmo QR volta para quem pede Pix. Cartão pendente (ou aprovado esperando o aviso), ou
+   * Pix em aberto com pedido de cartão: 409. Já tratado, vencido, recusado ou cancelado: segue para um pagamento novo.
+   */
+  async function openUpgradeCharge(ops: AccountOps, mp: MercadoPagoClient, method: 'pix' | 'card'): Promise<PixChargeDTO | null> {
+    const open = await ops.openUpgrade();
+    if (!open || (await ops.upgradeHandled(open.resourceId))) return null;
+    const busy = () => new ConflictError(UPGRADE_BUSY, { code: UPGRADE_IN_PROGRESS });
+    if (open.kind === 'card') {
+      const payment = await callMp(() => mp.getPayment(open.resourceId), UNAVAILABLE);
+      if (CARD_OPEN.has(payment.status)) throw busy();
+      return null;
+    }
+    const expiresAt = open.createdAt.getTime() + PIX_MINUTES * 60_000;
+    if (expiresAt <= deps.clock().getTime()) return null;
+    const order = await callMp(() => mp.getOrder(open.resourceId), UNAVAILABLE);
+    if (order.status !== 'action_required' || !order.qrCode || !order.qrCodeBase64) return null;
+    if (method === 'card') throw busy();
+    return { orderId: order.id, qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt: new Date(expiresAt).toISOString() };
+  }
 
   /**
    * U3: aplica a diferença paga, sob a trava da conta e uma vez por pagamento. Confere de novo, na hora, se o upgrade
@@ -406,9 +432,11 @@ export function createBillingService(deps: BillingServiceDeps) {
       const mp = payingClient();
       const email = payerEmail(claims);
       const ref = `upg_${claims.userId}`;
-      return locked(claims, async (ops) => {
+      const out = await locked(claims, async (ops) => {
         const offer = yearlyUpgradeOffer(await ops.read(), deps.clock());
         if (!offer) throw new ConflictError(UPGRADE_UNAVAILABLE);
+        const reused = await openUpgradeCharge(ops, mp, input.method);
+        if (reused) return { kind: 'pix' as const, charge: reused };
         if (input.method === 'pix') {
           const order = await callMp(
             () =>
@@ -422,6 +450,7 @@ export function createBillingService(deps: BillingServiceDeps) {
             deps.logger.error({ orderId: order.id }, 'order do Pix sem QR code');
             throw new ServiceUnavailableError(UNAVAILABLE);
           }
+          await ops.setOpenUpgrade('pix', order.id, deps.clock());
           deps.logger.info({ userId: claims.userId, orderId: order.id, amountCents: offer.amountCents }, 'Pix da diferença do upgrade gerado');
           const expiresAt = new Date(deps.clock().getTime() + PIX_MINUTES * 60_000).toISOString();
           return { kind: 'pix' as const, charge: { orderId: order.id, qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt } };
@@ -435,11 +464,15 @@ export function createBillingService(deps: BillingServiceDeps) {
           REFUSED,
         );
         if (payment.status === 'rejected' || payment.status === 'cancelled') throw new UnprocessableError(REFUSED);
+        await ops.setOpenUpgrade('card', payment.id, deps.clock());
         if (payment.status !== 'approved') return { kind: 'card' as const, result: { status: 'pending' as const } };
         try {
           const result = await applyUpgrade(ops, mp, payment.id, payment.amountCents);
           logUpgrade(result, 'payment', payment.id);
-          return { kind: 'card' as const, result: { status: result === 'held' ? ('pending' as const) : ('approved' as const) } };
+          // Item C do QA: aprovado e não aplicado é um erro claro, não "pendente" (o registro fica, por isso o 409 sai
+          // depois do commit).
+          if (result === 'held') return { kind: 'held' as const };
+          return { kind: 'card' as const, result: { status: 'approved' as const } };
         } catch (err) {
           // Pago, mas o reajuste da assinatura falhou: nada mudou aqui, e o aviso do pagamento aplica depois.
           deps.logger.error(
@@ -449,6 +482,8 @@ export function createBillingService(deps: BillingServiceDeps) {
           return { kind: 'card' as const, result: { status: 'pending' as const } };
         }
       });
+      if (out.kind === 'held') throw new ConflictError(UPGRADE_HELD_MESSAGE, { code: UPGRADE_HELD });
+      return out;
     },
 
     async change(claims: AuthClaims, input: ChangePlanInput): Promise<void> {

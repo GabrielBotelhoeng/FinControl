@@ -41,8 +41,9 @@ export class NotFoundError extends AppError {
 }
 
 export class ConflictError extends AppError {
-  constructor(detail: string) {
-    super(409, 'Conflito', detail);
+  /** `extensions` leva um `code` para a web reconhecer o caso (ex.: os 409 do upgrade, sub-projeto 26). */
+  constructor(detail: string, extensions?: Record<string, unknown>) {
+    super(409, 'Conflito', detail, undefined, extensions);
   }
 }
 

@@ -41,6 +41,9 @@ export type AccountOps = {
    * `billing_events` (`pix-held:<order>`) para estorno ou acerto manual, sem se perder (CodeRabbit PR #49).
    */
   holdPix(orderId: string, now: Date): Promise<void>;
+  /** Sub-projeto 26: o pagamento da diferença em aberto (o último criado), para não cobrar duas vezes. */
+  openUpgrade(): Promise<{ kind: 'pix' | 'card'; resourceId: string; createdAt: Date } | null>;
+  setOpenUpgrade(kind: 'pix' | 'card', resourceId: string, now: Date): Promise<void>;
   /** Sub-projeto 26: esta diferença de upgrade (order ou pagamento) já foi tratada? */
   upgradeHandled(resourceId: string): Promise<boolean>;
   /** Diferença paga que não pode virar Pro agora (não oferecido mais, ou valor menor): registrada para acerto manual. */
@@ -130,6 +133,15 @@ export function createBillingRepository(db: Db) {
                 },
               });
               return 'applied';
+            },
+            openUpgrade: async () => {
+              const open = await tx.billingEvent.findUnique({ where: { id: `upgrade-open:${userId}` }, select: { type: true, resourceId: true, receivedAt: true } });
+              if (!open) return null;
+              return { kind: open.type === 'upgrade_open_card' ? 'card' : 'pix', resourceId: open.resourceId, createdAt: open.receivedAt };
+            },
+            setOpenUpgrade: async (kind, resourceId, now) => {
+              const data = { type: `upgrade_open_${kind}`, resourceId, receivedAt: now, processedAt: null };
+              await tx.billingEvent.upsert({ where: { id: `upgrade-open:${userId}` }, create: { id: `upgrade-open:${userId}`, ...data }, update: data });
             },
             upgradeHandled: async (resourceId) =>
               (await tx.billingEvent.count({ where: { id: { in: [`upgrade-applied:${resourceId}`, `upgrade-held:${resourceId}`] } } })) > 0,

@@ -131,6 +131,11 @@ export type CardUpgradeDTO = { status: 'approved' | 'pending' };
 /** Cotação do upgrade no resumo (U8): não nula só quando o upgrade imediato é oferecido. */
 export type YearlyUpgradeDTO = { amountCents: number; daysLeft: number; periodEnd: string };
 
+/** Sub-projeto 26: `code` dos 409 do upgrade. Já há um pagamento da diferença em aberto. */
+export const UPGRADE_IN_PROGRESS = 'upgrade_in_progress';
+/** Sub-projeto 26: o cartão foi aprovado, mas o Pro não pôde ser aplicado; o acerto é manual. */
+export const UPGRADE_HELD = 'upgrade_held';
+
 /** `code` dos 402 da API. */
 export const PLAN_REQUIRED = 'plan_required';
 export const SUBSCRIPTION_EXPIRED = 'subscription_expired';
