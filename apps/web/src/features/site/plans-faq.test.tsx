@@ -1,49 +1,71 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { formatBRL } from '../../lib/format';
 import { fakeApi, fakeGateway } from '../../test/fakes';
+import { renderApp } from '../../test/render';
+import { APP_PLANS } from '../subscription/app-plans';
+import { SiteDemoProvider } from './demo-context';
 import { FAQ } from './faq-data';
-import { PLANS } from './pricing';
+import { Pricing } from './plans';
+import { BILLING_LIVE } from './pricing';
 import { renderSitePage } from './render-site';
 
-const complete = PLANS.find((p) => p.id === 'complete')!;
 const renderSite = (opts: Parameters<typeof renderSitePage>[0] = {}) => renderSitePage({ gateway: fakeGateway(null).gateway, ...opts });
 
 /** Compara textos de dinheiro ignorando o tipo de espaço (o formatador usa espaço não separável). */
 const norm = (text: string | null | undefined) => (text ?? '').replace(/\s/g, ' ');
+const price = (id: string) => norm(screen.getByTestId(`preco-${id}`).textContent);
 
-describe('planos', () => {
-  it('mostra os preços de pricing.ts, o selo de provisório e o aviso de que hoje tudo é grátis', async () => {
+describe('planos (sub-projeto 26: preços da fonte única)', () => {
+  it('Essencial e Pro com os preços de PLAN_PRICES_CENTS e as listas do app, sem o selo de provisório', async () => {
     await renderSite();
-    expect(screen.getByText('Preços de lançamento, provisórios')).toBeInTheDocument();
-    expect(screen.getByText('Hoje todos os recursos estão liberados de graça.')).toBeInTheDocument();
-    const card = screen.getByRole('article', { name: complete.name });
-    expect(norm(within(card).getByTestId('preco-complete').textContent)).toContain(norm(formatBRL(complete.monthlyCents)));
-    for (const f of complete.features) expect(within(card).getByText(f)).toBeInTheDocument();
+    expect(screen.queryByText('Preços de lançamento, provisórios')).not.toBeInTheDocument();
+    expect(price('essential')).toContain('R$ 10,99');
+    expect(price('pro')).toContain('R$ 19,99');
+    const pro = screen.getByRole('article', { name: 'Pro' });
+    for (const f of APP_PLANS.find((p) => p.id === 'pro')!.features) expect(within(pro).getByText(f)).toBeInTheDocument();
+    expect(screen.queryByRole('article', { name: 'Completo' })).not.toBeInTheDocument();
   });
 
-  it('a chave troca mensal ↔ anual, pelo clique e pelas setas do teclado', async () => {
+  it('com a cobrança ainda desligada (BILLING_LIVE falso), avisa que hoje tudo é grátis', async () => {
+    expect(BILLING_LIVE).toBe(false);
+    await renderSite();
+    expect(screen.getByText('Hoje todos os recursos estão liberados de graça.')).toBeInTheDocument();
+  });
+
+  it('com a cobrança ligada (BILLING_LIVE verdadeiro), o aviso de grátis some', () => {
+    renderApp(
+      <SiteDemoProvider>
+        <Pricing live />
+      </SiteDemoProvider>,
+    );
+    expect(screen.queryByText('Hoje todos os recursos estão liberados de graça.')).not.toBeInTheDocument();
+    expect(price('pro')).toContain('R$ 19,99');
+  });
+
+  it('a chave troca mensal ↔ anual (anual = pague 10, leve 12), pelo clique e pelas setas do teclado', async () => {
     await renderSite();
     const group = screen.getByRole('radiogroup', { name: 'Forma de pagamento' });
-    const price = () => screen.getByTestId('preco-complete').textContent ?? '';
-    expect(price()).toMatch(/por mês/);
+    expect(price('pro')).toMatch(/por mês/);
 
     await userEvent.click(within(group).getByRole('radio', { name: /Anual/ }));
     expect(within(group).getByRole('radio', { name: /Anual/ })).toHaveAttribute('aria-checked', 'true');
-    expect(price()).toMatch(/por ano/);
-    expect(norm(price())).toContain(norm(formatBRL(complete.yearlyCents)));
+    expect(within(group).getByRole('radio', { name: /Anual/ })).toHaveTextContent('2 meses grátis');
+    expect(price('essential')).toContain('R$ 109,90');
+    expect(price('pro')).toContain('R$ 199,90');
+    expect(price('pro')).toMatch(/por ano/);
+    expect(price('pro')).toContain('R$ 16,66 por mês');
 
     await userEvent.keyboard('{ArrowLeft}');
     expect(within(group).getByRole('radio', { name: 'Mensal' })).toHaveAttribute('aria-checked', 'true');
-    expect(price()).toMatch(/por mês/);
+    expect(price('pro')).toMatch(/por mês/);
   });
 
   it('os botões dos planos abrem a demo', async () => {
     const { gateway } = fakeGateway(null);
     const api = fakeApi({ 'POST /demo/seed': { seeded: true } });
     await renderSite({ gateway, api });
-    await userEvent.click(screen.getByRole('button', { name: 'Experimentar o Completo' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Experimentar o Pro' }));
     expect(gateway.signInAnonymously).toHaveBeenCalledTimes(1);
     expect(api.post).toHaveBeenCalledWith('/demo/seed', undefined);
   });

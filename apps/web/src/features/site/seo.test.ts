@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FAQ } from './faq-data';
-import { PLANS } from './pricing';
+import { BILLING_LIVE, siteOffers } from './pricing';
 import { PUBLIC_HEAD } from '../../lib/public-head';
 import { SITE_TITLE } from './site-page';
 
@@ -37,21 +37,27 @@ describe('SEO do index.html (sub-projeto 17, S11)', () => {
     }
   });
 
-  it('o JSON-LD é válido, só com a oferta grátis (os preços pagos são provisórios, sub-projeto 18, E8) e as mesmas perguntas do site', () => {
+  it('o JSON-LD é válido, com as ofertas de BILLING_LIVE (grátis até o lançamento, sub-projeto 26) e as mesmas perguntas do site', () => {
     const blocks = [...doc.querySelectorAll('script[type="application/ld+json"]')];
     expect(blocks).toHaveLength(1);
     const nodes = JSON.parse(blocks[0]!.textContent ?? '') as LdNode[];
 
+    // O index.html é estático: ao virar BILLING_LIVE, este teste obriga a trocar as ofertas lá também.
     const app = nodes.find((n) => n['@type'] === 'SoftwareApplication')!;
-    expect(app.offers!.length).toBeGreaterThan(0);
-    for (const o of app.offers!) {
-      expect(Number(o.price)).toBe(0);
-      expect(o.priceCurrency).toBe('BRL');
-    }
-    expect(PLANS.some((p) => p.monthlyCents === 0)).toBe(true);
+    expect(app.offers!.map(({ name, price, priceCurrency }) => ({ name, price, priceCurrency }))).toEqual(siteOffers(BILLING_LIVE));
 
     const faq = nodes.find((n) => n['@type'] === 'FAQPage')!;
     expect(faq.mainEntity!.map((q) => [q.name, q.acceptedAnswer.text])).toEqual(FAQ.map((f) => [f.question, f.answer]));
+  });
+
+  it('ofertas do JSON-LD nos dois estados: desligada, só a grátis; ligada, Essencial e Pro com os preços da fonte única', () => {
+    expect(siteOffers(false)).toEqual([{ name: 'Grátis', price: '0.00', priceCurrency: 'BRL' }]);
+    expect(siteOffers(true)).toEqual([
+      { name: 'Essencial mensal', price: '10.99', priceCurrency: 'BRL' },
+      { name: 'Essencial anual', price: '109.90', priceCurrency: 'BRL' },
+      { name: 'Pro mensal', price: '19.99', priceCurrency: 'BRL' },
+      { name: 'Pro anual', price: '199.90', priceCurrency: 'BRL' },
+    ]);
   });
 
   it('robots.txt aponta o sitemap, e o sitemap lista só as páginas públicas (sem a /entrar)', () => {
