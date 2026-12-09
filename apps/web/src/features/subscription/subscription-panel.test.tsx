@@ -1,7 +1,7 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../../app/app-shell';
 import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
 import { renderApp } from '../../test/render';
@@ -56,6 +56,31 @@ describe('Perfil → Assinatura (sub-projeto 25, M8)', () => {
     renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': ACTIVE }) });
     expect(await screen.findByText('Pro mensal')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Mudar para o Pro por/ })).not.toBeInTheDocument();
+  });
+
+  describe('a data da próxima cobrança leva o ano quando precisa (QA SP26, mesma regra do E-008)', () => {
+    const at = (iso: string) => vi.useFakeTimers({ toFake: ['Date'], now: new Date(iso) });
+    afterEach(() => vi.useRealTimers());
+
+    it('no anual, sempre com o ano', async () => {
+      at('2026-12-09T12:00:00.000Z');
+      const yearly = { ...ACTIVE, billingCycle: 'yearly' as const, billing: { ...BILLING, currentPeriodEnd: '2027-06-08T15:00:00.000Z' } };
+      renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': yearly }) });
+      expect(await screen.findByText('Próxima cobrança em 08/06/2027.')).toBeInTheDocument();
+    });
+
+    it('no mensal, com o ano quando a data cai no ano seguinte', async () => {
+      at('2026-12-20T12:00:00.000Z');
+      const monthly = { ...ACTIVE, billing: { ...BILLING, currentPeriodEnd: '2027-01-10T15:00:00.000Z' } };
+      renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': monthly }) });
+      expect(await screen.findByText('Próxima cobrança em 10/01/2027.')).toBeInTheDocument();
+    });
+
+    it('no mensal, no mesmo ano, só o dia e o mês', async () => {
+      at('2026-12-01T12:00:00.000Z');
+      renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': ACTIVE }) });
+      expect(await screen.findByText('Próxima cobrança em 11/12.')).toBeInTheDocument();
+    });
   });
 
   it('mostra plano, próxima cobrança e o final do cartão', async () => {

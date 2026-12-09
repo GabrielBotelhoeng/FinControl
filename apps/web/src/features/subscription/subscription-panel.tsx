@@ -16,6 +16,15 @@ import { upgradeButtonLabel, upgradeExplanation, YearlyUpgrade } from './yearly-
 const PLAN = { essential: 'Essencial', pro: 'Pro' } as const;
 const CYCLE = { monthly: 'mensal', yearly: 'anual' } as const;
 
+/**
+ * Fim do período no Perfil: com o ano no anual ou quando a data cai em outro ano ("08/06" sozinho, num plano anual,
+ * parece este ano; mesma regra do E-008 no Pix). No mensal do mesmo ano, só o dia e o mês.
+ */
+function periodDate(iso: string, yearly: boolean): string {
+  const day = todayInSaoPaulo(new Date(iso));
+  return yearly || day.slice(0, 4) !== todayInSaoPaulo().slice(0, 4) ? formatDate(day) : formatDayMonth(iso);
+}
+
 function title(sub: SubscriptionDTO): string {
   const paid = sub.billing?.paidPlan;
   if (sub.status === 'courtesy') return 'Pro de cortesia';
@@ -35,7 +44,7 @@ export function SubscriptionPanel() {
   const b = sub.billing;
   // No teste ainda não há período pago: o acesso vai até o fim do teste (E-009).
   const accessEndIso = b.currentPeriodEnd ?? (sub.status === 'trial' ? sub.trialEndsAt : null);
-  const end = accessEndIso ? formatDayMonth(accessEndIso) : null;
+  const end = accessEndIso ? periodDate(accessEndIso, sub.billingCycle === 'yearly') : null;
   const card = b.paymentMethod === 'card';
   const live = card && !b.canceledAt && (sub.status === 'trial' || sub.status === 'active');
 
