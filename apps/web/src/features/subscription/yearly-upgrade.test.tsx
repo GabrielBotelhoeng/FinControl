@@ -2,6 +2,7 @@ import type { SubscriptionDTO, YearlyUpgradeDTO } from '@fincontrol/shared';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../lib/api-client';
 import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
 import { renderApp } from '../../test/render';
 import { YearlyUpgrade } from './yearly-upgrade';
@@ -56,6 +57,33 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
     await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(JSON.stringify(upgrade.mock.calls[0])).toContain('{"method":"card","cardToken":"tok_up","paymentMethodId":"visa","cardLast4":"4242"}');
+  });
+
+  it('cartão aprovado mas o Pro não aplicado (409 upgrade_held): mostra o aviso da API no lugar do formulário e não espera o Pro', async () => {
+    const onDone = vi.fn();
+    const detail = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
+    const upgrade = vi.fn(() => {
+      throw new ApiError(409, 'Conflito', detail, [], 'upgrade_held');
+    });
+    renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY, 'POST /billing/upgrade': upgrade }) });
+    await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+    // Sem o formulário, para ninguém pagar a diferença de novo.
+    expect(screen.queryByRole('button', { name: 'Pagar com o cartão de teste' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Pix' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Pagamento em análise/)).not.toBeInTheDocument();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('já há um pagamento da diferença em andamento (409 upgrade_in_progress): mostra o aviso e tira o formulário', async () => {
+    const detail = 'Já existe um pagamento da diferença em andamento.';
+    const upgrade = vi.fn(() => {
+      throw new ApiError(409, 'Conflito', detail, [], 'upgrade_in_progress');
+    });
+    renderApp(<YearlyUpgrade quote={QUOTE} onDone={vi.fn()} />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY, 'POST /billing/upgrade': upgrade }) });
+    await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+    expect(screen.queryByRole('button', { name: 'Pagar com o cartão de teste' })).not.toBeInTheDocument();
   });
 
   it('cartão em análise (202): espera o aviso e termina quando a conta vira Pro', async () => {

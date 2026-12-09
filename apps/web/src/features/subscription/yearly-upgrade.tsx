@@ -1,6 +1,7 @@
-import { todayInSaoPaulo, type YearlyUpgradeDTO } from '@fincontrol/shared';
+import { todayInSaoPaulo, UPGRADE_HELD, UPGRADE_IN_PROGRESS, type YearlyUpgradeDTO } from '@fincontrol/shared';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { ApiError } from '../../lib/api-client';
 import { formatBRL, formatDate } from '../../lib/format';
 import { ensureMercadoPago } from '../../lib/mercadopago';
 import { useSubscription } from './api';
@@ -26,6 +27,7 @@ export const upgradeButtonLabel = (quote: YearlyUpgradeDTO) => `Mudar para o Pro
 export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDone: () => void }) {
   const [method, setMethod] = useState<Method>('card');
   const [waiting, setWaiting] = useState(false);
+  const [held, setHeld] = useState<string | null>(null);
   const card = useUpgradeCard();
   const sub = useSubscription({ refetchInterval: waiting ? 5_000 : false });
   const available = sub.data?.billing?.available === true && ensureMercadoPago();
@@ -42,7 +44,11 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
   return (
     <div className="grid gap-4">
       <p className="text-sm">{upgradeExplanation(quote)}</p>
-      {!available ? (
+      {held ? (
+        <p role="alert" className="rounded-[var(--radius-control)] bg-banana-soft px-4 py-3 text-sm font-semibold">
+          {held}
+        </p>
+      ) : !available ? (
         <p role="status" className="rounded-[var(--radius-control)] bg-banana-soft px-4 py-3 text-sm font-semibold">
           O pagamento está indisponível agora. Tente de novo em alguns minutos.
         </p>
@@ -70,7 +76,18 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
             <CardForm
               amountCents={quote.amountCents}
               onToken={async (cardToken, last4, paymentMethodId) => {
-                const result = await card.mutateAsync({ method: 'card', cardToken, paymentMethodId, ...(last4 ? { cardLast4: last4 } : {}) });
+                let result;
+                try {
+                  result = await card.mutateAsync({ method: 'card', cardToken, paymentMethodId, ...(last4 ? { cardLast4: last4 } : {}) });
+                } catch (err) {
+                  // Pago mas não aplicado, ou outro pagamento da diferença em andamento: o formulário sai, para ninguém
+                  // pagar de novo, e fica o aviso da API. Os outros erros voltam ao formulário (ex.: cartão recusado).
+                  if (err instanceof ApiError && (err.code === UPGRADE_HELD || err.code === UPGRADE_IN_PROGRESS)) {
+                    setHeld(err.message);
+                    return;
+                  }
+                  throw err;
+                }
                 if (result.status === 'pending') {
                   setWaiting(true);
                   return;
