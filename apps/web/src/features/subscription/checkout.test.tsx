@@ -74,6 +74,23 @@ const ESSENTIAL_YEARLY: SubscriptionDTO = {
 };
 
 describe('Escolha seu plano (sub-projeto 25)', () => {
+  it('o seletor começa no ciclo atual da pessoa quando o resumo chega, e não desfaz a escolha dela depois', async () => {
+    let calls = 0;
+    const getSub = vi.fn(() => {
+      calls += 1;
+      return ESSENTIAL_YEARLY;
+    });
+    const { queryClient } = renderApp(<PlansPage />, { api: fakeApi({ 'GET /me/subscription': getSub }) });
+    const yearly = () => screen.getByRole('radio', { name: 'Anual' });
+    await waitFor(() => expect(yearly()).toHaveAttribute('aria-checked', 'true'));
+    expect(screen.getByRole('button', { name: /Mudar para o Pro por/ })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Mensal' }));
+    await queryClient.refetchQueries();
+    await waitFor(() => expect(calls).toBeGreaterThan(1));
+    expect(screen.getByRole('radio', { name: 'Mensal' })).toHaveAttribute('aria-checked', 'true');
+  });
+
   it('Essencial anual: o Pro anual oferece pagar só a diferença, com a conta explicada (sub-projeto 26, U8)', async () => {
     renderApp(<PlansPage />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY }) });
     await userEvent.click(await screen.findByRole('radio', { name: 'Anual' }));
@@ -88,6 +105,9 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     const success = vi.spyOn(toast, 'success');
     const change = vi.fn(() => ({ ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, pendingPlan: 'pro' as const, pendingCycle: 'monthly' as const } }));
     renderApp(<PlansPage />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY, 'POST /billing/change': change }) });
+    // O seletor abre no ciclo atual (Anual); o Pro mensal é escolhido trocando para Mensal.
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Anual' })).toHaveAttribute('aria-checked', 'true'));
+    await userEvent.click(screen.getByRole('radio', { name: 'Mensal' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Mudar para o Pro' }));
     await waitFor(() => expect(success).toHaveBeenCalledWith('Pronto: a mudança entra na próxima renovação.'));
     success.mockRestore();

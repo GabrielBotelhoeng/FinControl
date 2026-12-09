@@ -23,7 +23,10 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
   const { signOut } = useAuth();
   const navigate = useNavigate();
   const change = useChangePlan();
-  const [cycle, setCycle] = useState<BillingCycle>(data?.billingCycle ?? 'monthly');
+  // Só a escolha da pessoa vira estado; antes dela, vale o ciclo do resumo. Assim o seletor abre no ciclo atual assim
+  // que o resumo chega (sem efeito trocando depois) e nunca desfaz um clique quando o resumo é buscado de novo.
+  const [picked, setPicked] = useState<BillingCycle | null>(null);
+  const cycle: BillingCycle = picked ?? data?.billingCycle ?? 'monthly';
   const [chosen, setChosen] = useState<PaidPlan | null>(null);
   const billing = data?.billing;
   const switching = billing?.paymentMethod === 'card' && !billing.canceledAt && (data?.status === 'trial' || data?.status === 'active');
@@ -81,7 +84,7 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
           Você está no teste do Pro: {data.trialDaysLeft === 1 ? 'falta 1 dia' : `faltam ${data.trialDaysLeft} dias`}.
         </p>
       )}
-      <CycleSwitch value={cycle} onChange={setCycle} />
+      <CycleSwitch value={cycle} onChange={setPicked} />
       <ul className="grid gap-4 md:grid-cols-2">
         {APP_PLANS.map((plan) => (
           <li
