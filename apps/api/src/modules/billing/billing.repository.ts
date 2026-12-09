@@ -41,6 +41,12 @@ export type AccountOps = {
    * `billing_events` (`pix-held:<order>`) para estorno ou acerto manual, sem se perder (CodeRabbit PR #49).
    */
   holdPix(orderId: string, now: Date): Promise<void>;
+  /** Sub-projeto 26: esta diferença de upgrade (order ou pagamento) já foi tratada? */
+  upgradeHandled(resourceId: string): Promise<boolean>;
+  /** Diferença paga que não pode virar Pro agora (não oferecido mais, ou valor menor): registrada para acerto manual. */
+  holdUpgrade(resourceId: string, now: Date): Promise<void>;
+  /** U3: Pro na hora, o vencimento não muda, e a troca agendada sai. Uma vez por pagamento. */
+  applyUpgrade(resourceId: string, now: Date): Promise<'applied' | 'duplicate'>;
   /** Pix anual pago (M4): +12 meses a partir do fim do período em vigor (ou de agora), uma vez por order. */
   applyPix(orderId: string, plan: PaidPlan, now: Date): Promise<'applied' | 'duplicate' | 'gone'>;
 };
@@ -122,6 +128,26 @@ export function createBillingRepository(db: Db) {
                     ? { plan: data.charged.plan, billingCycle: data.charged.cycle, pendingPlan: null, pendingCycle: null, pendingFrom: null }
                     : {}),
                 },
+              });
+              return 'applied';
+            },
+            upgradeHandled: async (resourceId) =>
+              (await tx.billingEvent.count({ where: { id: { in: [`upgrade-applied:${resourceId}`, `upgrade-held:${resourceId}`] } } })) > 0,
+            holdUpgrade: async (resourceId, now) => {
+              await tx.billingEvent.createMany({
+                data: [{ id: `upgrade-held:${resourceId}`, type: 'upgrade_held', resourceId, receivedAt: now, processedAt: now }],
+                skipDuplicates: true,
+              });
+            },
+            applyUpgrade: async (resourceId, now) => {
+              const first = await tx.billingEvent.createMany({
+                data: [{ id: `upgrade-applied:${resourceId}`, type: 'upgrade_applied', resourceId, receivedAt: now, processedAt: now }],
+                skipDuplicates: true,
+              });
+              if (first.count === 0) return 'duplicate';
+              await tx.subscription.update({
+                where: { userId },
+                data: { plan: 'pro', billingCycle: 'yearly', pendingPlan: null, pendingCycle: null, pendingFrom: null },
               });
               return 'applied';
             },

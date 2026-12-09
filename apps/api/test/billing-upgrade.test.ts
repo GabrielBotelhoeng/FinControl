@@ -1,0 +1,173 @@
+import { yearlyUpgradeQuote } from '@fincontrol/shared';
+import request from 'supertest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config/env';
+import { DAY_MS } from '../src/domain/plans';
+import { MercadoPagoError } from '../src/infra/mercadopago-client';
+import { buildTestApp, FIXED_NOW } from './helpers/app';
+import { newUser } from './helpers/auth';
+import { resetDb, testDb } from './helpers/db';
+import { fakeMercadoPago, signWebhook, WEBHOOK_SECRET } from './helpers/fakes';
+
+const config = { ...loadConfig(), BILLING_ENFORCED: true, MP_ACCESS_TOKEN: 'APP_USR-teste', MP_WEBHOOK_SECRET: WEBHOOK_SECRET };
+const row = (userId: string) => testDb.subscription.findUnique({ where: { userId } });
+const END = new Date(FIXED_NOW.getTime() + 182 * DAY_MS);
+const QUOTE = yearlyUpgradeQuote(END, FIXED_NOW)!.amountCents;
+const card = { method: 'card', cardToken: 'tok_upgrade', paymentMethodId: 'visa', cardLast4: '4242' };
+
+function setup(overrides: Partial<typeof config> = {}) {
+  const mp = fakeMercadoPago();
+  const { app } = buildTestApp({ config: { ...config, ...overrides }, mercadoPago: mp.client });
+  const notify = (type: string, dataId: string, eventId: string, requestId?: string) =>
+    request(app)
+      .post(`/api/v1/billing/webhook?data.id=${encodeURIComponent(dataId)}&type=${type}`)
+      .set(signWebhook(dataId, { now: FIXED_NOW, ...(requestId ? { requestId } : {}) }))
+      .send({ id: eventId, type, data: { id: dataId } });
+  return { app, mp, notify };
+}
+
+/** Essencial anual ativo, no Pix ou no cartão (com a assinatura criada no Mercado Pago falso). */
+async function essentialYearly(app: ReturnType<typeof setup>['app'], email: string, method: 'pix' | 'card') {
+  const user = await newUser({ email });
+  await request(app).get('/api/v1/me').set(user.auth).expect(200);
+  if (method === 'card') {
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send({ plan: 'essential', cycle: 'yearly', cardToken: 'tok', cardLast4: '4242' }).expect(200);
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'active', trialEndsAt: null, currentPeriodEnd: END } });
+  } else {
+    await testDb.subscription.update({
+      where: { userId: user.id },
+      data: { status: 'active', plan: 'essential', billingCycle: 'yearly', currentPeriodEnd: END, paymentMethod: 'pix', provider: 'mercadopago', providerRef: 'ORD_old' },
+    });
+  }
+  return user;
+}
+
+describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (sub-projeto 26)', () => {
+  beforeEach(resetDb);
+
+  it('o resumo traz a cotação, igual à do shared', async () => {
+    const { app } = setup();
+    const user = await essentialYearly(app, 'cota@fincontrol.dev', 'pix');
+    const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
+    expect(res.body.billing.yearlyUpgrade).toEqual({ amountCents: QUOTE, daysLeft: 182, periodEnd: END.toISOString() });
+  });
+
+  it('Pix: QR da diferença; nada muda até pagar; pago -> Pro na hora com o mesmo vencimento; aviso repetido não aplica de novo', async () => {
+    const { app, mp, notify } = setup();
+    const user = await essentialYearly(app, 'upgpix@fincontrol.dev', 'pix');
+    const res = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200);
+    expect(res.body).toMatchObject({ orderId: expect.any(String), qrCode: expect.any(String), qrCodeBase64: expect.any(String) });
+    const orderId = res.body.orderId as string;
+    expect(mp.orders.get(orderId)).toMatchObject({ totalCents: QUOTE, externalReference: `upg_${user.id}` });
+    await notify('order', orderId, 'ev1').expect(200);
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+    mp.orders.get(orderId)!.status = 'processed';
+    await notify('order', orderId, 'ev2').expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'pro', billingCycle: 'yearly', currentPeriodEnd: END, paymentMethod: 'pix', providerRef: 'ORD_old' });
+    await testDb.subscription.update({ where: { userId: user.id }, data: { plan: 'essential' } });
+    await notify('order', orderId, 'ev3', 'outro').expect(200);
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+  });
+
+  it('cartão aprovado: a assinatura vai para R$ 199,90 anual ANTES do Pro; vencimento igual; o aviso depois não repete', async () => {
+    const { app, mp, notify } = setup();
+    const user = await essentialYearly(app, 'upgcard@fincontrol.dev', 'card');
+    const res = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200);
+    expect(res.body).toEqual({ status: 'approved' });
+    expect(mp.calls.slice(-2).map((c) => c.op)).toEqual(['createPayment', 'updatePreapproval']);
+    expect(mp.calls.at(-1)).toMatchObject({ args: ['pre_1', { amountCents: 19990, frequencyMonths: 12 }] });
+    expect(mp.calls.at(-2)).toMatchObject({
+      args: [expect.objectContaining({ amountCents: QUOTE, cardToken: 'tok_upgrade', paymentMethodId: 'visa', externalReference: `upg_${user.id}` })],
+    });
+    expect(await row(user.id)).toMatchObject({ plan: 'pro', billingCycle: 'yearly', currentPeriodEnd: END, paymentMethod: 'card', providerRef: 'pre_1', cardLast4: '4242' });
+    const paymentId = [...mp.payments.keys()][0]!;
+    const before = mp.calls.length;
+    await notify('payment', paymentId, 'ev4').expect(200);
+    expect(mp.calls.slice(before).map((c) => c.op)).toEqual(['getPayment']);
+  });
+
+  it('cartão recusado: 422 e continua Essencial, sem mexer na assinatura', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'upgrecusa@fincontrol.dev', 'card');
+    mp.nextPayment('rejected');
+    const res = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(422);
+    expect(res.body.detail).toBe('Cartão recusado. Confira os dados ou use outro cartão.');
+    expect(mp.calls.filter((c) => c.op === 'updatePreapproval')).toHaveLength(0);
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+  });
+
+  it('cartão pendente: 202; vira Pro só com o aviso do pagamento aprovado', async () => {
+    const { app, mp, notify } = setup();
+    const user = await essentialYearly(app, 'upgpend@fincontrol.dev', 'card');
+    mp.nextPayment('in_process');
+    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202)).body).toEqual({ status: 'pending' });
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+    const paymentId = [...mp.payments.keys()][0]!;
+    await notify('payment', paymentId, 'ev5').expect(200);
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+    mp.payments.get(paymentId)!.status = 'approved';
+    await notify('payment', paymentId, 'ev6').expect(200);
+    expect(await row(user.id)).toMatchObject({ plan: 'pro', currentPeriodEnd: END });
+    expect(mp.preapprovals.get('pre_1')).toMatchObject({ amountCents: 19990, frequencyMonths: 12 });
+  });
+
+  it('pago, mas o Mercado Pago falha ao reajustar a assinatura: nada muda e o aviso aplica depois', async () => {
+    const { app, mp, notify } = setup();
+    const user = await essentialYearly(app, 'upgfalha@fincontrol.dev', 'card');
+    const realUpdate = mp.client.updatePreapproval;
+    mp.client.updatePreapproval = async () => {
+      throw new MercadoPagoError(503, null);
+    };
+    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202)).body).toEqual({ status: 'pending' });
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+    const paymentId = [...mp.payments.keys()][0]!;
+    await notify('payment', paymentId, 'ev7').expect(500);
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+    mp.client.updatePreapproval = realUpdate;
+    await notify('payment', paymentId, 'ev7').expect(200);
+    expect(await row(user.id)).toMatchObject({ plan: 'pro', currentPeriodEnd: END });
+  });
+
+  it('valor pago menor que a diferença de agora: não aplica e fica registrado para acerto manual', async () => {
+    const { app, mp, notify } = setup();
+    const user = await essentialYearly(app, 'upgmenor@fincontrol.dev', 'pix');
+    const orderId = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
+    mp.orders.get(orderId)!.status = 'processed';
+    mp.orders.get(orderId)!.totalCents = 100;
+    await notify('order', orderId, 'ev8').expect(200);
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+    expect(await testDb.billingEvent.findUnique({ where: { id: `upgrade-held:${orderId}` } })).toMatchObject({ type: 'upgrade_held' });
+  });
+
+  it('não oferecido: trial, mensal, já Pro e menos de 1 dia -> 409 e sem cotação; cobrança desligada -> 503', async () => {
+    const { app } = setup();
+    const user = await essentialYearly(app, 'upgnao@fincontrol.dev', 'pix');
+    const cases = [
+      { status: 'trial' as const, trialEndsAt: END },
+      { billingCycle: 'monthly' as const },
+      { plan: 'pro' as const },
+      { currentPeriodEnd: new Date(FIXED_NOW.getTime() + 3 * 3600_000) },
+    ];
+    for (const data of cases) {
+      await testDb.subscription.update({
+        where: { userId: user.id },
+        data: { status: 'active', plan: 'essential', billingCycle: 'yearly', currentPeriodEnd: END, trialEndsAt: null, ...data },
+      });
+      await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(409);
+      expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.yearlyUpgrade).toBeNull();
+    }
+    const off = setup({ BILLING_ENFORCED: false });
+    const other = await essentialYearly(off.app, 'upgoff@fincontrol.dev', 'pix');
+    await request(off.app).post('/api/v1/billing/upgrade').set(other.auth).send({ method: 'pix' }).expect(503);
+  });
+
+  it('no Essencial anual do cartão, o change não dá o Pro de graça: Pro anual -> 409 (é pelo upgrade); Pro mensal -> agendado (U7)', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'upgchange@fincontrol.dev', 'card');
+    const before = mp.calls.length;
+    await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'pro', cycle: 'yearly' }).expect(409);
+    expect(mp.calls.length).toBe(before);
+    await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'pro', cycle: 'monthly' }).expect(200);
+    expect(await row(user.id)).toMatchObject({ plan: 'essential', billingCycle: 'yearly', pendingPlan: 'pro', pendingCycle: 'monthly' });
+  });
+});

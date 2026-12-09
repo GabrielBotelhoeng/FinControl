@@ -1,4 +1,4 @@
-import { cardSchema, changePlanSchema, pixSchema, subscribeSchema } from '@fincontrol/shared';
+import { cardSchema, changePlanSchema, pixSchema, subscribeSchema, upgradeSchema } from '@fincontrol/shared';
 import { Router, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { authOf, userIdOf } from '../../http/auth';
@@ -28,6 +28,12 @@ export function billingRouter(service: BillingService, subscriptions: Pick<Subsc
   });
   r.post('/pix', async (req, res) => {
     res.json(await service.pix(authOf(res), parse(pixSchema, req.body)));
+  });
+  // Sub-projeto 26: a diferença do upgrade Essencial anual -> Pro anual. Pix: o QR; cartão: 200 aplicado ou 202 pendente.
+  r.post('/upgrade', async (req, res) => {
+    const out = await service.upgrade(authOf(res), parse(upgradeSchema, req.body));
+    if (out.kind === 'pix') res.json(out.charge);
+    else res.status(out.result.status === 'approved' ? 200 : 202).json(out.result);
   });
   r.post('/change', async (req, res) => {
     await service.change(authOf(res), parse(changePlanSchema, req.body));

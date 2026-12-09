@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { CYCLE_MONTHS, PLAN_PRICES_CENTS, planFromPrice, type BillingCycle, type CardInput, type ChangePlanInput, type PaidPlan, type PixChargeDTO, type PixInput, type SubscribeInput } from '@fincontrol/shared';
-import { addMonthsUtc, trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import { CYCLE_MONTHS, PLAN_PRICES_CENTS, planFromPrice, type BillingCycle, type CardInput, type ChangePlanInput, type PaidPlan, type CardUpgradeDTO, type PixChargeDTO, type PixInput, type SubscribeInput, type UpgradeInput } from '@fincontrol/shared';
+import { addMonthsUtc, trialEndFrom, yearlyUpgradeOffer, type SubscriptionState } from '../../domain/plans';
 import { ConflictError, ForbiddenError, ServiceUnavailableError, UnauthorizedError, UnprocessableError } from '../../http/errors';
 import type { Logger } from '../../infra/logger';
 import { isCanceledStatus, MercadoPagoError, type MercadoPagoClient } from '../../infra/mercadopago-client';
@@ -126,6 +126,58 @@ export function createBillingService(deps: BillingServiceDeps) {
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const SAFE_ID = /^[\w-]{1,64}$/;
   const PIX_REF = /^pix_([0-9a-f-]{36})_(essential|pro)$/i;
+  /** Sub-projeto 26: a diferença do upgrade, no Pix (order) ou no cartão avulso (payment). */
+  const UPGRADE_REF = /^upg_([0-9a-f-]{36})$/i;
+  const UPGRADE_UNAVAILABLE = 'O upgrade com desconto não está disponível para a sua assinatura agora.';
+
+  /**
+   * U3: aplica a diferença paga, sob a trava da conta e uma vez por pagamento. Confere de novo, na hora, se o upgrade
+   * ainda vale e se o valor pago cobre a diferença de agora (que só diminui com o tempo); se não, registra para acerto
+   * manual. No cartão, a assinatura do Mercado Pago vai para R$ 199,90 anual ANTES do Pro; se isso falhar, o erro sobe
+   * e nada muda (o aviso volta e tenta de novo).
+   */
+  async function applyUpgrade(ops: AccountOps, mp: MercadoPagoClient, resourceId: string, paidCents: number | null): Promise<'applied' | 'duplicate' | 'held'> {
+    if (await ops.upgradeHandled(resourceId)) return 'duplicate';
+    const now = deps.clock();
+    const sub = await ops.read();
+    const offer = yearlyUpgradeOffer(sub, now);
+    if (!sub || !offer || paidCents === null || paidCents < offer.amountCents) {
+      await ops.holdUpgrade(resourceId, now);
+      return 'held';
+    }
+    if (cardAgreement(sub)) {
+      await mp.updatePreapproval(sub.providerRef, { amountCents: PLAN_PRICES_CENTS.pro.yearly, frequencyMonths: CYCLE_MONTHS.yearly });
+    }
+    return ops.applyUpgrade(resourceId, now);
+  }
+
+  function logUpgrade(result: 'applied' | 'duplicate' | 'held' | 'gone', type: string, resourceId: string): void {
+    if (result === 'applied') deps.logger.info({ type, resourceId }, 'upgrade para o Pro anual aplicado');
+    else if (result === 'duplicate') deps.logger.info({ type, resourceId }, 'Aviso repetido ignorado');
+    else deps.logger.error({ type, resourceId, result }, 'diferença do upgrade paga e não aplicada: estornar ou acertar à mão (billing_events upgrade-held)');
+  }
+
+  /** Aviso de um pagamento avulso (a diferença do upgrade no cartão). Outros pagamentos não são nossos. */
+  async function onPayment(id: string): Promise<void> {
+    const mp = client();
+    let payment;
+    try {
+      payment = await mp.getPayment(id);
+    } catch (err) {
+      // Pagamentos de outras integrações (ex.: os das orders) não existem nesta rota: nada a fazer.
+      if (err instanceof MercadoPagoError && err.status === 404) return;
+      throw err;
+    }
+    const match = UPGRADE_REF.exec(payment.externalReference ?? '');
+    if (!match) return;
+    if (payment.status !== 'approved') {
+      deps.logger.info({ paymentId: id, status: payment.status }, 'diferença do upgrade ainda não aprovada');
+      return;
+    }
+    const paid = payment;
+    const result = (await deps.repo.withAccount(match[1]!.toLowerCase(), (ops) => applyUpgrade(ops, mp, paid.id, paid.amountCents))) ?? 'gone';
+    logUpgrade(result, 'payment', id);
+  }
 
   async function onPreapproval(id: string): Promise<void> {
     const pre = await client().getPreapproval(id);
@@ -184,6 +236,13 @@ export function createBillingService(deps: BillingServiceDeps) {
       deps.logger.info({ orderId: id, status: order.status }, 'Pix ainda não pago');
       return;
     }
+    const upgrade = UPGRADE_REF.exec(order.externalReference ?? '');
+    if (upgrade) {
+      const mp = client();
+      const result = (await deps.repo.withAccount(upgrade[1]!.toLowerCase(), (ops) => applyUpgrade(ops, mp, order.id, order.totalCents))) ?? 'gone';
+      logUpgrade(result, 'order', id);
+      return;
+    }
     const match = PIX_REF.exec(order.externalReference ?? '');
     const plan = match?.[2]?.toLowerCase() as PaidPlan | undefined;
     if (!match || !plan || order.totalCents !== PLAN_PRICES_CENTS[plan].yearly) {
@@ -221,6 +280,7 @@ export function createBillingService(deps: BillingServiceDeps) {
     subscription_preapproval: onPreapproval,
     subscription_authorized_payment: onAuthorizedPayment,
     order: onOrder,
+    payment: onPayment,
   };
 
   return {
@@ -337,6 +397,60 @@ export function createBillingService(deps: BillingServiceDeps) {
      * frequência) da assinatura no Mercado Pago muda já, e por isso vale a partir da próxima cobrança. No teste, tudo
      * vale na hora.
      */
+    /**
+     * Sub-projeto 26 (U1, U2, U4, U9): inicia o upgrade Essencial anual -> Pro anual pagando só a diferença. Pix: devolve
+     * o QR da order (vale 30 min) e nada muda até o aviso. Cartão: pagamento avulso com o token do Brick; aprovado, aplica
+     * aqui mesmo, sob a trava; pendente (ou o Mercado Pago falhou ao reajustar a assinatura), o aviso aplica depois.
+     */
+    async upgrade(claims: AuthClaims, input: UpgradeInput): Promise<{ kind: 'pix'; charge: PixChargeDTO } | { kind: 'card'; result: CardUpgradeDTO }> {
+      const mp = payingClient();
+      const email = payerEmail(claims);
+      const ref = `upg_${claims.userId}`;
+      return locked(claims, async (ops) => {
+        const offer = yearlyUpgradeOffer(await ops.read(), deps.clock());
+        if (!offer) throw new ConflictError(UPGRADE_UNAVAILABLE);
+        if (input.method === 'pix') {
+          const order = await callMp(
+            () =>
+              mp.createPixOrder({
+                userId: claims.userId, plan: 'pro', payerEmail: email, idempotencyKey: randomUUID(), amountCents: offer.amountCents, externalReference: ref,
+                ...(deps.testPayerEmail ? { payerFirstName: 'APRO' } : {}),
+              }),
+            'Não foi possível gerar o Pix agora. Tente de novo em alguns minutos.',
+          );
+          if (!order.qrCode || !order.qrCodeBase64) {
+            deps.logger.error({ orderId: order.id }, 'order do Pix sem QR code');
+            throw new ServiceUnavailableError(UNAVAILABLE);
+          }
+          deps.logger.info({ userId: claims.userId, orderId: order.id, amountCents: offer.amountCents }, 'Pix da diferença do upgrade gerado');
+          const expiresAt = new Date(deps.clock().getTime() + PIX_MINUTES * 60_000).toISOString();
+          return { kind: 'pix' as const, charge: { orderId: order.id, qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt } };
+        }
+        const payment = await callMp(
+          () =>
+            mp.createPayment({
+              amountCents: offer.amountCents, cardToken: input.cardToken, paymentMethodId: input.paymentMethodId, payerEmail: email,
+              externalReference: ref, description: 'FinControl: upgrade para o Pro anual', idempotencyKey: randomUUID(),
+            }),
+          REFUSED,
+        );
+        if (payment.status === 'rejected' || payment.status === 'cancelled') throw new UnprocessableError(REFUSED);
+        if (payment.status !== 'approved') return { kind: 'card' as const, result: { status: 'pending' as const } };
+        try {
+          const result = await applyUpgrade(ops, mp, payment.id, payment.amountCents);
+          logUpgrade(result, 'payment', payment.id);
+          return { kind: 'card' as const, result: { status: result === 'held' ? ('pending' as const) : ('approved' as const) } };
+        } catch (err) {
+          // Pago, mas o reajuste da assinatura falhou: nada mudou aqui, e o aviso do pagamento aplica depois.
+          deps.logger.error(
+            { userId: claims.userId, paymentId: payment.id, err: err instanceof Error ? err.message : String(err) },
+            'upgrade pago e ainda não aplicado; o aviso tenta de novo',
+          );
+          return { kind: 'card' as const, result: { status: 'pending' as const } };
+        }
+      });
+    },
+
     async change(claims: AuthClaims, input: ChangePlanInput): Promise<void> {
       const mp = client();
       // Leitura → Mercado Pago → gravação sob a trava da conta: duas trocas seguidas não se cruzam (CodeRabbit PR #49).
@@ -346,6 +460,11 @@ export function createBillingService(deps: BillingServiceDeps) {
         const nowCycle: BillingCycle = sub.billingCycle ?? 'monthly';
         const target = { plan: sub.pendingPlan ?? nowPlan, cycle: sub.pendingCycle ?? nowCycle };
         if (target.plan === input.plan && target.cycle === input.cycle) return;
+        // Sub-projeto 26: no Essencial anual em vigor, o Pro anual na hora é pelo upgrade, pagando a diferença (U1);
+        // sem a oferta (menos de 1 dia), fica agendado para a renovação, como o Pro mensal (U7).
+        if (sub.status !== 'trial' && input.plan === 'pro' && input.cycle === 'yearly' && yearlyUpgradeOffer(sub, deps.clock())) {
+          throw new ConflictError('Para mudar para o Pro anual agora, pague só a diferença dos dias que faltam em "Mudar para o Pro".');
+        }
         await callMp(
           () => mp.updatePreapproval(sub.providerRef, { amountCents: PLAN_PRICES_CENTS[input.plan][input.cycle], frequencyMonths: CYCLE_MONTHS[input.cycle] }),
           'Não foi possível mudar o plano agora. Tente de novo em alguns minutos.',
@@ -354,7 +473,8 @@ export function createBillingService(deps: BillingServiceDeps) {
         if (sub.status === 'trial') {
           data = { plan: input.plan, cycle: input.cycle, pendingPlan: null, pendingCycle: null };
         } else {
-          const plan: PaidPlan = input.plan === 'pro' ? 'pro' : nowPlan;
+          // Pro na hora só no mensal (U6); no anual, o upgrade é pago à parte (U1) ou entra na renovação (U7).
+          const plan: PaidPlan = input.plan === 'pro' && nowCycle === 'monthly' ? 'pro' : nowPlan;
           data = { plan, cycle: nowCycle, pendingPlan: input.plan === plan ? null : input.plan, pendingCycle: input.cycle === nowCycle ? null : input.cycle };
         }
         if (!(await ops.applyChange(sub.providerRef, data))) throw new ConflictError('Sua assinatura mudou. Recarregue a página.');

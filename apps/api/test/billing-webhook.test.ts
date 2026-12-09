@@ -163,9 +163,9 @@ describe('webhook do Mercado Pago (sub-projeto 25, critério 3)', () => {
     expect(await row(user.id)).toMatchObject({ status: 'active' });
   });
 
-  it('tipos que não tratamos (payment) e ids estranhos: 200 sem chamar o Mercado Pago', async () => {
+  it('tipos que não tratamos (merchant_order) e ids estranhos: 200 sem chamar o Mercado Pago', async () => {
     const { mp, notify } = setup();
-    await notify('payment', '123', 'ev7').expect(200);
+    await notify('merchant_order', '123', 'ev7').expect(200);
     await notify('subscription_preapproval', '../x', 'ev8', signWebhook('../x', { now: FIXED_NOW })).expect(200);
     expect(mp.calls).toHaveLength(0);
   });
