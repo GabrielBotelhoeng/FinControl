@@ -58,7 +58,13 @@ export type BillingDTO = {
   upgradePayment: UpgradePaymentDTO | null;
 };
 
-export type UpgradePaymentDTO = { method: 'card' | 'pix'; status: 'pending' | 'rejected' | 'held'; detail: string | null };
+export type UpgradePaymentDTO = {
+  method: 'card' | 'pix';
+  status: 'pending' | 'rejected' | 'held';
+  detail: string | null;
+  /** Id estável da tentativa (o mesmo da resposta do POST /billing/upgrade): a chave no cartão, a order no Pix. */
+  attemptId: string;
+};
 
 export type SubscriptionDTO = {
   status: SubscriptionStatus;
@@ -134,7 +140,10 @@ export const upgradeSchema = z.discriminatedUnion('method', [
 export type UpgradeInput = z.infer<typeof upgradeSchema>;
 
 /** Resposta do upgrade no cartão: `approved` já virou Pro; `pending` vira com o aviso do Mercado Pago. */
-export type CardUpgradeDTO = { status: 'approved' | 'pending' };
+export type CardUpgradeDTO = { status: 'approved' | 'pending'; attemptId: string };
+
+/** Pix da diferença do upgrade: o QR e o id da tentativa (a própria order). */
+export type UpgradePixDTO = PixChargeDTO & { attemptId: string };
 
 /** Cotação do upgrade no resumo (U8): não nula só quando o upgrade imediato é oferecido. */
 export type YearlyUpgradeDTO = { amountCents: number; daysLeft: number; periodEnd: string };

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config/env';
 import { DAY_MS } from '../src/domain/plans';
 import { MercadoPagoError } from '../src/infra/mercadopago-client';
+import { createBillingRepository } from '../src/modules/billing/billing.repository';
 import { buildTestApp, FIXED_NOW } from './helpers/app';
 import { newUser } from './helpers/auth';
 import { resetDb, testDb } from './helpers/db';
@@ -73,11 +74,11 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     const { app, mp, notify } = setup();
     const user = await essentialYearly(app, 'upgcard@fincontrol.dev', 'card');
     const res = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200);
-    expect(res.body).toEqual({ status: 'approved' });
+    expect(res.body).toEqual({ status: 'approved', attemptId: expect.any(String) });
     expect(mp.calls.slice(-2).map((c) => c.op)).toEqual(['createPayment', 'updatePreapproval']);
     expect(mp.calls.at(-1)).toMatchObject({ args: ['pre_1', { amountCents: 19990, frequencyMonths: 12 }] });
     expect(mp.calls.at(-2)).toMatchObject({
-      args: [expect.objectContaining({ amountCents: QUOTE, cardToken: 'tok_upgrade', paymentMethodId: 'visa', externalReference: `upg_${user.id}` })],
+      args: [expect.objectContaining({ amountCents: QUOTE, cardToken: 'tok_upgrade', paymentMethodId: 'visa', externalReference: expect.stringMatching(new RegExp(`^upg_${user.id}_`)) })],
     });
     expect(await row(user.id)).toMatchObject({ plan: 'pro', billingCycle: 'yearly', currentPeriodEnd: END, paymentMethod: 'card', providerRef: 'pre_1', cardLast4: '4242' });
     const paymentId = [...mp.payments.keys()][0]!;
@@ -100,7 +101,7 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     const { app, mp, notify } = setup();
     const user = await essentialYearly(app, 'upgpend@fincontrol.dev', 'card');
     mp.nextPayment('in_process');
-    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202)).body).toEqual({ status: 'pending' });
+    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202)).body).toEqual({ status: 'pending', attemptId: expect.any(String) });
     expect(await row(user.id)).toMatchObject({ plan: 'essential' });
     const paymentId = [...mp.payments.keys()][0]!;
     await notify('payment', paymentId, 'ev5').expect(200);
@@ -118,7 +119,7 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     mp.client.updatePreapproval = async () => {
       throw new MercadoPagoError(503, null);
     };
-    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202)).body).toEqual({ status: 'pending' });
+    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202)).body).toEqual({ status: 'pending', attemptId: expect.any(String) });
     expect(await row(user.id)).toMatchObject({ plan: 'essential' });
     const paymentId = [...mp.payments.keys()][0]!;
     await notify('payment', paymentId, 'ev7').expect(500);
@@ -261,7 +262,7 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     }
     expect(mp.calls.filter((c) => c.op === 'createPayment' || c.op === 'createPixOrder')).toHaveLength(1);
     expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.upgradePayment).toEqual({
-      method: 'card', status: 'held', detail: 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.',
+      method: 'card', status: 'held', detail: 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.', attemptId: expect.any(String),
     });
   });
 
@@ -270,7 +271,7 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     const user = await essentialYearly(app, 'semaviso@fincontrol.dev', 'pix');
     const orderId = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
     mp.orders.get(orderId)!.status = 'processed';
-    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body).toEqual({ status: 'approved' });
+    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body).toEqual({ status: 'approved', attemptId: expect.any(String) });
     expect(mp.calls.filter((c) => c.op === 'createPixOrder')).toHaveLength(1);
     expect(await row(user.id)).toMatchObject({ plan: 'pro', currentPeriodEnd: END });
   });
@@ -281,7 +282,7 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     mp.nextPayment('in_process');
     await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202);
     mp.payments.get([...mp.payments.keys()][0]!)!.status = 'approved';
-    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200)).body).toEqual({ status: 'approved' });
+    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200)).body).toEqual({ status: 'approved', attemptId: expect.any(String) });
     expect(mp.calls.filter((c) => c.op === 'createPayment')).toHaveLength(1);
     expect(await row(user.id)).toMatchObject({ plan: 'pro' });
   });
@@ -326,13 +327,62 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     expect(await summary()).toBeNull();
     mp.nextPayment('in_process');
     await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202);
-    expect(await summary()).toEqual({ method: 'card', status: 'pending', detail: null });
+    expect(await summary()).toEqual({ method: 'card', status: 'pending', detail: null, attemptId: expect.any(String) });
     const paymentId = [...mp.payments.keys()][0]!;
     mp.payments.get(paymentId)!.status = 'rejected';
     await notify('payment', paymentId, 'ev40').expect(200);
-    expect(await summary()).toEqual({ method: 'card', status: 'rejected', detail: 'Cartão recusado. Confira os dados ou use outro cartão.' });
+    expect(await summary()).toEqual({ method: 'card', status: 'rejected', detail: 'Cartão recusado. Confira os dados ou use outro cartão.', attemptId: expect.any(String) });
     await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200);
     expect(await summary()).toBeNull();
     expect(await row(user.id)).toMatchObject({ plan: 'pro' });
+  });
+
+  it('PR #50 2a (1): resposta da cobrança perdida, troca depois e aviso aprovado: a tentativa da mesma chave vira retida', async () => {
+    const { app, mp, notify } = setup();
+    const user = await essentialYearly(app, 'chaveperdida@fincontrol.dev', 'card');
+    const realCreate = mp.client.createPayment;
+    let sent: { idempotencyKey: string; externalReference: string } | null = null;
+    mp.client.createPayment = async (input) => {
+      sent = input;
+      await realCreate(input);
+      throw new MercadoPagoError(504, null);
+    };
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(503);
+    mp.client.createPayment = realCreate;
+    expect(sent!.externalReference).toBe(`upg_${user.id}_${sent!.idempotencyKey}`);
+    // A pessoa desiste e agenda o Pro mensal: a oferta some.
+    await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'pro', cycle: 'monthly' }).expect(200);
+    const paymentId = [...mp.payments.keys()][0]!;
+    await notify('payment', paymentId, 'ev50').expect(200);
+    expect(await testDb.billingEvent.findUnique({ where: { id: `upgrade-held:${paymentId}` } })).not.toBeNull();
+    expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.upgradePayment).toMatchObject({
+      method: 'card', status: 'held', attemptId: sent!.idempotencyKey,
+    });
+  });
+
+  it('PR #50 2a (2): a fase B só grava na tentativa da MESMA chave; uma tentativa mais nova não é sobrescrita', async () => {
+    const { app } = setup();
+    const user = await essentialYearly(app, 'cas@fincontrol.dev', 'card');
+    const repo = createBillingRepository(testDb);
+    await repo.withAccount(user.id, (ops) => ops.startCardAttempt('chave-nova', FIXED_NOW));
+    const wrote = await repo.withAccount(user.id, (ops) => ops.settleCardAttempt('chave-velha', 'rejected', 'P_velho', FIXED_NOW));
+    expect(wrote).toBe(false);
+    expect(await repo.withAccount(user.id, (ops) => ops.openUpgrade())).toMatchObject({ method: 'card', status: 'pending', attemptId: 'chave-nova', paymentId: null });
+    expect(await repo.withAccount(user.id, (ops) => ops.settleCardAttempt('chave-nova', 'pending', 'P_novo', FIXED_NOW))).toBe(true);
+    expect(await repo.withAccount(user.id, (ops) => ops.openUpgrade())).toMatchObject({ status: 'pending', attemptId: 'chave-nova', paymentId: 'P_novo' });
+  });
+
+  it('attemptId: a resposta do cartão e o resumo dizem a qual tentativa o estado pertence', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'attempt@fincontrol.dev', 'card');
+    mp.nextPayment('in_process');
+    const res = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202);
+    expect(res.body).toEqual({ status: 'pending', attemptId: expect.any(String) });
+    expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.upgradePayment).toEqual({
+      method: 'card', status: 'pending', detail: null, attemptId: res.body.attemptId,
+    });
+    const pixUser = await essentialYearly(app, 'attemptpix@fincontrol.dev', 'pix');
+    const orderId = (await request(app).post('/api/v1/billing/upgrade').set(pixUser.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
+    expect((await request(app).get('/api/v1/me/subscription').set(pixUser.auth).expect(200)).body.billing.upgradePayment).toMatchObject({ attemptId: orderId });
   });
 });

@@ -65,10 +65,11 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
   async function upgradePaymentOf(userId: string, now: Date): Promise<BillingDTO['upgradePayment']> {
     const attempt = await deps.repo.upgradeAttempt(userId);
     if (!attempt || attempt.status === 'applied') return null;
-    if (attempt.status === 'rejected') return { method: attempt.method, status: 'rejected', detail: REFUSED };
-    if (attempt.status === 'held') return { method: attempt.method, status: 'held', detail: UPGRADE_HELD_MESSAGE };
+    const { method, attemptId } = attempt;
+    if (attempt.status === 'rejected') return { method, status: 'rejected', detail: REFUSED, attemptId };
+    if (attempt.status === 'held') return { method, status: 'held', detail: UPGRADE_HELD_MESSAGE, attemptId };
     if (attempt.method === 'pix' && now.getTime() - attempt.createdAt.getTime() >= PIX_UPGRADE_MINUTES * 60_000) return null;
-    return { method: attempt.method, status: 'pending', detail: null };
+    return { method, status: 'pending', detail: null, attemptId };
   }
 
   /** Sub-projeto 26: a cotação só aparece quando dá para pagar (credenciais e a chave ligada) e o upgrade vale. */
