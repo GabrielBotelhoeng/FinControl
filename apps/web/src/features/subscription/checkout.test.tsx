@@ -37,6 +37,7 @@ const BILLING = {
   pixRenewalDue: false,
   paidPixOrderId: null,
   yearlyUpgrade: null,
+  upgradePayment: null,
 };
 const INCOMPLETE: SubscriptionDTO = {
   ...PRO_SUBSCRIPTION,
@@ -99,6 +100,33 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     await userEvent.click(within(pro).getByRole('button', { name: /^Mudar para o Pro por R\$\s44,88 agora$/ }));
     const payment = screen.getByRole('region', { name: 'Pagamento da diferença' });
     expect(await within(payment).findByRole('tab', { name: 'Pix' })).toBeInTheDocument();
+  });
+
+  it('upgrade pago no Pix: mesmo com o resumo sem a cotação, avisa o sucesso e leva ao Perfil (CodeRabbit PR #50, 6)', async () => {
+    const success = vi.spyOn(toast, 'success');
+    let paid = false;
+    const nowPro: SubscriptionDTO = { ...ESSENTIAL_YEARLY, plan: 'pro', billing: { ...ESSENTIAL_YEARLY.billing!, paidPlan: 'pro', yearlyUpgrade: null } };
+    const getSub = vi.fn(() => (paid ? nowPro : ESSENTIAL_YEARLY));
+    const upgrade = vi.fn(() => ({ orderId: 'ORD-UP', qrCode: '00020126up', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderApp(<PlansPage />, {
+        api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': upgrade }),
+        extraRoutes: { '/perfil': <p>Perfil</p> },
+      });
+      await userEvent.click(await screen.findByRole('button', { name: /Mudar para o Pro por/ }));
+      const payment = screen.getByRole('region', { name: 'Pagamento da diferença' });
+      await userEvent.click(await within(payment).findByRole('tab', { name: 'Pix' }));
+      await userEvent.click(within(payment).getByRole('button', { name: 'Gerar QR code do Pix' }));
+      expect(await screen.findByRole('img', { name: 'QR code do Pix' })).toBeInTheDocument();
+      paid = true;
+      await vi.advanceTimersByTimeAsync(5_100);
+      expect(await screen.findByText('Perfil')).toBeInTheDocument();
+      expect(success).toHaveBeenCalledWith('Pagamento recebido. O Pro já está liberado.');
+    } finally {
+      vi.useRealTimers();
+      success.mockRestore();
+    }
   });
 
   it('Essencial anual: o Pro mensal fica para a renovação, e a mensagem diz isso (sub-projeto 26, U7)', async () => {

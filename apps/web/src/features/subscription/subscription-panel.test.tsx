@@ -29,6 +29,7 @@ const BILLING = {
   pixRenewalDue: false,
   paidPixOrderId: null,
   yearlyUpgrade: null,
+  upgradePayment: null,
 };
 const ACTIVE: SubscriptionDTO = { ...PRO_SUBSCRIPTION, status: 'active', plan: 'pro', billingCycle: 'monthly', enforced: true, billing: BILLING };
 

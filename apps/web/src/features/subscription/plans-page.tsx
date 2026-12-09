@@ -1,4 +1,4 @@
-import type { BillingCycle, PaidPlan } from '@fincontrol/shared';
+import type { BillingCycle, PaidPlan, YearlyUpgradeDTO } from '@fincontrol/shared';
 import { Check, LogOut } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -31,7 +31,9 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
   const billing = data?.billing;
   const switching = billing?.paymentMethod === 'card' && !billing.canceledAt && (data?.status === 'trial' || data?.status === 'active');
   const upgrade = billing?.yearlyUpgrade ?? null;
-  const [upgrading, setUpgrading] = useState(false);
+  // A cotação fica guardada ao abrir o pagamento: quando o Pro é aplicado, o resumo perde o `yearlyUpgrade`, e o fluxo
+  // precisa continuar montado até o aviso de sucesso e o redirecionamento (CodeRabbit PR #50).
+  const [upgrading, setUpgrading] = useState<YearlyUpgradeDTO | null>(null);
 
   function keepCurrent() {
     if (!billing?.paidPlan || !data?.billingCycle) return;
@@ -112,7 +114,7 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
               // Sub-projeto 26 (U8): do Essencial anual para o Pro anual, paga-se só a diferença dos dias que faltam.
               <div className="mt-auto grid gap-2">
                 <p className="text-sm text-muted">{upgradeExplanation(upgrade)}</p>
-                <Button onClick={() => setUpgrading(true)}>{upgradeButtonLabel(upgrade)}</Button>
+                <Button onClick={() => setUpgrading(upgrade)}>{upgradeButtonLabel(upgrade)}</Button>
               </div>
             ) : switching && billing?.paidPlan === plan.id && data?.billingCycle === cycle ? (
               billing.pendingPlan || billing.pendingCycle ? (
@@ -134,10 +136,10 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
           </li>
         ))}
       </ul>
-      {upgrade && upgrading && (
+      {upgrading && (
         <section aria-label="Pagamento da diferença" className="grid gap-4 rounded-[var(--radius-card)] border border-border bg-surface p-6 shadow-panel">
           <h2 className="font-display text-lg font-bold">Pagamento da diferença para o Pro</h2>
-          <YearlyUpgrade quote={upgrade} onDone={() => navigate('/perfil')} />
+          <YearlyUpgrade quote={upgrading} onDone={() => navigate('/perfil')} />
         </section>
       )}
       {chosen && !switching && (

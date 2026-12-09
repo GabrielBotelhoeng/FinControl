@@ -37,6 +37,7 @@ const ESSENTIAL_YEARLY: SubscriptionDTO = {
     pixRenewalDue: false,
     paidPixOrderId: null,
     yearlyUpgrade: QUOTE,
+    upgradePayment: null,
   },
 };
 const NOW_PRO: SubscriptionDTO = { ...ESSENTIAL_YEARLY, plan: 'pro', billing: { ...ESSENTIAL_YEARLY.billing!, paidPlan: 'pro', yearlyUpgrade: null } };
