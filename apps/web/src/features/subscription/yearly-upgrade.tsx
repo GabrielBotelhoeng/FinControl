@@ -29,8 +29,8 @@ const REJECTED_FALLBACK = 'Cartão recusado. Confira os dados ou use outro cart�
 
 export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDone: () => void }) {
   const [method, setMethod] = useState<Method>('card');
-  // Quando o cartão ficou em análise (202): só um resumo buscado depois disso conta para encerrar a espera.
-  const [waitingSince, setWaitingSince] = useState<number | null>(null);
+  // A tentativa do cartão em análise (202): só o status dessa tentativa (attemptId) encerra a espera.
+  const [attempt, setAttempt] = useState<string | null>(null);
   const [heldByApi, setHeldByApi] = useState<string | null>(null);
   const [rejected, setRejected] = useState<string | null>(null);
   const card = useUpgradeCard();
@@ -40,7 +40,15 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
   const payment = sub.data?.billing?.upgradePayment ?? null;
   // Pago mas não aplicado: vale também ao abrir a tela; o upgrade fica bloqueado até o acerto manual.
   const held = heldByApi ?? (payment?.status === 'held' ? (payment.detail ?? HELD_FALLBACK) : null);
-  const waiting = waitingSince !== null && !held;
+  // Ao reabrir com um cartão ainda em análise, retoma a espera dessa tentativa, sem o formulário. (Um Pix em aberto
+  // não entra aqui: gerar o QR de novo devolve a mesma order, e a pessoa ainda pode pagar.)
+  const resumed = attempt === null && payment?.status === 'pending' && payment.method === 'card' ? payment.attemptId : null;
+  // Guardada no estado: quando o Pro é aplicado, o resumo zera o upgradePayment, e a espera precisa durar até lá.
+  useEffect(() => {
+    if (resumed) setAttempt(resumed);
+  }, [resumed]);
+  const watching = attempt ?? resumed;
+  const waiting = watching !== null && !held;
   useEffect(() => setPolling(waiting), [waiting]);
 
   // Cartão em análise (202): a conta vira Pro quando o aviso do Mercado Pago chega.
@@ -53,11 +61,11 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
   }, [approvedLater, onDone]);
 
   // Recusado depois da análise (CodeRabbit PR #50): encerra a espera e volta o formulário com o motivo.
-  const rejectedNow = waiting && sub.dataUpdatedAt > waitingSince && payment?.status === 'rejected';
+  const rejectedNow = waiting && payment?.status === 'rejected' && payment.attemptId === watching;
   useEffect(() => {
     if (rejectedNow) {
       setRejected(payment?.detail ?? REJECTED_FALLBACK);
-      setWaitingSince(null);
+      setAttempt(null);
     }
   }, [rejectedNow, payment]);
 
@@ -115,7 +123,7 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
                   throw err;
                 }
                 if (result.status === 'pending') {
-                  setWaitingSince(Date.now());
+                  setAttempt(result.attemptId);
                   return;
                 }
                 toast.success('Pagamento aprovado. O Pro já está liberado.');

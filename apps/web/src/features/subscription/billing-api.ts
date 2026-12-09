@@ -7,6 +7,7 @@ import type {
   SubscribeInput,
   SubscriptionDTO,
   UpgradeInput,
+  UpgradePixDTO,
 } from '@fincontrol/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../lib/api-context';
@@ -58,7 +59,7 @@ export function useUpgradePix() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (_: void) => api.post<PixChargeDTO | CardUpgradeDTO>('/billing/upgrade', { method: 'pix' }),
+    mutationFn: (_: void) => api.post<UpgradePixDTO | CardUpgradeDTO>('/billing/upgrade', { method: 'pix' }),
     onSuccess: async (result) => {
       if ('status' in result) await qc.invalidateQueries({ queryKey: SUBSCRIPTION_KEY });
     },

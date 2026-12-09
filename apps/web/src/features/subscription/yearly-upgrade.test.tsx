@@ -93,7 +93,7 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
       const getSub = vi.fn(() => (changed ? after : ESSENTIAL_YEARLY));
       const onDone = vi.fn();
       renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, {
-        api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': () => ({ status: 'pending' }) }),
+        api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': () => ({ status: 'pending', attemptId: 'K1' }) }),
       });
       await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
       expect(await screen.findByText(/Pagamento em análise/)).toBeInTheDocument();
@@ -108,7 +108,7 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
         const detail = 'Cartão recusado. Confira os dados ou use outro cartão.';
         const onDone = await payPending({
           ...ESSENTIAL_YEARLY,
-          billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'rejected', detail } },
+          billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'rejected', detail, attemptId: 'K1' } },
         });
         expect(await screen.findByRole('alert')).toHaveTextContent(detail);
         expect(screen.queryByText(/Pagamento em análise/)).not.toBeInTheDocument();
@@ -123,7 +123,7 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
         const detail = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
-        await payPending({ ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'held', detail } } });
+        await payPending({ ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'held', detail, attemptId: 'K1' } } });
         expect(await screen.findByRole('alert')).toHaveTextContent(detail);
         expect(screen.queryByRole('button', { name: 'Pagar com o cartão de teste' })).not.toBeInTheDocument();
         expect(screen.queryByText(/Pagamento em análise/)).not.toBeInTheDocument();
@@ -133,9 +133,53 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
     });
   });
 
+  it('um "recusado" de outra tentativa não encerra a espera da tentativa atual (attemptId, 2a rodada, 7)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // O resumo ainda traz a recusa da tentativa anterior (K0) enquanto a nova (K1) está em análise.
+      const stale: SubscriptionDTO = {
+        ...ESSENTIAL_YEARLY,
+        billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'rejected', detail: 'Recusado antes.', attemptId: 'K0' } },
+      };
+      const onDone = vi.fn();
+      renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, {
+        api: fakeApi({ 'GET /me/subscription': stale, 'POST /billing/upgrade': () => ({ status: 'pending', attemptId: 'K1' }) }),
+      });
+      await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
+      expect(await screen.findByText(/Pagamento em análise/)).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(5_100);
+      expect(screen.getByText(/Pagamento em análise/)).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(onDone).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ao reabrir com o cartão em análise (pending), mostra "Pagamento em análise" sem formulário e termina quando vira Pro (2a rodada, 6)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let approved = false;
+      const pending: SubscriptionDTO = {
+        ...ESSENTIAL_YEARLY,
+        billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'pending', detail: null, attemptId: 'K1' } },
+      };
+      const getSub = vi.fn(() => (approved ? NOW_PRO : pending));
+      const onDone = vi.fn();
+      renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': getSub }) });
+      expect(await screen.findByText(/Pagamento em análise/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Pagar com o cartão de teste' })).not.toBeInTheDocument();
+      approved = true;
+      await vi.advanceTimersByTimeAsync(5_100);
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('ao abrir com um pagamento já retido (held), mostra o aviso e não oferece pagar de novo', async () => {
     const detail = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
-    const held: SubscriptionDTO = { ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'pix', status: 'held', detail } } };
+    const held: SubscriptionDTO = { ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'pix', status: 'held', detail, attemptId: 'ORD-UP' } } };
     renderApp(<YearlyUpgrade quote={QUOTE} onDone={vi.fn()} />, { api: fakeApi({ 'GET /me/subscription': held }) });
     expect(await screen.findByRole('alert')).toHaveTextContent(detail);
     expect(screen.queryByRole('tab', { name: 'Pix' })).not.toBeInTheDocument();
@@ -148,7 +192,7 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, {
-        api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': () => ({ status: 'pending' }) }),
+        api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': () => ({ status: 'pending', attemptId: 'K1' }) }),
       });
       await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
       expect(await screen.findByText(/Pagamento em análise/)).toBeInTheDocument();
