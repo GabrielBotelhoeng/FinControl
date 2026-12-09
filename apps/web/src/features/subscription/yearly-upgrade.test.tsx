@@ -1,0 +1,101 @@
+import type { SubscriptionDTO, YearlyUpgradeDTO } from '@fincontrol/shared';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
+import { renderApp } from '../../test/render';
+import { YearlyUpgrade } from './yearly-upgrade';
+
+// O Brick de verdade carrega um script do Mercado Pago; aqui, um botão que devolve o token como ele devolveria.
+vi.mock('@mercadopago/sdk-react', () => ({
+  initMercadoPago: vi.fn(),
+  CardPayment: (props: { onSubmit: (f: unknown, a: unknown) => Promise<void> }) => (
+    <button type="button" onClick={() => void props.onSubmit({ token: 'tok_up', payment_method_id: 'visa' }, { lastFourDigits: '4242' }).catch(() => undefined)}>
+      Pagar com o cartão de teste
+    </button>
+  ),
+}));
+vi.mock('../../lib/mercadopago', () => ({ mpPublicKey: () => 'TEST-chave', ensureMercadoPago: () => true }));
+
+const QUOTE: YearlyUpgradeDTO = { amountCents: 4488, daysLeft: 182, periodEnd: '2027-06-08T15:00:00.000Z' };
+const ESSENTIAL_YEARLY: SubscriptionDTO = {
+  ...PRO_SUBSCRIPTION,
+  status: 'active',
+  plan: 'essential',
+  billingCycle: 'yearly',
+  enforced: true,
+  billing: {
+    available: true,
+    paymentMethod: 'card',
+    paidPlan: 'essential',
+    currentPeriodEnd: QUOTE.periodEnd,
+    cardLast4: '1111',
+    pendingPlan: null,
+    pendingCycle: null,
+    canceledAt: null,
+    pixRenewalDue: false,
+    paidPixOrderId: null,
+    yearlyUpgrade: QUOTE,
+  },
+};
+const NOW_PRO: SubscriptionDTO = { ...ESSENTIAL_YEARLY, plan: 'pro', billing: { ...ESSENTIAL_YEARLY.billing!, paidPlan: 'pro', yearlyUpgrade: null } };
+
+describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () => {
+  it('explica a conta: só a diferença dos dias que faltam, e o vencimento continua o mesmo', async () => {
+    renderApp(<YearlyUpgrade quote={QUOTE} onDone={vi.fn()} />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY }) });
+    expect(await screen.findByText(/Você paga só a diferença dos 182 dias que faltam/)).toHaveTextContent('R$ 44,88');
+    expect(screen.getByText(/o vencimento continua em 08\/06\/2027/)).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Cartão' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Pix' })).toBeInTheDocument();
+  });
+
+  it('cartão aprovado: manda o pagamento avulso com o payment_method_id e termina', async () => {
+    const onDone = vi.fn();
+    const upgrade = vi.fn(() => ({ status: 'approved' }));
+    renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY, 'POST /billing/upgrade': upgrade }) });
+    await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(upgrade.mock.calls[0])).toContain('{"method":"card","cardToken":"tok_up","paymentMethodId":"visa","cardLast4":"4242"}');
+  });
+
+  it('cartão em análise (202): espera o aviso e termina quando a conta vira Pro', async () => {
+    const onDone = vi.fn();
+    let approved = false;
+    const getSub = vi.fn(() => (approved ? NOW_PRO : ESSENTIAL_YEARLY));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, {
+        api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': () => ({ status: 'pending' }) }),
+      });
+      await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
+      expect(await screen.findByText(/Pagamento em análise/)).toBeInTheDocument();
+      expect(onDone).not.toHaveBeenCalled();
+      approved = true;
+      await vi.advanceTimersByTimeAsync(5_100);
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('Pix: gera o QR da diferença e termina quando a conta vira Pro', async () => {
+    const onDone = vi.fn();
+    let approved = false;
+    const getSub = vi.fn(() => (approved ? NOW_PRO : ESSENTIAL_YEARLY));
+    const upgrade = vi.fn(() => ({ orderId: 'ORD-UP', qrCode: '00020126up', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-12-09T15:30:00.000Z' }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': upgrade }) });
+      await userEvent.click(await screen.findByRole('tab', { name: 'Pix' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Gerar QR code do Pix' }));
+      expect(JSON.stringify(upgrade.mock.calls[0])).toContain('{"method":"pix"}');
+      expect(await screen.findByRole('img', { name: 'QR code do Pix' })).toBeInTheDocument();
+      expect(onDone).not.toHaveBeenCalled();
+      approved = true;
+      await vi.advanceTimersByTimeAsync(5_100);
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

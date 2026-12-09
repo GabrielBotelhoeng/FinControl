@@ -1,36 +1,42 @@
-import type { PaidPlan, PixChargeDTO } from '@fincontrol/shared';
+import type { PaidPlan, PixChargeDTO, SubscriptionDTO } from '@fincontrol/shared';
+import type { UseMutationResult } from '@tanstack/react-query';
 import { Copy } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { formatBRL } from '../../lib/format';
 import { useSubscription } from './api';
 import { APP_PLANS } from './app-plans';
-import { usePix } from './billing-api';
+import { usePix, useUpgradePix } from './billing-api';
 
-/** M4: Pix do anual. O QR code vem da API; o estado só muda com o aviso, então a tela pergunta a cada 5 s. */
-export function PixCharge({ plan, onPaid }: { plan: PaidPlan; onPaid: () => void }) {
-  const pix = usePix();
+type PixFlowProps<T> = {
+  intro: ReactNode;
+  request: UseMutationResult<PixChargeDTO, Error, T>;
+  input: T;
+  /** Quando o pagamento deste QR já foi aplicado, lido no resumo perguntado a cada 5 s. */
+  isPaid: (sub: SubscriptionDTO, charge: PixChargeDTO) => boolean;
+  paidMessage: string;
+  onPaid: () => void;
+};
+
+/** O QR code vem da API; o estado só muda com o aviso do Mercado Pago, então a tela pergunta a cada 5 s. */
+function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid }: PixFlowProps<T>) {
   const [charge, setCharge] = useState<PixChargeDTO | null>(null);
   const sub = useSubscription({ refetchInterval: charge ? 5_000 : false });
-  // Confirmado pela order deste QR (a API só a expõe depois de aprovada e aplicada), não pelo plano: na renovação
-  // antecipada para outro plano, o plano pago só troca no fim do período, e o ano já pago tem outra order.
-  const paid = charge !== null && sub.data?.billing?.paidPixOrderId === charge.orderId;
+  const paid = charge !== null && sub.data !== undefined && isPaid(sub.data, charge);
 
   useEffect(() => {
-    if (charge && paid) {
-      toast.success('Pagamento recebido. Bem-vindo ao FinControl!');
+    if (paid) {
+      toast.success(paidMessage);
       onPaid();
     }
-  }, [charge, paid, onPaid]);
-
-  const price = APP_PLANS.find((p) => p.id === plan)!.yearlyCents;
+  }, [paid, paidMessage, onPaid]);
 
   if (!charge) {
     return (
       <div className="grid gap-3">
-        <p className="text-sm text-muted">Pagamento único de {formatBRL(price)} por um ano. O Pix não renova sozinho: avisamos 7 dias antes do fim.</p>
-        <Button loading={pix.isPending} onClick={() => pix.mutate(plan, { onSuccess: setCharge, onError: (err) => toast.error(err.message) })}>
+        <p className="text-sm text-muted">{intro}</p>
+        <Button loading={request.isPending} onClick={() => request.mutate(input, { onSuccess: setCharge, onError: (err) => toast.error(err.message) })}>
           Gerar QR code do Pix
         </Button>
       </div>
@@ -62,5 +68,43 @@ export function PixCharge({ plan, onPaid }: { plan: PaidPlan; onPaid: () => void
         Esperando o pagamento… O código vale por 30 minutos.
       </p>
     </div>
+  );
+}
+
+// Confirmado pela order deste QR (a API só a expõe depois de aprovada e aplicada), não pelo plano: na renovação
+// antecipada para outro plano, o plano pago só troca no fim do período, e o ano já pago tem outra order.
+const orderApplied = (sub: SubscriptionDTO, charge: PixChargeDTO) => sub.billing?.paidPixOrderId === charge.orderId;
+
+/** M4: Pix do anual. */
+export function PixCharge({ plan, onPaid }: { plan: PaidPlan; onPaid: () => void }) {
+  const pix = usePix();
+  const price = APP_PLANS.find((p) => p.id === plan)!.yearlyCents;
+  return (
+    <PixFlow
+      intro={`Pagamento único de ${formatBRL(price)} por um ano. O Pix não renova sozinho: avisamos 7 dias antes do fim.`}
+      request={pix}
+      input={plan}
+      isPaid={orderApplied}
+      paidMessage="Pagamento recebido. Bem-vindo ao FinControl!"
+      onPaid={onPaid}
+    />
+  );
+}
+
+// Antes de pagar a diferença a conta é Essencial, e só vira Pro com este pagamento (U3 e U4).
+const nowPro = (sub: SubscriptionDTO) => sub.plan === 'pro';
+
+/** Sub-projeto 26 (U2): Pix da diferença do upgrade do Essencial anual para o Pro anual. */
+export function UpgradePixCharge({ amountCents, onPaid }: { amountCents: number; onPaid: () => void }) {
+  const pix = useUpgradePix();
+  return (
+    <PixFlow
+      intro={`Pagamento único de ${formatBRL(amountCents)}. O Pro é liberado assim que o Pix for aprovado.`}
+      request={pix}
+      input={undefined}
+      isPaid={nowPro}
+      paidMessage="Pagamento recebido. O Pro já está liberado."
+      onPaid={onPaid}
+    />
   );
 }
