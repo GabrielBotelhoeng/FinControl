@@ -1,5 +1,5 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { describe, expect, it, vi } from 'vitest';
@@ -56,8 +56,43 @@ const TRIAL: SubscriptionDTO = {
   trialDaysLeft: 7,
   billing: { ...BILLING, paymentMethod: 'card', paidPlan: 'pro', cardLast4: '4242' },
 };
+/** Sub-projeto 26: Essencial anual ativo no cartão, com a cotação do upgrade para o Pro anual. */
+const ESSENTIAL_YEARLY: SubscriptionDTO = {
+  ...PRO_SUBSCRIPTION,
+  status: 'active',
+  plan: 'essential',
+  billingCycle: 'yearly',
+  enforced: true,
+  billing: {
+    ...BILLING,
+    paymentMethod: 'card',
+    paidPlan: 'essential',
+    cardLast4: '4242',
+    currentPeriodEnd: '2027-06-08T15:00:00.000Z',
+    yearlyUpgrade: { amountCents: 4488, daysLeft: 182, periodEnd: '2027-06-08T15:00:00.000Z' },
+  },
+};
 
 describe('Escolha seu plano (sub-projeto 25)', () => {
+  it('Essencial anual: o Pro anual oferece pagar só a diferença, com a conta explicada (sub-projeto 26, U8)', async () => {
+    renderApp(<PlansPage />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY }) });
+    await userEvent.click(await screen.findByRole('radio', { name: 'Anual' }));
+    const pro = screen.getByRole('listitem', { name: 'Pro' });
+    expect(within(pro).getByText(/Você paga só a diferença dos 182 dias que faltam/)).toBeInTheDocument();
+    await userEvent.click(within(pro).getByRole('button', { name: /^Mudar para o Pro por R\$\s44,88 agora$/ }));
+    const payment = screen.getByRole('region', { name: 'Pagamento da diferença' });
+    expect(await within(payment).findByRole('tab', { name: 'Pix' })).toBeInTheDocument();
+  });
+
+  it('Essencial anual: o Pro mensal fica para a renovação, e a mensagem diz isso (sub-projeto 26, U7)', async () => {
+    const success = vi.spyOn(toast, 'success');
+    const change = vi.fn(() => ({ ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, pendingPlan: 'pro' as const, pendingCycle: 'monthly' as const } }));
+    renderApp(<PlansPage />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY, 'POST /billing/change': change }) });
+    await userEvent.click(await screen.findByRole('button', { name: 'Mudar para o Pro' }));
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Pronto: a mudança entra na próxima renovação.'));
+    success.mockRestore();
+  });
+
   it('o formulário do cartão aceita só crédito, à vista, e o título diz isso', async () => {
     renderApp(<PlansPage fullScreen />, { api: fakeApi({ 'GET /me/subscription': INCOMPLETE }) });
     await userEvent.click(await screen.findByRole('button', { name: 'Escolher Pro' }));
