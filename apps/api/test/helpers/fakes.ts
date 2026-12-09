@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { CYCLE_MONTHS, PLAN_PRICES_CENTS } from '@fincontrol/shared';
 import { AuthRefusedError, type AuthAdmin } from '../../src/infra/auth-admin';
-import { MercadoPagoError, type MercadoPagoClient, type MpAuthorizedPayment, type MpOrder, type MpPreapproval } from '../../src/infra/mercadopago-client';
+import { MercadoPagoError, type MercadoPagoClient, type MpAuthorizedPayment, type MpOrder, type MpPayment, type MpPreapproval } from '../../src/infra/mercadopago-client';
 
 export function fakeAuthAdmin(): AuthAdmin & { deleted: string[]; failNext: boolean; refuseNext: boolean } {
   const deleted: string[] = [];
@@ -38,6 +38,9 @@ export function fakeMercadoPago() {
   const preapprovals = new Map<string, MpPreapproval>();
   const authorized = new Map<string, MpAuthorizedPayment>();
   const orders = new Map<string, MpOrder>();
+  const payments = new Map<string, MpPayment>();
+  /** Como o próximo pagamento avulso no cartão sai (sub-projeto 26). */
+  let nextPaymentStatus: 'approved' | 'rejected' | 'in_process' = 'approved';
   const calls: { op: string; args: unknown[] }[] = [];
   let failNext: MercadoPagoError | null = null;
   /** A próxima `updatePreapproval` aplica a mudança na hora e só responde depois de `ms` (rede lenta). */
@@ -87,8 +90,8 @@ export function fakeMercadoPago() {
     async createPixOrder(input) {
       step('createPixOrder', [input]);
       const o: MpOrder = {
-        id: `ORD${++seq}`, status: 'action_required', statusDetail: 'waiting_transfer', externalReference: `pix_${input.userId}_${input.plan}`,
-        totalCents: PLAN_PRICES_CENTS[input.plan].yearly, qrCode: '00020126580014br.gov.bcb.pix', qrCodeBase64: 'iVBORw0KGgo=',
+        id: `ORD${++seq}`, status: 'action_required', statusDetail: 'waiting_transfer', externalReference: input.externalReference ?? `pix_${input.userId}_${input.plan}`,
+        totalCents: input.amountCents ?? PLAN_PRICES_CENTS[input.plan].yearly, qrCode: '00020126580014br.gov.bcb.pix', qrCodeBase64: 'iVBORw0KGgo=',
       };
       orders.set(o.id, o);
       return { ...o };
@@ -97,6 +100,21 @@ export function fakeMercadoPago() {
       step('getOrder', [id]);
       return { ...found(orders, id) };
     },
+    async createPayment(input) {
+      step('createPayment', [input]);
+      const status = nextPaymentStatus;
+      nextPaymentStatus = 'approved';
+      const p: MpPayment = {
+        id: String(900000 + ++seq), status, statusDetail: status === 'rejected' ? 'cc_rejected_other_reason' : null,
+        externalReference: input.externalReference, amountCents: input.amountCents,
+      };
+      payments.set(p.id, p);
+      return { ...p };
+    },
+    async getPayment(id) {
+      step('getPayment', [id]);
+      return { ...found(payments, id) };
+    },
   };
 
   return {
@@ -104,7 +122,12 @@ export function fakeMercadoPago() {
     preapprovals,
     authorized,
     orders,
+    payments,
     calls,
+    /** O próximo pagamento avulso sai recusado ou pendente (uma vez). */
+    nextPayment(status: 'rejected' | 'in_process') {
+      nextPaymentStatus = status;
+    },
     refuseCard() {
       failNext = new MercadoPagoError(400, 'cc_rejected_other_reason');
     },

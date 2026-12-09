@@ -58,7 +58,27 @@ export type CreatePreapprovalInput = {
   backUrl: string;
 };
 export type PreapprovalPatch = { status?: 'cancelled'; cardTokenId?: string; amountCents?: number; frequencyMonths?: 1 | 12 };
-export type CreatePixOrderInput = { userId: string; plan: PaidPlan; payerEmail: string; payerFirstName?: string; idempotencyKey: string };
+export type CreatePixOrderInput = {
+  userId: string;
+  plan: PaidPlan;
+  payerEmail: string;
+  payerFirstName?: string;
+  idempotencyKey: string;
+  /** Sub-projeto 26: outro valor (a diferença do upgrade) e outra referência; sem eles, o Pix anual do plano. */
+  amountCents?: number;
+  externalReference?: string;
+};
+/** Pagamento avulso no cartão (sub-projeto 26, U2): o token de uso único do Brick, nunca guardado. */
+export type CreatePaymentInput = {
+  amountCents: number;
+  cardToken: string;
+  paymentMethodId: string;
+  payerEmail: string;
+  externalReference: string;
+  description: string;
+  idempotencyKey: string;
+};
+export type MpPayment = { id: string; status: string; statusDetail: string | null; externalReference: string | null; amountCents: number | null };
 
 export interface MercadoPagoClient {
   createPreapproval(input: CreatePreapprovalInput): Promise<MpPreapproval>;
@@ -66,6 +86,8 @@ export interface MercadoPagoClient {
   updatePreapproval(id: string, patch: PreapprovalPatch): Promise<MpPreapproval>;
   getAuthorizedPayment(id: string): Promise<MpAuthorizedPayment>;
   createPixOrder(input: CreatePixOrderInput): Promise<MpOrder>;
+  createPayment(input: CreatePaymentInput): Promise<MpPayment>;
+  getPayment(id: string): Promise<MpPayment>;
   getOrder(id: string): Promise<MpOrder>;
 }
 
@@ -133,6 +155,17 @@ function toPreapproval(r: Raw): MpPreapproval {
     nextPaymentDate: next ? new Date(next) : null,
     amountCents: centsOf(auto.transaction_amount),
     frequencyMonths: auto.frequency_type === 'months' && typeof auto.frequency === 'number' ? auto.frequency : null,
+  };
+}
+
+function toPayment(r: Raw): MpPayment {
+  requireFields(r, 'o pagamento');
+  return {
+    id: text(r.id) ?? '',
+    status: text(r.status) ?? 'unknown',
+    statusDetail: text(r.status_detail),
+    externalReference: text(r.external_reference),
+    amountCents: centsOf(r.transaction_amount),
   };
 }
 
@@ -225,7 +258,7 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
       };
     },
     async createPixOrder(input) {
-      const amount = reaisText(PLAN_PRICES_CENTS[input.plan].yearly);
+      const amount = reaisText(input.amountCents ?? PLAN_PRICES_CENTS[input.plan].yearly);
       return toOrder(
         await call(
           'POST',
@@ -235,13 +268,34 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
             processing_mode: 'automatic',
             total_amount: amount,
             // A API de Orders só aceita letras, números, `-` e `_` (até 64).
-            external_reference: `pix_${input.userId}_${input.plan}`,
+            external_reference: input.externalReference ?? `pix_${input.userId}_${input.plan}`,
             payer: { email: input.payerEmail, ...(input.payerFirstName ? { first_name: input.payerFirstName } : {}) },
             transactions: { payments: [{ amount, payment_method: { id: 'pix', type: 'bank_transfer' }, expiration_time: 'PT30M' }] },
           },
           { 'X-Idempotency-Key': input.idempotencyKey },
         ),
       );
+    },
+    async createPayment(input) {
+      return toPayment(
+        await call(
+          'POST',
+          '/v1/payments',
+          {
+            transaction_amount: reais(input.amountCents),
+            token: input.cardToken,
+            installments: 1,
+            payment_method_id: input.paymentMethodId,
+            payer: { email: input.payerEmail },
+            external_reference: input.externalReference,
+            description: input.description,
+          },
+          { 'X-Idempotency-Key': input.idempotencyKey },
+        ),
+      );
+    },
+    async getPayment(paymentId) {
+      return toPayment(await call('GET', `/v1/payments/${id(paymentId)}`));
     },
     async getOrder(orderId) {
       return toOrder(await call('GET', `/v1/orders/${id(orderId)}`));
