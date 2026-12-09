@@ -172,10 +172,35 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
       expect(await screen.findByText('Esperando o pagamento… O código vale até 12:10.')).toBeInTheDocument();
 
       await vi.advanceTimersByTimeAsync(10 * 60_000 + 1_000);
-      expect(await screen.findByText('Este código venceu.')).toBeInTheDocument();
+      // Logo depois de vencer, ainda confere se o pagamento chegou (2a rodada do CodeRabbit, 4).
+      expect(await screen.findByText(/Se você já pagou, ainda estamos conferindo/)).toBeInTheDocument();
       expect(screen.queryByRole('img', { name: 'QR code do Pix' })).not.toBeInTheDocument();
+
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 1_000);
+      expect(await screen.findByText('Este código venceu.')).toBeInTheDocument();
       await userEvent.click(screen.getByRole('button', { name: 'Gerar outro' }));
       await waitFor(() => expect(upgrade).toHaveBeenCalledTimes(2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('Pix vencido: se o Pro chega nos minutos seguintes, ainda dá sucesso (CodeRabbit PR #50, 2a rodada, 4)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-12-09T15:00:00.000Z') });
+    try {
+      let paid = false;
+      const nowPro: SubscriptionDTO = { ...ESSENTIAL_YEARLY, plan: 'pro', billing: { ...ESSENTIAL_YEARLY.billing!, paidPlan: 'pro', yearlyUpgrade: null } };
+      const getSub = vi.fn(() => (paid ? nowPro : ESSENTIAL_YEARLY));
+      const upgrade = vi.fn(() => ({ orderId: 'ORD-UP', qrCode: '00020126up', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-12-09T15:10:00.000Z' }));
+      const onDone = vi.fn();
+      renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': upgrade }) });
+      await userEvent.click(await screen.findByRole('tab', { name: 'Pix' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Gerar QR code do Pix' }));
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 1_000);
+      expect(await screen.findByText(/Se você já pagou, ainda estamos conferindo/)).toBeInTheDocument();
+      paid = true;
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     } finally {
       vi.useRealTimers();
     }

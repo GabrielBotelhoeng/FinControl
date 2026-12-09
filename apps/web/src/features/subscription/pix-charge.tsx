@@ -12,6 +12,8 @@ import { usePix, useUpgradePix } from './billing-api';
 const hourMinute = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
 const timeInSaoPaulo = (iso: string) => hourMinute.format(new Date(iso));
 const MAX_TIMEOUT_MS = 2_147_483_647;
+/** Depois do vencimento, ainda confere o resumo por 5 minutos (o aviso de um Pix pago no último minuto pode atrasar). */
+const GRACE_MS = 5 * 60_000;
 
 type PixFlowProps<T> = {
   intro: ReactNode;
@@ -27,23 +29,27 @@ type PixFlowProps<T> = {
 /** O QR code vem da API; o estado só muda com o aviso do Mercado Pago, então a tela pergunta a cada 5 s. */
 function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid }: PixFlowProps<T>) {
   const [charge, setCharge] = useState<PixChargeDTO | null>(null);
-  const [expired, setExpired] = useState(false);
-  const sub = useSubscription({ refetchInterval: charge && !expired ? 5_000 : false });
+  // open: QR válido. grace: venceu, mas um Pix pago no último minuto ainda pode chegar, então segue conferindo.
+  // expired: só "venceu", sem consultar mais.
+  const [phase, setPhase] = useState<'open' | 'grace' | 'expired'>('open');
+  const sub = useSubscription({ refetchInterval: charge && phase !== 'expired' ? 5_000 : false });
   const paid = charge !== null && sub.data !== undefined && isPaid(sub.data, charge);
 
   // O prazo é o da API (um QR reaproveitado vence antes dos 30 minutos de um novo).
   useEffect(() => {
     if (!charge) return;
-    const ms = new Date(charge.expiresAt).getTime() - Date.now();
-    if (ms <= 0) {
-      setExpired(true);
-      return;
-    }
-    setExpired(false);
-    // O setTimeout estoura acima de ~24,8 dias e dispararia na hora; um prazo tão longo nem precisa de aviso.
-    if (ms > MAX_TIMEOUT_MS) return;
-    const timer = setTimeout(() => setExpired(true), ms);
-    return () => clearTimeout(timer);
+    const now = Date.now();
+    const expiresAt = new Date(charge.expiresAt).getTime();
+    const next = (): 'open' | 'grace' | 'expired' => {
+      const t = Date.now();
+      return t < expiresAt ? 'open' : t < expiresAt + GRACE_MS ? 'grace' : 'expired';
+    };
+    setPhase(next());
+    const timers = [expiresAt - now, expiresAt + GRACE_MS - now]
+      // O setTimeout estoura acima de ~24,8 dias e dispararia na hora; um prazo tão longo nem precisa de aviso.
+      .filter((ms) => ms > 0 && ms <= MAX_TIMEOUT_MS)
+      .map((ms) => setTimeout(() => setPhase(next()), ms));
+    return () => timers.forEach(clearTimeout);
   }, [charge]);
 
   const generate = () =>
@@ -54,7 +60,7 @@ function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid }: PixF
           onPaid();
           return;
         }
-        setExpired(false);
+        setPhase('open');
         setCharge(c);
       },
       onError: (err) => toast.error(err.message),
@@ -78,11 +84,11 @@ function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid }: PixF
     );
   }
 
-  if (expired && !paid) {
+  if (phase !== 'open' && !paid) {
     return (
       <div className="grid justify-items-center gap-3 text-center">
         <p role="status" className="text-sm font-semibold">
-          Este código venceu.
+          {phase === 'grace' ? 'Este código venceu. Se você já pagou, ainda estamos conferindo.' : 'Este código venceu.'}
         </p>
         <Button loading={request.isPending} onClick={generate}>
           Gerar outro
