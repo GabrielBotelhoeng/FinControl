@@ -24,13 +24,24 @@ export const upgradeButtonLabel = (quote: YearlyUpgradeDTO) => `Mudar para o Pro
  * Sub-projeto 26 (U2, U8): pagar a diferença do upgrade do Essencial anual para o Pro anual, no cartão (pagamento avulso
  * pelo Brick) ou no Pix. A conta só vira Pro com o pagamento aprovado; `onDone` é chamado nessa hora.
  */
+const HELD_FALLBACK = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
+const REJECTED_FALLBACK = 'Cartão recusado. Confira os dados ou use outro cartão.';
+
 export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDone: () => void }) {
   const [method, setMethod] = useState<Method>('card');
-  const [waiting, setWaiting] = useState(false);
-  const [held, setHeld] = useState<string | null>(null);
+  // Quando o cartão ficou em análise (202): só um resumo buscado depois disso conta para encerrar a espera.
+  const [waitingSince, setWaitingSince] = useState<number | null>(null);
+  const [heldByApi, setHeldByApi] = useState<string | null>(null);
+  const [rejected, setRejected] = useState<string | null>(null);
   const card = useUpgradeCard();
-  const sub = useSubscription({ refetchInterval: waiting ? 5_000 : false });
+  const [polling, setPolling] = useState(false);
+  const sub = useSubscription({ refetchInterval: polling ? 5_000 : false });
   const available = sub.data?.billing?.available === true && ensureMercadoPago();
+  const payment = sub.data?.billing?.upgradePayment ?? null;
+  // Pago mas não aplicado: vale também ao abrir a tela; o upgrade fica bloqueado até o acerto manual.
+  const held = heldByApi ?? (payment?.status === 'held' ? (payment.detail ?? HELD_FALLBACK) : null);
+  const waiting = waitingSince !== null && !held;
+  useEffect(() => setPolling(waiting), [waiting]);
 
   // Cartão em análise (202): a conta vira Pro quando o aviso do Mercado Pago chega.
   const approvedLater = waiting && sub.data?.plan === 'pro';
@@ -40,6 +51,15 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
       onDone();
     }
   }, [approvedLater, onDone]);
+
+  // Recusado depois da análise (CodeRabbit PR #50): encerra a espera e volta o formulário com o motivo.
+  const rejectedNow = waiting && sub.dataUpdatedAt > waitingSince && payment?.status === 'rejected';
+  useEffect(() => {
+    if (rejectedNow) {
+      setRejected(payment?.detail ?? REJECTED_FALLBACK);
+      setWaitingSince(null);
+    }
+  }, [rejectedNow, payment]);
 
   return (
     <div className="grid gap-4">
@@ -58,6 +78,11 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
         </p>
       ) : (
         <>
+          {rejected && (
+            <p role="alert" className="rounded-[var(--radius-control)] bg-expense-soft px-4 py-3 text-sm font-semibold text-expense">
+              {rejected}
+            </p>
+          )}
           <div role="tablist" aria-label="Forma de pagamento" className="flex gap-2">
             {(['card', 'pix'] as const).map((m) => (
               <button
@@ -78,18 +103,19 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
               onToken={async (cardToken, last4, paymentMethodId) => {
                 let result;
                 try {
+                  setRejected(null);
                   result = await card.mutateAsync({ method: 'card', cardToken, paymentMethodId, ...(last4 ? { cardLast4: last4 } : {}) });
                 } catch (err) {
                   // Pago mas não aplicado, ou outro pagamento da diferença em andamento: o formulário sai, para ninguém
                   // pagar de novo, e fica o aviso da API. Os outros erros voltam ao formulário (ex.: cartão recusado).
                   if (err instanceof ApiError && (err.code === UPGRADE_HELD || err.code === UPGRADE_IN_PROGRESS)) {
-                    setHeld(err.message);
+                    setHeldByApi(err.message);
                     return;
                   }
                   throw err;
                 }
                 if (result.status === 'pending') {
-                  setWaiting(true);
+                  setWaitingSince(Date.now());
                   return;
                 }
                 toast.success('Pagamento aprovado. O Pro já está liberado.');

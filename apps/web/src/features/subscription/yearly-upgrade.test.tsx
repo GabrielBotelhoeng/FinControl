@@ -87,6 +87,60 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
     expect(screen.queryByRole('button', { name: 'Pagar com o cartão de teste' })).not.toBeInTheDocument();
   });
 
+  describe('cartão em análise que muda depois (billing.upgradePayment, CodeRabbit PR #50, 8)', () => {
+    async function payPending(after: SubscriptionDTO) {
+      let changed = false;
+      const getSub = vi.fn(() => (changed ? after : ESSENTIAL_YEARLY));
+      const onDone = vi.fn();
+      renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, {
+        api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': () => ({ status: 'pending' }) }),
+      });
+      await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
+      expect(await screen.findByText(/Pagamento em análise/)).toBeInTheDocument();
+      changed = true;
+      await vi.advanceTimersByTimeAsync(5_100);
+      return onDone;
+    }
+
+    it('recusado: encerra a espera, mostra o erro e volta o formulário para tentar de novo', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const detail = 'Cartão recusado. Confira os dados ou use outro cartão.';
+        const onDone = await payPending({
+          ...ESSENTIAL_YEARLY,
+          billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'rejected', detail } },
+        });
+        expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+        expect(screen.queryByText(/Pagamento em análise/)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Pagar com o cartão de teste' })).toBeInTheDocument();
+        expect(onDone).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('pago mas não aplicado (held): encerra a espera e mostra o aviso, sem o formulário', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const detail = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
+        await payPending({ ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'held', detail } } });
+        expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+        expect(screen.queryByRole('button', { name: 'Pagar com o cartão de teste' })).not.toBeInTheDocument();
+        expect(screen.queryByText(/Pagamento em análise/)).not.toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('ao abrir com um pagamento já retido (held), mostra o aviso e não oferece pagar de novo', async () => {
+    const detail = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
+    const held: SubscriptionDTO = { ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'pix', status: 'held', detail } } };
+    renderApp(<YearlyUpgrade quote={QUOTE} onDone={vi.fn()} />, { api: fakeApi({ 'GET /me/subscription': held }) });
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+    expect(screen.queryByRole('tab', { name: 'Pix' })).not.toBeInTheDocument();
+  });
+
   it('cartão em análise (202): espera o aviso e termina quando a conta vira Pro', async () => {
     const onDone = vi.fn();
     let approved = false;
