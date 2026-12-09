@@ -170,4 +170,14 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     await request(app).post('/api/v1/billing/change').set(user.auth).send({ plan: 'pro', cycle: 'monthly' }).expect(200);
     expect(await row(user.id)).toMatchObject({ plan: 'essential', billingCycle: 'yearly', pendingPlan: 'pro', pendingCycle: 'monthly' });
   });
+
+  it('A) assina no cartão e paga a diferença no Pix: a assinatura vai para R$ 199,90 anual e vira Pro', async () => {
+    const { app, mp, notify } = setup();
+    const user = await essentialYearly(app, 'cartaopix@fincontrol.dev', 'card');
+    const orderId = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
+    mp.orders.get(orderId)!.status = 'processed';
+    await notify('order', orderId, 'ev20').expect(200);
+    expect(mp.preapprovals.get('pre_1')).toMatchObject({ amountCents: 19990, frequencyMonths: 12 });
+    expect(await row(user.id)).toMatchObject({ plan: 'pro', currentPeriodEnd: END, paymentMethod: 'card', providerRef: 'pre_1' });
+  });
 });
