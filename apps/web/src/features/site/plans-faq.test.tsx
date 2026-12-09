@@ -92,6 +92,13 @@ describe('perguntas', () => {
     expect(first).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('"O FinControl é grátis?" fala dos planos de hoje (Essencial e Pro), não do antigo "Completo" (sub-projeto 26)', () => {
+    expect(FAQ.some((f) => /Completo/.test(f.answer))).toBe(false);
+    const free = FAQ.find((f) => f.question === 'O FinControl é grátis?')!;
+    expect(free.answer).toMatch(/Hoje todos os recursos estão liberados de graça/);
+    expect(free.answer).toMatch(/Essencial e o Pro/);
+  });
+
   it('explica o desconto do upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', async () => {
     await renderSite();
     const section = document.getElementById('perguntas')!;
