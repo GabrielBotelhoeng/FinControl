@@ -71,7 +71,13 @@ export function SubscriptionPanel() {
           <p className="text-sm text-muted">Pago no Pix. Vence em {formatDate(todayInSaoPaulo(new Date(b.currentPeriodEnd)))}.</p>
         )}
       </div>
-      {b.yearlyUpgrade && (
+      {b.upgradePayment?.status === 'held' && (
+        // Pago mas o Pro não foi aplicado: o aviso aparece mesmo sem cotação (o upgrade fica bloqueado até o acerto).
+        <p role="alert" className="rounded-[var(--radius-control)] bg-banana-soft px-4 py-3 text-sm font-semibold">
+          {b.upgradePayment.detail ?? 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.'}
+        </p>
+      )}
+      {b.yearlyUpgrade && b.upgradePayment?.status !== 'held' && (
         // Sub-projeto 26 (U8): do Essencial anual para o Pro anual, paga-se só a diferença dos dias que faltam.
         <div className="grid gap-2">
           <p className="text-sm text-muted">{upgradeExplanation(b.yearlyUpgrade)}</p>

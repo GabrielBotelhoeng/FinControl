@@ -85,6 +85,19 @@ describe('Perfil → Assinatura (sub-projeto 25, M8)', () => {
     }
   });
 
+  it('pagamento da diferença retido (held): mostra o aviso mesmo sem cotação de upgrade (CodeRabbit PR #50, 2a rodada, 5)', async () => {
+    const detail = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
+    const held: SubscriptionDTO = {
+      ...ACTIVE,
+      plan: 'essential',
+      billingCycle: 'yearly',
+      billing: { ...BILLING, paidPlan: 'essential', yearlyUpgrade: null, upgradePayment: { method: 'pix', status: 'held', detail, attemptId: 'ORD-UP' } },
+    };
+    renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': held }) });
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+    expect(screen.queryByRole('button', { name: /Mudar para o Pro por/ })).not.toBeInTheDocument();
+  });
+
   it('sem cotação (Pro, mensal ou teste), não oferece o upgrade com a diferença', async () => {
     renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': ACTIVE }) });
     expect(await screen.findByText('Pro mensal')).toBeInTheDocument();
