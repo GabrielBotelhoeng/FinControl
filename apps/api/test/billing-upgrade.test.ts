@@ -232,4 +232,20 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     const paymentId = [...mp.payments.keys()][0]!;
     expect(await testDb.billingEvent.findUnique({ where: { id: `upgrade-held:${paymentId}` } })).not.toBeNull();
   });
+
+  it('PR #50 (1): Essencial anual com o Pro já agendado ou pago para depois: sem oferta e sem cobrança da diferença', async () => {
+    const { app } = setup();
+    const user = await essentialYearly(app, 'proagendado@fincontrol.dev', 'pix');
+    // Pix antecipado do Pro anual: o Pro entra no fim do Essencial (pending_from) e o período já foi estendido.
+    await testDb.subscription.update({
+      where: { userId: user.id },
+      data: { pendingPlan: 'pro', pendingFrom: END, currentPeriodEnd: new Date(END.getTime() + 365 * DAY_MS) },
+    });
+    expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.yearlyUpgrade).toBeNull();
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(409);
+    // Cartão com o Pro mensal agendado para a renovação (U7): também sem oferta.
+    const other = await essentialYearly(app, 'promensal@fincontrol.dev', 'card');
+    await request(app).post('/api/v1/billing/change').set(other.auth).send({ plan: 'pro', cycle: 'monthly' }).expect(200);
+    expect((await request(app).get('/api/v1/me/subscription').set(other.auth).expect(200)).body.billing.yearlyUpgrade).toBeNull();
+  });
 });

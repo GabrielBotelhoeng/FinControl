@@ -82,7 +82,11 @@ export function effectivePlan(sub: SubscriptionState | null, now: Date, enforced
  */
 export function yearlyUpgradeOffer(sub: SubscriptionState | null, now: Date): { amountCents: number; daysLeft: number; periodEnd: Date } | null {
   if (!sub || sub.status !== 'active' || sub.billingCycle !== 'yearly' || !sub.currentPeriodEnd) return null;
-  if (planNow(sub, now).plan !== 'essential') return null;
+  const current = planNow(sub, now);
+  if (current.plan !== 'essential') return null;
+  // O Pro já agendado (troca para a renovação, ou um Pix antecipado do Pro que estendeu o período): nada a cobrar agora
+  // (CodeRabbit PR #50).
+  if (current.pendingPlan === 'pro') return null;
   const card = sub.paymentMethod === 'card' && !!sub.providerRef && !sub.canceledAt;
   if (!card && sub.paymentMethod !== 'pix') return null;
   const quote = yearlyUpgradeQuote(sub.currentPeriodEnd, now);
