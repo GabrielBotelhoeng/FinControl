@@ -1,6 +1,80 @@
 # HANDOFF — FinControl
 
-_Atualizado em 2026-12-02 (sub-projeto 25, pagamento com Mercado Pago)._
+_Atualizado em 2026-12-09 (sub-projeto 26, upgrade do anual com desconto proporcional)._
+
+## Sub-projeto 26: upgrade do anual com desconto proporcional (2026-12-08/09, branch feat/upgrade-anual-proporcional)
+
+- **Spec:** `docs/superpowers/specs/2026-12-08-fincontrol-sp26-upgrade-anual-proporcional-design.md` (U1–U9). Quem está no Essencial anual passa para o Pro anual pagando só a diferença dos dias que faltam (`yearlyUpgradeQuote` no shared, a mesma conta na web e na API), no Pix (order) ou num pagamento avulso no cartão (Payments API). O vencimento não muda; no cartão, a assinatura do Mercado Pago vai para R$ 199,90 anual antes de o Pro valer.
+- **Onde fica o estado (sem migration):** em `billing_events`. `upgrade-open:<id da conta>` é a última tentativa, com o tipo `upgrade_<pix|card>_<pending|rejected|held|applied>` e o `resource_id` da order (`ORD…`), do pagamento (número) ou `key:<uuid>` (tentativa no cartão gravada antes da cobrança, com a chave de idempotência). `upgrade-applied:<resource_id>` marca a diferença aplicada; `upgrade-held:<resource_id>`, a diferença paga e **retida**.
+
+### Acerto manual de um upgrade RETIDO (`upgrade_held`)
+
+Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta deixou de valer entre o pagamento e o aviso, ou o valor pago ficou abaixo da diferença do dia). A API respondeu 409 `upgrade_held`, o resumo mostra `upgradePayment.status = 'held'`, o log tem "diferença do upgrade paga e não aplicada", e **todo novo pedido de upgrade da conta dá 409 até este acerto**. Rode o SQL no editor do Supabase (projeto de produção), um bloco por vez.
+
+1. **Achar as contas retidas** (ou partir do e-mail com `select id from auth.users where email = 'pessoa@exemplo.com';`):
+
+   ```sql
+   select substring(id from 14) as user_id, type, resource_id, received_at
+   from billing_events
+   where id like 'upgrade-open:%' and type like 'upgrade\_%\_held'
+   order by received_at;
+   ```
+
+   Para uma conta: `select type, resource_id, received_at from billing_events where id = 'upgrade-open:<USER_ID>';` e o registro da retenção: `select * from billing_events where id = 'upgrade-held:<RESOURCE_ID>';`.
+
+2. **Conferir o pagamento no painel do Mercado Pago** (Atividade): busque o `RESOURCE_ID` (número = pagamento no cartão; `ORD…` = order do Pix). Confira que está **aprovado**, o valor e a referência externa `upg_<USER_ID>`. Se não estiver aprovado, não há nada a acertar além de liberar a conta (passo 5, como recusado).
+
+3. **Ver a assinatura de agora:**
+
+   ```sql
+   select status, plan, billing_cycle, current_period_end, payment_method, provider_ref, pending_plan, pending_from, canceled_at
+   from subscriptions where user_id = '<USER_ID>';
+   ```
+
+   **Aplicar o Pro** só se ela continua `active`, `essential`, `yearly`, com `current_period_end` no futuro e sem `pending_plan = 'pro'`, e o valor pago cobre a diferença justa (`yearlyUpgradeQuote` no shared, com o vencimento e a data do pagamento). Senão, **estorne** (passo 4b).
+
+4. **a) Aplicar o Pro.** Se `payment_method = 'card'`, primeiro reajuste a assinatura no Mercado Pago (com o token de produção da Vercel, nunca colado no chat nem em arquivo):
+
+   ```bash
+   curl -X PUT "https://api.mercadopago.com/preapproval/<PROVIDER_REF>" \
+     -H "Authorization: Bearer $MP_ACCESS_TOKEN" -H "Content-Type: application/json" \
+     -d '{"auto_recurring":{"transaction_amount":199.90,"currency_id":"BRL","frequency":12,"frequency_type":"months"}}'
+   ```
+
+   Confira na resposta `"transaction_amount": 199.9` e `"frequency": 12`. Depois, numa transação só, com a mesma trava da API:
+
+   ```sql
+   begin;
+   select pg_advisory_xact_lock(hashtext('profile'), hashtext('<USER_ID>'));
+   update subscriptions
+     set plan = 'pro', billing_cycle = 'yearly', pending_plan = null, pending_cycle = null, pending_from = null, updated_at = now()
+     where user_id = '<USER_ID>' and status = 'active' and plan = 'essential';
+   -- Tem que dizer UPDATE 1; se disser UPDATE 0, rode rollback; e volte ao passo 3.
+   insert into billing_events (id, type, resource_id, received_at, processed_at)
+     values ('upgrade-applied:<RESOURCE_ID>', 'upgrade_applied', '<RESOURCE_ID>', now(), now())
+     on conflict (id) do nothing;
+   update billing_events set type = replace(type, '_held', '_applied') where id = 'upgrade-open:<USER_ID>';
+   commit;
+   ```
+
+   **b) Estornar.** No painel do Mercado Pago, abra o pagamento (ou o pagamento da order do Pix) e use **Devolver** pelo valor total. Espere o estorno aparecer como concluído.
+
+5. **Liberar a conta** (depois do estorno, ou se o pagamento não estava aprovado; depois de aplicar, o passo 4a já liberou):
+
+   ```sql
+   update billing_events set type = replace(type, '_held', '_rejected') where id = 'upgrade-open:<USER_ID>' and type like 'upgrade\_%\_held';
+   ```
+
+   A conta volta a ver a oferta (se ainda valer) e pode pagar de novo. Avise a pessoa pelo e-mail de suporte do que foi feito.
+
+**Nunca:**
+- apagar as linhas `upgrade-held:…` ou `upgrade-applied:…`: elas impedem que um aviso atrasado aplique o mesmo pagamento de novo (ficam como histórico);
+- aplicar o Pro **e** estornar o mesmo pagamento;
+- aplicar o Pro de uma conta no cartão sem antes reajustar a assinatura para R$ 199,90 anual (a renovação cobraria o Essencial);
+- mexer em `current_period_end` (o upgrade não muda o vencimento);
+- rodar o `update subscriptions` fora do `begin … commit` com o `pg_advisory_xact_lock`, ou com o `WHERE` sem `user_id`;
+- liberar a conta (passo 5) antes de o estorno estar concluído no painel;
+- colar o token do Mercado Pago, o e-mail ou qualquer dado do cartão no chat, em issue ou em log.
 
 ## Sub-projeto 25: pagamento com Mercado Pago (2026-12-02, branch feat/pagamento-mercado-pago)
 
