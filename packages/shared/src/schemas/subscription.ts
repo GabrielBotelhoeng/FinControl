@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { todayInSaoPaulo, type DateOnly } from '../dates';
 
 /** Sub-projetos 24 e 25: assinatura e plano efetivo. `incomplete` = conta nova esperando o cartão ou o Pix (M5). */
 export type SubscriptionStatus = 'incomplete' | 'trial' | 'active' | 'expired' | 'courtesy';
@@ -89,6 +90,48 @@ export type SubscribeInput = z.infer<typeof subscribeSchema>;
 export type PixInput = z.infer<typeof pixSchema>;
 export type ChangePlanInput = z.infer<typeof changePlanSchema>;
 export type CardInput = z.infer<typeof cardSchema>;
+
+/**
+ * Sub-projeto 26 (U1): diferença proporcional do upgrade Essencial anual -> Pro anual. Conta os dias pelo calendário de
+ * São Paulo, de hoje até o vencimento (`daysLeft`), sobre os dias do ano pago (`periodDays`: 365, ou 366 com 29/02).
+ * Mínimo cobrado R$ 1,00 e nunca mais que a diferença cheia. Nulo se falta menos de 1 dia (vence hoje ou já venceu):
+ * aí o upgrade fica para a renovação. A web e a API usam esta mesma conta.
+ */
+export function yearlyUpgradeQuote(periodEnd: Date, now: Date): { amountCents: number; daysLeft: number; periodDays: number } | null {
+  const end = todayInSaoPaulo(periodEnd);
+  const daysLeft = daysBetween(todayInSaoPaulo(now), end);
+  if (daysLeft < 1) return null;
+  const periodDays = daysBetween(oneYearBefore(end), end);
+  const full = PLAN_PRICES_CENTS.pro.yearly - PLAN_PRICES_CENTS.essential.yearly;
+  const amountCents = Math.min(full, Math.max(MIN_UPGRADE_CENTS, Math.round((full * Math.min(daysLeft, periodDays)) / periodDays)));
+  return { amountCents, daysLeft, periodDays };
+}
+
+/** U1: o mínimo cobrado pela diferença. */
+export const MIN_UPGRADE_CENTS = 100;
+
+const utcOf = (d: DateOnly) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
+const daysBetween = (from: DateOnly, to: DateOnly) => Math.round((utcOf(to) - utcOf(from)) / 86_400_000);
+/** O mesmo dia um ano antes; 29/02 vira 28/02. */
+function oneYearBefore(d: DateOnly): DateOnly {
+  const year = Number(d.slice(0, 4)) - 1;
+  const month = Number(d.slice(5, 7));
+  const day = Math.min(Number(d.slice(8, 10)), new Date(Date.UTC(year, month, 0)).getUTCDate());
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/** Sub-projeto 26 (U2): a diferença no Pix (QR na tela) ou num pagamento avulso no cartão (token do Brick). */
+export const upgradeSchema = z.discriminatedUnion('method', [
+  z.object({ method: z.literal('pix') }),
+  z.object({ method: z.literal('card'), cardToken, paymentMethodId: z.string().trim().min(1).max(50), cardLast4 }),
+]);
+export type UpgradeInput = z.infer<typeof upgradeSchema>;
+
+/** Resposta do upgrade no cartão: `approved` já virou Pro; `pending` vira com o aviso do Mercado Pago. */
+export type CardUpgradeDTO = { status: 'approved' | 'pending' };
+
+/** Cotação do upgrade no resumo (U8): não nula só quando o upgrade imediato é oferecido. */
+export type YearlyUpgradeDTO = { amountCents: number; daysLeft: number; periodEnd: string };
 
 /** `code` dos 402 da API. */
 export const PLAN_REQUIRED = 'plan_required';
