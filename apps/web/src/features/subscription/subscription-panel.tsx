@@ -1,4 +1,4 @@
-import { PLAN_PRICES_CENTS, todayInSaoPaulo, type SubscriptionDTO } from '@fincontrol/shared';
+import { PLAN_PRICES_CENTS, todayInSaoPaulo, type SubscriptionDTO, type YearlyUpgradeDTO } from '@fincontrol/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
@@ -39,7 +39,9 @@ export function SubscriptionPanel() {
   const changeCard = useChangeCard();
   const [confirm, setConfirm] = useState(false);
   const [newCard, setNewCard] = useState(false);
-  const [upgrading, setUpgrading] = useState(false);
+  // A cotação fica guardada ao abrir a janela: quando o Pro é aplicado, o resumo perde o `yearlyUpgrade`, e o fluxo
+  // precisa continuar montado até o aviso de sucesso (CodeRabbit PR #50).
+  const [upgrading, setUpgrading] = useState<YearlyUpgradeDTO | null>(null);
   if (!sub?.enforced || !sub.billing) return null;
   const b = sub.billing;
   // No teste ainda não há período pago: o acesso vai até o fim do teste (E-009).
@@ -73,7 +75,7 @@ export function SubscriptionPanel() {
         // Sub-projeto 26 (U8): do Essencial anual para o Pro anual, paga-se só a diferença dos dias que faltam.
         <div className="grid gap-2">
           <p className="text-sm text-muted">{upgradeExplanation(b.yearlyUpgrade)}</p>
-          <Button className="justify-self-start" onClick={() => setUpgrading(true)}>
+          <Button className="justify-self-start" onClick={() => setUpgrading(b.yearlyUpgrade)}>
             {upgradeButtonLabel(b.yearlyUpgrade)}
           </Button>
         </div>
@@ -96,9 +98,9 @@ export function SubscriptionPanel() {
           </>
         )}
       </div>
-      {upgrading && b.yearlyUpgrade && (
-        <Dialog open onOpenChange={(o) => !o && setUpgrading(false)} title="Mudar para o Pro anual" description="Pague a diferença no cartão ou no Pix.">
-          <YearlyUpgrade quote={b.yearlyUpgrade} onDone={() => setUpgrading(false)} />
+      {upgrading && (
+        <Dialog open onOpenChange={(o) => !o && setUpgrading(null)} title="Mudar para o Pro anual" description="Pague a diferença no cartão ou no Pix.">
+          <YearlyUpgrade quote={upgrading} onDone={() => setUpgrading(null)} />
         </Dialog>
       )}
       {confirm && (

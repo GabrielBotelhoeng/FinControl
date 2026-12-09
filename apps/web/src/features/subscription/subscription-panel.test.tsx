@@ -1,6 +1,7 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../../app/app-shell';
 import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
@@ -51,6 +52,37 @@ describe('Perfil → Assinatura (sub-projeto 25, M8)', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Mudar para o Pro por R\$\s44,88 agora$/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Mudar para o Pro anual' });
     expect(await within(dialog).findByRole('tab', { name: 'Pix' })).toBeInTheDocument();
+  });
+
+  it('upgrade pago no Pix: a janela só fecha depois do aviso de sucesso, mesmo com o resumo sem a cotação (CodeRabbit PR #50, 7)', async () => {
+    const success = vi.spyOn(toast, 'success');
+    const quote = { amountCents: 4488, daysLeft: 182, periodEnd: '2027-06-08T15:00:00.000Z' };
+    const essentialYearly: SubscriptionDTO = {
+      ...ACTIVE,
+      plan: 'essential',
+      billingCycle: 'yearly',
+      billing: { ...BILLING, paidPlan: 'essential', currentPeriodEnd: quote.periodEnd, yearlyUpgrade: quote },
+    };
+    const nowPro: SubscriptionDTO = { ...essentialYearly, plan: 'pro', billing: { ...essentialYearly.billing!, paidPlan: 'pro', yearlyUpgrade: null } };
+    let paid = false;
+    const getSub = vi.fn(() => (paid ? nowPro : essentialYearly));
+    const upgrade = vi.fn(() => ({ orderId: 'ORD-UP', qrCode: '00020126up', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': upgrade }) });
+      await userEvent.click(await screen.findByRole('button', { name: /Mudar para o Pro por/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Mudar para o Pro anual' });
+      await userEvent.click(await within(dialog).findByRole('tab', { name: 'Pix' }));
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Gerar QR code do Pix' }));
+      expect(await screen.findByRole('img', { name: 'QR code do Pix' })).toBeInTheDocument();
+      paid = true;
+      await vi.advanceTimersByTimeAsync(5_100);
+      await waitFor(() => expect(success).toHaveBeenCalledWith('Pagamento recebido. O Pro já está liberado.'));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    } finally {
+      vi.useRealTimers();
+      success.mockRestore();
+    }
   });
 
   it('sem cotação (Pro, mensal ou teste), não oferece o upgrade com a diferença', async () => {
