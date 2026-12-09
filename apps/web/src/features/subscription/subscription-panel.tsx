@@ -11,6 +11,7 @@ import { useSubscription } from './api';
 import { useCancelSubscription, useChangeCard } from './billing-api';
 import { formatDayMonth } from './blocked-screen';
 import { CardForm } from './card-form';
+import { upgradeButtonLabel, upgradeExplanation, YearlyUpgrade } from './yearly-upgrade';
 
 const PLAN = { essential: 'Essencial', pro: 'Pro' } as const;
 const CYCLE = { monthly: 'mensal', yearly: 'anual' } as const;
@@ -29,6 +30,7 @@ export function SubscriptionPanel() {
   const changeCard = useChangeCard();
   const [confirm, setConfirm] = useState(false);
   const [newCard, setNewCard] = useState(false);
+  const [upgrading, setUpgrading] = useState(false);
   if (!sub?.enforced || !sub.billing) return null;
   const b = sub.billing;
   // No teste ainda não há período pago: o acesso vai até o fim do teste (E-009).
@@ -58,6 +60,15 @@ export function SubscriptionPanel() {
           <p className="text-sm text-muted">Pago no Pix. Vence em {formatDate(todayInSaoPaulo(new Date(b.currentPeriodEnd)))}.</p>
         )}
       </div>
+      {b.yearlyUpgrade && (
+        // Sub-projeto 26 (U8): do Essencial anual para o Pro anual, paga-se só a diferença dos dias que faltam.
+        <div className="grid gap-2">
+          <p className="text-sm text-muted">{upgradeExplanation(b.yearlyUpgrade)}</p>
+          <Button className="justify-self-start" onClick={() => setUpgrading(true)}>
+            {upgradeButtonLabel(b.yearlyUpgrade)}
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         {/* No Pix, pagar o próximo ano só a 7 dias do fim, junto com a faixa (M4). */}
         {(b.paymentMethod !== 'pix' || b.pixRenewalDue) && (
@@ -76,6 +87,11 @@ export function SubscriptionPanel() {
           </>
         )}
       </div>
+      {upgrading && b.yearlyUpgrade && (
+        <Dialog open onOpenChange={(o) => !o && setUpgrading(false)} title="Mudar para o Pro anual" description="Pague a diferença no cartão ou no Pix.">
+          <YearlyUpgrade quote={b.yearlyUpgrade} onDone={() => setUpgrading(false)} />
+        </Dialog>
+      )}
       {confirm && (
         <Dialog
           open

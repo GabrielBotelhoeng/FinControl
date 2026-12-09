@@ -1,5 +1,5 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../../app/app-shell';
@@ -33,6 +33,31 @@ const BILLING = {
 const ACTIVE: SubscriptionDTO = { ...PRO_SUBSCRIPTION, status: 'active', plan: 'pro', billingCycle: 'monthly', enforced: true, billing: BILLING };
 
 describe('Perfil → Assinatura (sub-projeto 25, M8)', () => {
+  it('Essencial anual: oferece o Pro anual pagando só a diferença, com a conta explicada (sub-projeto 26, U8)', async () => {
+    const essentialYearly: SubscriptionDTO = {
+      ...ACTIVE,
+      plan: 'essential',
+      billingCycle: 'yearly',
+      billing: {
+        ...BILLING,
+        paidPlan: 'essential',
+        currentPeriodEnd: '2027-06-08T15:00:00.000Z',
+        yearlyUpgrade: { amountCents: 4488, daysLeft: 182, periodEnd: '2027-06-08T15:00:00.000Z' },
+      },
+    };
+    renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': essentialYearly }) });
+    expect(await screen.findByText(/Você paga só a diferença dos 182 dias que faltam/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^Mudar para o Pro por R\$\s44,88 agora$/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mudar para o Pro anual' });
+    expect(await within(dialog).findByRole('tab', { name: 'Pix' })).toBeInTheDocument();
+  });
+
+  it('sem cotação (Pro, mensal ou teste), não oferece o upgrade com a diferença', async () => {
+    renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': ACTIVE }) });
+    expect(await screen.findByText('Pro mensal')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Mudar para o Pro por/ })).not.toBeInTheDocument();
+  });
+
   it('mostra plano, próxima cobrança e o final do cartão', async () => {
     renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': ACTIVE }) });
     expect(await screen.findByText('Pro mensal')).toBeInTheDocument();
