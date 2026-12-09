@@ -248,4 +248,74 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     await request(app).post('/api/v1/billing/change').set(other.auth).send({ plan: 'pro', cycle: 'monthly' }).expect(200);
     expect((await request(app).get('/api/v1/me/subscription').set(other.auth).expect(200)).body.billing.yearlyUpgrade).toBeNull();
   });
+
+  it('PR #50 (2): pagamento retido (held) bloqueia o upgrade até o acerto manual: 409 upgrade_held, sem nova cobrança', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'retido@fincontrol.dev', 'card');
+    const realCreate = mp.client.createPayment;
+    mp.client.createPayment = async (input) => ({ ...(await realCreate(input)), amountCents: 100 });
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(409);
+    mp.client.createPayment = realCreate;
+    for (const body of [card, { method: 'pix' }]) {
+      expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(body).expect(409)).body.code).toBe('upgrade_held');
+    }
+    expect(mp.calls.filter((c) => c.op === 'createPayment' || c.op === 'createPixOrder')).toHaveLength(1);
+    expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.upgradePayment).toEqual({
+      method: 'card', status: 'held', detail: 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.',
+    });
+  });
+
+  it('PR #50 (3): Pix já pago sem o aviso: o próximo pedido aplica agora (200 approved) em vez de gerar outro', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'semaviso@fincontrol.dev', 'pix');
+    const orderId = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
+    mp.orders.get(orderId)!.status = 'processed';
+    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body).toEqual({ status: 'approved' });
+    expect(mp.calls.filter((c) => c.op === 'createPixOrder')).toHaveLength(1);
+    expect(await row(user.id)).toMatchObject({ plan: 'pro', currentPeriodEnd: END });
+  });
+
+  it('PR #50 (3): cartão pendente que o Mercado Pago aprovou sem o aviso: o próximo pedido aplica agora, sem cobrar de novo', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'cartaosemaviso@fincontrol.dev', 'card');
+    mp.nextPayment('in_process');
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202);
+    mp.payments.get([...mp.payments.keys()][0]!)!.status = 'approved';
+    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200)).body).toEqual({ status: 'approved' });
+    expect(mp.calls.filter((c) => c.op === 'createPayment')).toHaveLength(1);
+    expect(await row(user.id)).toMatchObject({ plan: 'pro' });
+  });
+
+  it('PR #50 (4): a tentativa e a chave de idempotência ficam gravadas antes da cobrança; a nova tentativa usa a mesma chave', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'mesmachave@fincontrol.dev', 'card');
+    const realCreate = mp.client.createPayment;
+    // A cobrança sai no Mercado Pago, mas a resposta se perde (timeout): resultado desconhecido.
+    mp.client.createPayment = async (input) => {
+      await realCreate(input);
+      throw new MercadoPagoError(504, null);
+    };
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(503);
+    mp.client.createPayment = realCreate;
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200);
+    const keys = mp.calls.filter((c) => c.op === 'createPayment').map((c) => (c.args[0] as { idempotencyKey: string }).idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it('PR #50 (4): recusa clara do Mercado Pago na criação (4xx): a próxima tentativa usa uma chave nova', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'chavenova@fincontrol.dev', 'card');
+    const realCreate = mp.client.createPayment;
+    const keys: string[] = [];
+    mp.client.createPayment = async (input) => {
+      keys.push(input.idempotencyKey);
+      if (keys.length === 1) throw new MercadoPagoError(400, 'invalid_token');
+      return realCreate(input);
+    };
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(422);
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
 });

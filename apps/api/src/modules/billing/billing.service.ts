@@ -10,6 +10,8 @@ import { emailHash } from '../subscriptions/subscriptions.repository';
 import type { AccountOps, BillingRepository } from './billing.repository';
 
 export const REFUSED = 'Cartão recusado. Confira os dados ou use outro cartão.';
+/** Sub-projeto 26: cartão ou Pix pago que não virou Pro; o acerto é manual (o resumo mostra o mesmo texto). */
+export const UPGRADE_HELD_MESSAGE = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
 export const UNAVAILABLE = 'O pagamento está indisponível agora. Tente de novo em alguns minutos.';
 const PIX_MINUTES = 30;
 
@@ -130,30 +132,55 @@ export function createBillingService(deps: BillingServiceDeps) {
   const UPGRADE_REF = /^upg_([0-9a-f-]{36})$/i;
   const UPGRADE_UNAVAILABLE = 'O upgrade com desconto não está disponível para a sua assinatura agora.';
   const UPGRADE_BUSY = 'Já existe um pagamento da diferença em andamento.';
-  const UPGRADE_HELD_MESSAGE = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
   /** Pagamento avulso no cartão que ainda pode virar aprovado (ou aprovado esperando o aviso aplicar). */
   const CARD_OPEN = new Set(['pending', 'in_process', 'authorized', 'approved']);
 
+  /** O que fazer com a tentativa anterior de pagar a diferença antes de cobrar de novo (QA item B, CodeRabbit PR #50). */
+  type Previous = { kind: 'none' } | { kind: 'reuse-pix'; charge: PixChargeDTO } | { kind: 'reuse-key'; key: string } | { kind: 'applied' } | { kind: 'held' };
+  const heldError = () => new ConflictError(UPGRADE_HELD_MESSAGE, { code: UPGRADE_HELD });
+  const busyError = () => new ConflictError(UPGRADE_BUSY, { code: UPGRADE_IN_PROGRESS });
+
   /**
-   * Sub-projeto 26 (QA, item B): um pagamento da diferença em aberto não deixa nascer outro. Pix ainda válido (30 min e
-   * pendente no Mercado Pago): o mesmo QR volta para quem pede Pix. Cartão pendente (ou aprovado esperando o aviso), ou
-   * Pix em aberto com pedido de cartão: 409. Já tratado, vencido, recusado ou cancelado: segue para um pagamento novo.
+   * Sob a trava, antes de qualquer cobrança nova: retida (held) bloqueia até o acerto manual; pendente é consultada no
+   * Mercado Pago, e a que já foi paga sem o aviso chegar é aplicada agora, como o aviso faria; Pix válido volta igual;
+   * cartão em análise dá 409; tentativa de cartão gravada sem o pagamento (a resposta se perdeu) reaproveita a mesma
+   * chave de idempotência, para o Mercado Pago não cobrar duas vezes. Recusada, vencida ou aplicada: segue.
    */
-  async function openUpgradeCharge(ops: AccountOps, mp: MercadoPagoClient, method: 'pix' | 'card'): Promise<PixChargeDTO | null> {
+  async function previousAttempt(ops: AccountOps, mp: MercadoPagoClient, method: 'pix' | 'card'): Promise<Previous> {
     const open = await ops.openUpgrade();
-    if (!open || (await ops.upgradeHandled(open.resourceId))) return null;
-    const busy = () => new ConflictError(UPGRADE_BUSY, { code: UPGRADE_IN_PROGRESS });
-    if (open.kind === 'card') {
-      const payment = await callMp(() => mp.getPayment(open.resourceId), UNAVAILABLE);
-      if (CARD_OPEN.has(payment.status)) throw busy();
-      return null;
+    if (!open || open.status === 'applied' || open.status === 'rejected') return { kind: 'none' };
+    if (open.status === 'held') throw heldError();
+    const now = deps.clock().getTime();
+    const fresh = open.createdAt.getTime() + PIX_MINUTES * 60_000 > now;
+    if (open.resourceId.startsWith('key:')) {
+      if (method === 'card') return { kind: 'reuse-key', key: open.resourceId.slice(4) };
+      if (fresh) throw busyError();
+      return { kind: 'none' };
     }
-    const expiresAt = open.createdAt.getTime() + PIX_MINUTES * 60_000;
-    if (expiresAt <= deps.clock().getTime()) return null;
+    if (open.method === 'card') {
+      const payment = await callMp(() => mp.getPayment(open.resourceId), UNAVAILABLE);
+      if (payment.status === 'approved') return reconcile(ops, mp, payment.id, payment.amountCents);
+      if (CARD_OPEN.has(payment.status)) throw busyError();
+      return { kind: 'none' };
+    }
     const order = await callMp(() => mp.getOrder(open.resourceId), UNAVAILABLE);
-    if (order.status !== 'action_required' || !order.qrCode || !order.qrCodeBase64) return null;
-    if (method === 'card') throw busy();
-    return { orderId: order.id, qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt: new Date(expiresAt).toISOString() };
+    if (order.status === 'processed') return reconcile(ops, mp, order.id, order.totalCents);
+    if (order.status !== 'action_required' || !fresh || !order.qrCode || !order.qrCodeBase64) return { kind: 'none' };
+    if (method === 'card') throw busyError();
+    const expiresAt = new Date(open.createdAt.getTime() + PIX_MINUTES * 60_000).toISOString();
+    return { kind: 'reuse-pix', charge: { orderId: order.id, qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt } };
+  }
+
+  /** Pagamento anterior já pago sem o aviso: aplica agora, uma vez só (CodeRabbit PR #50). */
+  async function reconcile(ops: AccountOps, mp: MercadoPagoClient, resourceId: string, paidCents: number | null): Promise<Previous> {
+    let result: 'applied' | 'duplicate' | 'held';
+    try {
+      result = await applyUpgrade(ops, mp, resourceId, paidCents);
+    } catch (err) {
+      throw translate(err, UNAVAILABLE);
+    }
+    logUpgrade(result, 'reconcile', resourceId);
+    return result === 'held' ? { kind: 'held' } : { kind: 'applied' };
   }
 
   /**
@@ -197,6 +224,10 @@ export function createBillingService(deps: BillingServiceDeps) {
     const match = UPGRADE_REF.exec(payment.externalReference ?? '');
     if (!match) return;
     if (payment.status !== 'approved') {
+      if (payment.status === 'rejected' || payment.status === 'cancelled') {
+        // O resumo passa a dizer "recusado" e a web volta o formulário (CodeRabbit PR #50).
+        await deps.repo.withAccount(match[1]!.toLowerCase(), (ops) => ops.markUpgradeRejected(payment.id));
+      }
       deps.logger.info({ paymentId: id, status: payment.status }, 'diferença do upgrade ainda não aprovada');
       return;
     }
@@ -432,11 +463,15 @@ export function createBillingService(deps: BillingServiceDeps) {
       const mp = payingClient();
       const email = payerEmail(claims);
       const ref = `upg_${claims.userId}`;
-      const out = await locked(claims, async (ops) => {
+      // Fase A (sob a trava): confere a oferta e a tentativa anterior; no Pix, cria a order; no cartão, grava a tentativa
+      // com a chave de idempotência ANTES de cobrar, num commit próprio (CodeRabbit PR #50).
+      const first = await locked(claims, async (ops) => {
+        if (!yearlyUpgradeOffer(await ops.read(), deps.clock())) throw new ConflictError(UPGRADE_UNAVAILABLE);
+        const prev = await previousAttempt(ops, mp, input.method);
+        if (prev.kind === 'applied' || prev.kind === 'held') return prev;
+        if (prev.kind === 'reuse-pix') return { kind: 'pix' as const, charge: prev.charge };
         const offer = yearlyUpgradeOffer(await ops.read(), deps.clock());
         if (!offer) throw new ConflictError(UPGRADE_UNAVAILABLE);
-        const reused = await openUpgradeCharge(ops, mp, input.method);
-        if (reused) return { kind: 'pix' as const, charge: reused };
         if (input.method === 'pix') {
           const order = await callMp(
             () =>
@@ -450,40 +485,68 @@ export function createBillingService(deps: BillingServiceDeps) {
             deps.logger.error({ orderId: order.id }, 'order do Pix sem QR code');
             throw new ServiceUnavailableError(UNAVAILABLE);
           }
-          await ops.setOpenUpgrade('pix', order.id, deps.clock());
+          await ops.setOpenUpgrade('pix', 'pending', order.id, deps.clock());
           deps.logger.info({ userId: claims.userId, orderId: order.id, amountCents: offer.amountCents }, 'Pix da diferença do upgrade gerado');
           const expiresAt = new Date(deps.clock().getTime() + PIX_MINUTES * 60_000).toISOString();
           return { kind: 'pix' as const, charge: { orderId: order.id, qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt } };
         }
-        const payment = await callMp(
-          () =>
-            mp.createPayment({
-              amountCents: offer.amountCents, cardToken: input.cardToken, paymentMethodId: input.paymentMethodId, payerEmail: email,
-              externalReference: ref, description: 'FinControl: upgrade para o Pro anual', idempotencyKey: randomUUID(),
-            }),
-          REFUSED,
-        );
-        if (payment.status === 'rejected' || payment.status === 'cancelled') throw new UnprocessableError(REFUSED);
-        await ops.setOpenUpgrade('card', payment.id, deps.clock());
-        if (payment.status !== 'approved') return { kind: 'card' as const, result: { status: 'pending' as const } };
+        const key = prev.kind === 'reuse-key' ? prev.key : randomUUID();
+        if (prev.kind !== 'reuse-key') await ops.setOpenUpgrade('card', 'pending', `key:${key}`, deps.clock());
+        return { kind: 'charge' as const, key };
+      });
+      if (first.kind === 'applied') return { kind: 'card', result: { status: 'approved' } };
+      if (first.kind === 'held') throw heldError();
+      if (first.kind === 'pix') return first;
+      const { key } = first;
+
+      // Fase B (sob a trava): a cobrança com a chave gravada. Uma nova tentativa depois de uma resposta perdida usa a
+      // mesma chave, e o Mercado Pago devolve o mesmo pagamento em vez de cobrar de novo.
+      const card = input as Extract<UpgradeInput, { method: 'card' }>;
+      const second = await locked(claims, async (ops) => {
+        const now = deps.clock();
+        const offer = yearlyUpgradeOffer(await ops.read(), now);
+        if (!offer) {
+          await ops.setOpenUpgrade('card', 'rejected', `key:${key}`, now);
+          return { kind: 'unavailable' as const };
+        }
+        let payment;
+        try {
+          payment = await mp.createPayment({
+            amountCents: offer.amountCents, cardToken: card.cardToken, paymentMethodId: card.paymentMethodId, payerEmail: email,
+            externalReference: ref, description: 'FinControl: upgrade para o Pro anual', idempotencyKey: key,
+          });
+        } catch (err) {
+          // Recusa clara (4xx): nada foi cobrado e a próxima tentativa usa uma chave nova. Resultado desconhecido (5xx,
+          // rede): a tentativa fica, com a mesma chave.
+          if (err instanceof MercadoPagoError && err.refused) await ops.setOpenUpgrade('card', 'rejected', `key:${key}`, now);
+          return { kind: 'error' as const, err };
+        }
+        if (payment.status === 'rejected' || payment.status === 'cancelled') {
+          await ops.setOpenUpgrade('card', 'rejected', payment.id, now);
+          return { kind: 'refused' as const };
+        }
+        await ops.setOpenUpgrade('card', 'pending', payment.id, now);
+        if (payment.status !== 'approved') return { kind: 'pending' as const };
         try {
           const result = await applyUpgrade(ops, mp, payment.id, payment.amountCents);
           logUpgrade(result, 'payment', payment.id);
-          // Item C do QA: aprovado e não aplicado é um erro claro, não "pendente" (o registro fica, por isso o 409 sai
-          // depois do commit).
-          if (result === 'held') return { kind: 'held' as const };
-          return { kind: 'card' as const, result: { status: 'approved' as const } };
+          // Item C do QA: aprovado e não aplicado é um erro claro (o 409 sai depois do commit, para o registro ficar).
+          return result === 'held' ? { kind: 'held' as const } : { kind: 'approved' as const };
         } catch (err) {
           // Pago, mas o reajuste da assinatura falhou: nada mudou aqui, e o aviso do pagamento aplica depois.
           deps.logger.error(
             { userId: claims.userId, paymentId: payment.id, err: err instanceof Error ? err.message : String(err) },
             'upgrade pago e ainda não aplicado; o aviso tenta de novo',
           );
-          return { kind: 'card' as const, result: { status: 'pending' as const } };
+          return { kind: 'pending' as const };
         }
       });
-      if (out.kind === 'held') throw new ConflictError(UPGRADE_HELD_MESSAGE, { code: UPGRADE_HELD });
-      return out;
+      if (second.kind === 'approved') return { kind: 'card', result: { status: 'approved' } };
+      if (second.kind === 'pending') return { kind: 'card', result: { status: 'pending' } };
+      if (second.kind === 'held') throw heldError();
+      if (second.kind === 'unavailable') throw new ConflictError(UPGRADE_UNAVAILABLE);
+      if (second.kind === 'refused') throw new UnprocessableError(REFUSED);
+      throw translate(second.err, REFUSED);
     },
 
     async change(claims: AuthClaims, input: ChangePlanInput): Promise<void> {

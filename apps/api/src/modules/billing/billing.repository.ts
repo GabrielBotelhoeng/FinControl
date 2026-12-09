@@ -41,9 +41,11 @@ export type AccountOps = {
    * `billing_events` (`pix-held:<order>`) para estorno ou acerto manual, sem se perder (CodeRabbit PR #49).
    */
   holdPix(orderId: string, now: Date): Promise<void>;
-  /** Sub-projeto 26: o pagamento da diferença em aberto (o último criado), para não cobrar duas vezes. */
-  openUpgrade(): Promise<{ kind: 'pix' | 'card'; resourceId: string; createdAt: Date } | null>;
-  setOpenUpgrade(kind: 'pix' | 'card', resourceId: string, now: Date): Promise<void>;
+  /** Sub-projeto 26: a última tentativa de pagar a diferença, para não cobrar duas vezes (CodeRabbit PR #50). */
+  openUpgrade(): Promise<UpgradeAttempt | null>;
+  setOpenUpgrade(method: UpgradeAttempt['method'], status: UpgradeAttempt['status'], resourceId: string, now: Date): Promise<void>;
+  /** O aviso trouxe a recusa do pagamento desta tentativa. */
+  markUpgradeRejected(resourceId: string): Promise<void>;
   /** Sub-projeto 26: esta diferença de upgrade (order ou pagamento) já foi tratada? */
   upgradeHandled(resourceId: string): Promise<boolean>;
   /** Diferença paga que não pode virar Pro agora (não oferecido mais, ou valor menor): registrada para acerto manual. */
@@ -53,6 +55,36 @@ export type AccountOps = {
   /** Pix anual pago (M4): +12 meses a partir do fim do período em vigor (ou de agora), uma vez por order. */
   applyPix(orderId: string, plan: PaidPlan, now: Date): Promise<'applied' | 'duplicate' | 'gone'>;
 };
+
+/**
+ * Sub-projeto 26: a última tentativa de pagar a diferença do upgrade, em `billing_events` (`upgrade-open:<conta>`, tipo
+ * `upgrade_<forma>_<estado>`), sem migration. `resourceId` é a order ou o pagamento; `key:<uuid>` é a tentativa no cartão
+ * gravada antes da cobrança, com a chave de idempotência (CodeRabbit PR #50).
+ */
+export type UpgradeAttempt = {
+  method: 'pix' | 'card';
+  status: 'pending' | 'rejected' | 'held' | 'applied';
+  resourceId: string;
+  createdAt: Date;
+};
+
+const ATTEMPT_TYPE = /^upgrade_(pix|card)_(pending|rejected|held|applied|open)$/;
+
+export async function readUpgradeAttempt(db: DbClient, userId: string): Promise<UpgradeAttempt | null> {
+  const row = await db.billingEvent.findUnique({ where: { id: `upgrade-open:${userId}` }, select: { type: true, resourceId: true, receivedAt: true } });
+  const match = row ? ATTEMPT_TYPE.exec(row.type) : null;
+  if (!row || !match) return null;
+  // `upgrade_<forma>_open` é o formato do QA do SP26, antes deste: pendente.
+  const status = match[2] === 'open' ? 'pending' : (match[2] as UpgradeAttempt['status']);
+  return { method: match[1] as UpgradeAttempt['method'], status, resourceId: row.resourceId, createdAt: row.receivedAt };
+}
+
+/** Muda o estado da tentativa, se ela ainda é a deste pagamento. */
+async function setAttemptStatus(db: DbClient, userId: string, resourceId: string, status: UpgradeAttempt['status']): Promise<void> {
+  const attempt = await readUpgradeAttempt(db, userId);
+  if (!attempt || attempt.resourceId !== resourceId) return;
+  await db.billingEvent.update({ where: { id: `upgrade-open:${userId}` }, data: { type: `upgrade_${attempt.method}_${status}` } });
+}
 
 /**
  * Escritas da cobrança (sub-projeto 25). Toda mudança de estado pega a trava do perfil (a mesma da criação, da
@@ -134,15 +166,12 @@ export function createBillingRepository(db: Db) {
               });
               return 'applied';
             },
-            openUpgrade: async () => {
-              const open = await tx.billingEvent.findUnique({ where: { id: `upgrade-open:${userId}` }, select: { type: true, resourceId: true, receivedAt: true } });
-              if (!open) return null;
-              return { kind: open.type === 'upgrade_open_card' ? 'card' : 'pix', resourceId: open.resourceId, createdAt: open.receivedAt };
-            },
-            setOpenUpgrade: async (kind, resourceId, now) => {
-              const data = { type: `upgrade_open_${kind}`, resourceId, receivedAt: now, processedAt: null };
+            openUpgrade: () => readUpgradeAttempt(tx, userId),
+            setOpenUpgrade: async (method, status, resourceId, now) => {
+              const data = { type: `upgrade_${method}_${status}`, resourceId, receivedAt: now, processedAt: null };
               await tx.billingEvent.upsert({ where: { id: `upgrade-open:${userId}` }, create: { id: `upgrade-open:${userId}`, ...data }, update: data });
             },
+            markUpgradeRejected: (resourceId) => setAttemptStatus(tx, userId, resourceId, 'rejected'),
             upgradeHandled: async (resourceId) =>
               (await tx.billingEvent.count({ where: { id: { in: [`upgrade-applied:${resourceId}`, `upgrade-held:${resourceId}`] } } })) > 0,
             holdUpgrade: async (resourceId, now) => {
@@ -150,6 +179,7 @@ export function createBillingRepository(db: Db) {
                 data: [{ id: `upgrade-held:${resourceId}`, type: 'upgrade_held', resourceId, receivedAt: now, processedAt: now }],
                 skipDuplicates: true,
               });
+              await setAttemptStatus(tx, userId, resourceId, 'held');
             },
             applyUpgrade: async (resourceId, now) => {
               const first = await tx.billingEvent.createMany({
@@ -161,6 +191,7 @@ export function createBillingRepository(db: Db) {
                 where: { userId },
                 data: { plan: 'pro', billingCycle: 'yearly', pendingPlan: null, pendingCycle: null, pendingFrom: null },
               });
+              await setAttemptStatus(tx, userId, resourceId, 'applied');
               return 'applied';
             },
             pixHandled: async (orderId) =>
