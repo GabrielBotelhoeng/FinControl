@@ -106,11 +106,31 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
     }
   });
 
+  it('Pix: o prazo vem do expiresAt da API, e o QR vencido mostra "Este código venceu" com "Gerar outro" (CodeRabbit 5)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-12-09T15:00:00.000Z') });
+    try {
+      // QR reaproveitado: vence às 15:10 UTC (12:10 em São Paulo), não 30 minutos depois de agora.
+      const upgrade = vi.fn(() => ({ orderId: 'ORD-UP', qrCode: '00020126up', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-12-09T15:10:00.000Z' }));
+      renderApp(<YearlyUpgrade quote={QUOTE} onDone={vi.fn()} />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY, 'POST /billing/upgrade': upgrade }) });
+      await userEvent.click(await screen.findByRole('tab', { name: 'Pix' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Gerar QR code do Pix' }));
+      expect(await screen.findByText('Esperando o pagamento… O código vale até 12:10.')).toBeInTheDocument();
+
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 1_000);
+      expect(await screen.findByText('Este código venceu.')).toBeInTheDocument();
+      expect(screen.queryByRole('img', { name: 'QR code do Pix' })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Gerar outro' }));
+      await waitFor(() => expect(upgrade).toHaveBeenCalledTimes(2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('Pix: gera o QR da diferença e termina quando a conta vira Pro', async () => {
     const onDone = vi.fn();
     let approved = false;
     const getSub = vi.fn(() => (approved ? NOW_PRO : ESSENTIAL_YEARLY));
-    const upgrade = vi.fn(() => ({ orderId: 'ORD-UP', qrCode: '00020126up', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-12-09T15:30:00.000Z' }));
+    const upgrade = vi.fn(() => ({ orderId: 'ORD-UP', qrCode: '00020126up', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }));
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': upgrade }) });

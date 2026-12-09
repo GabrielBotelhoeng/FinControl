@@ -9,6 +9,10 @@ import { useSubscription } from './api';
 import { APP_PLANS } from './app-plans';
 import { usePix, useUpgradePix } from './billing-api';
 
+const hourMinute = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+const timeInSaoPaulo = (iso: string) => hourMinute.format(new Date(iso));
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
 type PixFlowProps<T> = {
   intro: ReactNode;
   request: UseMutationResult<PixChargeDTO, Error, T>;
@@ -22,8 +26,33 @@ type PixFlowProps<T> = {
 /** O QR code vem da API; o estado só muda com o aviso do Mercado Pago, então a tela pergunta a cada 5 s. */
 function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid }: PixFlowProps<T>) {
   const [charge, setCharge] = useState<PixChargeDTO | null>(null);
-  const sub = useSubscription({ refetchInterval: charge ? 5_000 : false });
+  const [expired, setExpired] = useState(false);
+  const sub = useSubscription({ refetchInterval: charge && !expired ? 5_000 : false });
   const paid = charge !== null && sub.data !== undefined && isPaid(sub.data, charge);
+
+  // O prazo é o da API (um QR reaproveitado vence antes dos 30 minutos de um novo).
+  useEffect(() => {
+    if (!charge) return;
+    const ms = new Date(charge.expiresAt).getTime() - Date.now();
+    if (ms <= 0) {
+      setExpired(true);
+      return;
+    }
+    setExpired(false);
+    // O setTimeout estoura acima de ~24,8 dias e dispararia na hora; um prazo tão longo nem precisa de aviso.
+    if (ms > MAX_TIMEOUT_MS) return;
+    const timer = setTimeout(() => setExpired(true), ms);
+    return () => clearTimeout(timer);
+  }, [charge]);
+
+  const generate = () =>
+    request.mutate(input, {
+      onSuccess: (c) => {
+        setExpired(false);
+        setCharge(c);
+      },
+      onError: (err) => toast.error(err.message),
+    });
 
   useEffect(() => {
     if (paid) {
@@ -36,8 +65,21 @@ function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid }: PixF
     return (
       <div className="grid gap-3">
         <p className="text-sm text-muted">{intro}</p>
-        <Button loading={request.isPending} onClick={() => request.mutate(input, { onSuccess: setCharge, onError: (err) => toast.error(err.message) })}>
+        <Button loading={request.isPending} onClick={generate}>
           Gerar QR code do Pix
+        </Button>
+      </div>
+    );
+  }
+
+  if (expired && !paid) {
+    return (
+      <div className="grid justify-items-center gap-3 text-center">
+        <p role="status" className="text-sm font-semibold">
+          Este código venceu.
+        </p>
+        <Button loading={request.isPending} onClick={generate}>
+          Gerar outro
         </Button>
       </div>
     );
@@ -65,7 +107,7 @@ function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid }: PixF
         </div>
       </label>
       <p role="status" className="text-sm font-semibold">
-        Esperando o pagamento… O código vale por 30 minutos.
+        Esperando o pagamento… O código vale até {timeInSaoPaulo(charge.expiresAt)}.
       </p>
     </div>
   );

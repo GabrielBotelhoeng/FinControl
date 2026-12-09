@@ -191,7 +191,7 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
   });
 
   it('Pix só no anual: QR code e "copia e cola", esperando o aviso (M4)', async () => {
-    const pix = vi.fn(() => ({ orderId: 'ORD1', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-11-11T15:30:00.000Z' }));
+    const pix = vi.fn(() => ({ orderId: 'ORD1', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }));
     renderApp(<PlansPage fullScreen />, { api: fakeApi({ 'GET /me/subscription': INCOMPLETE, 'POST /billing/pix': pix }) });
     await userEvent.click(await screen.findByRole('button', { name: /Escolher Essencial/ }));
     expect(screen.queryByRole('tab', { name: 'Pix' })).not.toBeInTheDocument();
@@ -221,7 +221,7 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
       },
     };
     const onPaid = vi.fn();
-    const pix = vi.fn(() => ({ orderId: 'ORD2', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-12-08T15:30:00.000Z' }));
+    const pix = vi.fn(() => ({ orderId: 'ORD2', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }));
     renderApp(<PixCharge plan="pro" onPaid={onPaid} />, { api: fakeApi({ 'GET /me/subscription': paidYear, 'POST /billing/pix': pix }) });
     await userEvent.click(await screen.findByRole('button', { name: 'Gerar QR code do Pix' }));
     expect(await screen.findByText(/Esperando o pagamento/)).toBeInTheDocument();
@@ -241,7 +241,7 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     let paid = false;
     // Depois do aviso, a order nova está aplicada; o plano pago continua Pro até o fim do período (a rotina troca depois).
     const getSub = vi.fn(() => (paid ? { ...paidPro, billing: { ...paidPro.billing!, paidPixOrderId: 'ORD3', pendingPlan: 'essential' as const } } : paidPro));
-    const pix = vi.fn(() => ({ orderId: 'ORD3', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-12-08T15:30:00.000Z' }));
+    const pix = vi.fn(() => ({ orderId: 'ORD3', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }));
     const onPaid = vi.fn();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
