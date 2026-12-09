@@ -14,6 +14,7 @@ import { useAuth } from '../auth/auth-context';
 import { useProfile, useUpdateProfile } from './api';
 import { NotificationSettings } from './notification-settings';
 import { DeleteAccountDialog } from './delete-account-dialog';
+import { SubscriptionPanel } from '../subscription/subscription-panel';
 
 function NameForm({ initial }: { initial: string }) {
   const update = useUpdateProfile();
@@ -73,6 +74,7 @@ export default function ProfilePage() {
               />
             </div>
           </Panel>
+          <SubscriptionPanel />
           <NotificationSettings prefs={profile.data.notificationPrefs} />
           <Panel className="flex flex-wrap items-center justify-between gap-4 p-6">
             <div>

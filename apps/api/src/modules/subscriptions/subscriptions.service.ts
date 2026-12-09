@@ -1,6 +1,5 @@
-import type { EffectivePlan, SubscriptionDTO } from '@fincontrol/shared';
-import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, trialEndFrom, type SubscriptionState } from '../../domain/plans';
-import { UnauthorizedError } from '../../http/errors';
+import type { BillingDTO, EffectivePlan, SubscriptionDTO } from '@fincontrol/shared';
+import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, PIX_RENEWAL_NOTICE_DAYS, planNow, trialEndFrom, type SubscriptionState } from '../../domain/plans';
 import type { Logger } from '../../infra/logger';
 import type { Notifier } from '../../infra/notifier';
 import type { AuthClaims } from '../../infra/token-verifier';
@@ -15,6 +14,8 @@ export type SubscriptionsServiceDeps = {
   enforced: boolean;
   courtesyEmails: readonly string[];
   logger: Logger;
+  /** Sub-projeto 25: o Mercado Pago está configurado. */
+  billingAvailable?: boolean;
   /** Contas apagadas por rodada (padrão 50); os testes usam um lote menor. */
   deleteBatch?: number;
 };
@@ -34,13 +35,10 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     const now = deps.clock();
     let sub = await deps.repo.find(claims.userId);
     if (!sub) {
-      if (deps.enforced) await deps.repo.createInitial(claims, { now, courtesyEmails: deps.courtesyEmails });
+      if (deps.enforced) await deps.repo.createInitial(claims, { now, courtesyEmails: deps.courtesyEmails, enforced: true });
       else await deps.repo.ensureLegacy(claims.userId, claims.email, now);
       sub = await deps.repo.find(claims.userId);
     }
-    // Passo A da exclusão da rotina já rodou: o perfil ainda existe, então o provisionamento deixa passar; aqui não
-    // (só contas `expired` pagam a consulta a mais). O `requireActive` chama isto em toda rota autenticada.
-    if (sub?.status === 'expired' && (await deps.repo.isRemembered(claims.userId))) throw new UnauthorizedError();
     const email = claims.email?.trim().toLowerCase() || null;
     if (!sub || !email) return sub;
     const listed = deps.courtesyEmails.includes(email);
@@ -58,6 +56,25 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
       return { ...sub, status: 'trial', trialEndsAt };
     }
     return sub;
+  }
+
+  function billingOf(sub: SubscriptionState, now: Date): BillingDTO {
+    const end = sub.currentPeriodEnd;
+    const pixRenewalDue =
+      sub.paymentMethod === 'pix' && sub.status === 'active' && end !== null && end > now && end.getTime() - now.getTime() <= PIX_RENEWAL_NOTICE_DAYS * DAY_MS;
+    return {
+      // Dá para criar um pagamento: credenciais e a cobrança ligada, como no `subscribe` e no `pix` (CodeRabbit PR #49).
+      available: (deps.billingAvailable ?? false) && deps.enforced,
+      paymentMethod: sub.paymentMethod ?? null,
+      paidPlan: sub.status === 'courtesy' ? null : planNow(sub, now).plan,
+      paidPixOrderId: sub.paymentMethod === 'pix' ? (sub.providerRef ?? null) : null,
+      currentPeriodEnd: end?.toISOString() ?? null,
+      cardLast4: sub.cardLast4 ?? null,
+      pendingPlan: planNow(sub, now).pendingPlan,
+      pendingCycle: planNow(sub, now).pendingCycle,
+      canceledAt: sub.canceledAt?.toISOString() ?? null,
+      pixRenewalDue,
+    };
   }
 
   return {
@@ -85,13 +102,36 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
         daysUntilDelete: deleteAt ? daysLeft(deleteAt, now) : null,
         enforced: deps.enforced,
         proData: plan === 'essential' ? await deps.repo.proDataCounts(claims.userId) : null,
+        billing: sub ? billingOf(sub, now) : null,
       };
     },
 
     /** Rotina diária (P4): expira quem terminou e apaga quem está bloqueado há mais de 30 dias. Desligada, não faz nada. */
     async runDaily(): Promise<{ enforced: boolean; expired: number; deleted: number; failed: number }> {
-      if (!deps.enforced) return { enforced: false, expired: 0, deleted: 0, failed: 0 };
+      let deleted = 0;
+      let failed = 0;
+      // Um orçamento por rodada (CodeRabbit PR #49): as pendentes usam no máximo a metade (25 de 50), e as expiradas
+      // ficam com o resto, nunca menos que a outra metade, para pendentes que falham sempre não tomarem todas as vagas.
+      const total = deps.deleteBatch ?? DELETE_BATCH;
+      let budget = total;
+      // Primeiro, as exclusões que pararam depois do Auth (a pessoa já não consegue entrar para pedir de novo). Roda
+      // mesmo com a chave desligada: o DELETE /me existe nos dois modos (CodeRabbit PR #49).
+      for (const userId of await deps.repo.pendingDeletions(Math.ceil(total / 2))) {
+        budget -= 1;
+        try {
+          if (!(await deps.profile.deleteAccountAuthFirstIf(userId, async () => true))) continue;
+          deleted += 1;
+          deps.logger.info({ userId }, 'exclusão de conta pendente terminada');
+        } catch (err) {
+          failed += 1;
+          deps.logger.error({ err, userId }, 'falha ao terminar a exclusão pendente');
+        }
+      }
+      // Expirar e apagar por idade seguem atrás da chave.
+      if (!deps.enforced) return { enforced: false, expired: 0, deleted, failed };
       const now = deps.clock();
+      const switched = await deps.repo.applyPixRenewals(now);
+      if (switched.length) deps.logger.info({ count: switched.length }, 'troca de plano agendada no Pix aplicada');
       const expired = await deps.repo.expireDue(now);
       for (const { userId, expiredAt } of expired) {
         // P5: a porta fica pronta; um aviso que falha nunca impede a rotina.
@@ -100,9 +140,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
           .catch((err: unknown) => deps.logger.error({ err, userId }, 'falha ao avisar o fim da assinatura'));
       }
       const cutoff = new Date(now.getTime() - GRACE_DAYS * DAY_MS);
-      const ids = await deps.repo.expiredBefore(cutoff, deps.deleteBatch ?? DELETE_BATCH);
-      let deleted = 0;
-      let failed = 0;
+      const ids = budget > 0 ? await deps.repo.expiredBefore(cutoff, budget) : [];
       for (const userId of ids) {
         try {
           // Confere de novo sob a trava: quem virou cortesia (ou pagou) desde a seleção fica (CodeRabbit PR #48).

@@ -2,6 +2,7 @@ import type { AppConfig } from '../config/env';
 import type { AiClient } from '../infra/ai-client';
 import type { AuthAdmin } from '../infra/auth-admin';
 import type { Logger } from '../infra/logger';
+import type { MercadoPagoClient } from '../infra/mercadopago-client';
 import type { Notifier } from '../infra/notifier';
 import type { Db } from '../infra/prisma';
 import type { PushSender } from '../infra/push-sender';
@@ -22,4 +23,6 @@ export type AppDeps = {
   aiClient?: AiClient;
   /** Avisos por e-mail da assinatura (P5); sem ele, nada é enviado. */
   notifier?: Notifier;
+  /** Mercado Pago; nos testes, um falso. Sem ele, o container usa o cliente HTTP com `MP_ACCESS_TOKEN` (se houver). */
+  mercadoPago?: MercadoPagoClient;
 };

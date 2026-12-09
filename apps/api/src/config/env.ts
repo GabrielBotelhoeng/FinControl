@@ -37,10 +37,20 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v ? v.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean) : [])),
+  // Sub-projeto 25: Mercado Pago. Sem o token, as rotas de pagamento respondem 503. Credenciais de TESTE no
+  // desenvolvimento e nas prévias; as de produção só no lançamento (M10).
+  MP_ACCESS_TOKEN: z.string().regex(/^(APP_USR|TEST)-[\w-]+$/, 'Access token do Mercado Pago inválido').optional(),
+  // Assinatura secreta dos avisos (Suas integrações → Webhooks); confere o x-signature.
+  MP_WEBHOOK_SECRET: z.string().min(16).optional(),
+  // Só no sandbox: o e-mail do comprador de teste (o Mercado Pago não aceita pagador real com vendedor de teste).
+  MP_TEST_PAYER_EMAIL: z.email().optional(),
 }).refine(
   (e) => [e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY, e.VAPID_SUBJECT].every((v) => v === undefined) || [e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY, e.VAPID_SUBJECT].every((v) => v !== undefined),
   { message: 'Informe VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY e VAPID_SUBJECT juntas', path: ['VAPID_PUBLIC_KEY'] },
-);
+).refine((e) => (e.MP_ACCESS_TOKEN === undefined) === (e.MP_WEBHOOK_SECRET === undefined), {
+  message: 'Informe MP_ACCESS_TOKEN e MP_WEBHOOK_SECRET juntas',
+  path: ['MP_ACCESS_TOKEN'],
+});
 
 function isValidRegex(source: string): boolean {
   try {

@@ -47,7 +47,13 @@ export function useUpdateNotificationPrefs() {
   });
 }
 
+/**
+ * 204 → excluída (sem corpo). 202 → em andamento: a conta já está bloqueada e a rotina diária termina a exclusão; o
+ * `detail` é o aviso para a pessoa. 503 vira erro, como as outras falhas.
+ */
+export type DeleteAccountResult = { status: 'pending'; detail: string } | undefined;
+
 export function useDeleteAccount() {
   const api = useApi();
-  return useMutation({ mutationFn: () => api.del('/me') });
+  return useMutation({ mutationFn: () => api.del<DeleteAccountResult>('/me') });
 }

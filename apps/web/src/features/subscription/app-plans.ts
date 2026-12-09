@@ -1,4 +1,4 @@
-import type { PaidPlan } from '@fincontrol/shared';
+import { PLAN_PRICES_CENTS, type PaidPlan } from '@fincontrol/shared';
 
 /**
  * Planos e preços dentro do app (sub-projeto 24, P1 e P2), em centavos. O site ainda mostra os planos antigos de
@@ -11,8 +11,8 @@ export const APP_PLANS: AppPlan[] = [
   {
     id: 'essential',
     name: 'Essencial',
-    monthlyCents: 1099,
-    yearlyCents: 10990,
+    monthlyCents: PLAN_PRICES_CENTS.essential.monthly,
+    yearlyCents: PLAN_PRICES_CENTS.essential.yearly,
     features: [
       'Contas, cartões e faturas',
       'Lançamentos, recorrências, categorias, subcategorias e tags',
@@ -26,8 +26,8 @@ export const APP_PLANS: AppPlan[] = [
   {
     id: 'pro',
     name: 'Pro',
-    monthlyCents: 1999,
-    yearlyCents: 19990,
+    monthlyCents: PLAN_PRICES_CENTS.pro.monthly,
+    yearlyCents: PLAN_PRICES_CENTS.pro.yearly,
     features: [
       'Tudo do Essencial',
       'Assistente com IA',

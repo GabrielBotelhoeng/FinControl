@@ -27,7 +27,8 @@ const run = (app: typeof on.app) => request(app).get('/api/v1/internal/cron/subs
 async function account(data: object | null, opts: { isAnonymous?: boolean } = {}) {
   const user = await newUser({ isAnonymous: opts.isAnonymous, email: `cron-${crypto.randomUUID()}@fincontrol.dev` });
   await request(on.app).get('/api/v1/me').set(user.auth).expect(200);
-  if (data) await testDb.subscription.update({ where: { userId: user.id }, data });
+  // Sub-projeto 25: a conta nova nasce aguardando pagamento; sem outro status, o teste do Pro (como no sub-projeto 24).
+  if (data) await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'trial', ...data } });
   return user.id;
 }
 
@@ -83,6 +84,8 @@ describe('rotina diária das assinaturas (critério 4)', () => {
     expect((await run(on.app).expect(200)).body).toMatchObject({ deleted: 0, failed: 1 });
     expect(on.authAdmin.deleted).not.toContain(id);
 
+    // No dia seguinte: a espera de quem falhou (CodeRabbit PR #49) já passou.
+    await testDb.deletedUser.update({ where: { id }, data: { claimedUntil: ago(1) } });
     expect((await run(on.app).expect(200)).body).toMatchObject({ deleted: 1, failed: 0 });
     expect(on.authAdmin.deleted).toContain(id);
     expect(await testDb.profile.findUnique({ where: { id } })).toBeNull();
@@ -93,6 +96,16 @@ describe('rotina diária das assinaturas (critério 4)', () => {
     const id = await account({ status: 'expired', expiredAt: ago(60) });
     expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 0, failed: 0 });
     expect(await testDb.profile.findUnique({ where: { id } })).not.toBeNull();
+  });
+
+  it('com a chave desligada, ainda termina as exclusões que pararam depois do Auth (CodeRabbit PR #49)', async () => {
+    const pending = await account({ status: 'active', plan: 'pro', currentPeriodEnd: ahead(30) });
+    await testDb.deletedUser.create({ data: { id: pending } });
+    const old = await account({ status: 'expired', expiredAt: ago(60) });
+    expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 1, failed: 0 });
+    expect(await testDb.profile.findUnique({ where: { id: pending } })).toBeNull();
+    // Expirar e apagar por idade continuam atrás da chave.
+    expect(await testDb.profile.findUnique({ where: { id: old } })).not.toBeNull();
   });
 
   it('exige o segredo do cron', async () => {
@@ -109,7 +122,7 @@ describe('corrida entre a cortesia e a exclusão (CodeRabbit PR #48)', () => {
     const authAdmin = fakeAuthAdmin();
     const clock = () => FIXED_NOW;
     const profile = createProfileService({
-      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock, courtesyEmails: [] }), authAdmin,
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock, courtesyEmails: [], enforced: true }), authAdmin,
     });
     const real = createSubscriptionsRepository(testDb);
     const repo = {
@@ -174,13 +187,13 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
       },
     };
     const clock = () => FIXED_NOW;
-    const profile = createProfileService({ repo: profileRepo, provisioner: createProvisioner(testDb, { clock, courtesyEmails: [] }), authAdmin });
+    const profile = createProfileService({ repo: profileRepo, provisioner: createProvisioner(testDb, { clock, courtesyEmails: [], enforced: true }), authAdmin });
     const real = createSubscriptionsRepository(testDb);
     const service = createSubscriptionsService({
       repo: real, profile, notifier: silentNotifier, clock, enforced: true, courtesyEmails: [], logger: createLogger('silent'),
       ...(o.deleteBatch ? { deleteBatch: o.deleteBatch } : {}),
     });
-    return { service, authAdmin, real };
+    return { service, authAdmin, real, profile };
   }
 
   async function expiredUser() {
@@ -204,10 +217,153 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     expect(await first.real.setCourtesy(user.id, 'expired')).toBe(false);
     expect(await testDb.subscription.findUnique({ where: { userId: user.id } })).toMatchObject({ status: 'expired' });
 
+    // No dia seguinte: a espera de quem falhou (CodeRabbit PR #49) já passou.
+    await testDb.deletedUser.update({ where: { id: user.id }, data: { claimedUntil: ago(1) } });
     const second = routineWith();
     expect(await second.service.runDaily()).toMatchObject({ deleted: 1, failed: 0 });
     expect(second.authAdmin.deleted).toEqual([user.id]);
     expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it('DELETE /me com os dados falhando depois do Auth: a conta fica lembrada e a rotina termina, até a cortesia (CodeRabbit PR #49)', async () => {
+    const user = await newUser({ email: `cortesia-${crypto.randomUUID()}@fincontrol.dev` });
+    await request(on.app).get('/api/v1/me').set(user.auth).expect(200);
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'courtesy' } });
+    const first = routineWith({ failDataOnce: true });
+    // Passou do Auth: o pedido está aceito e em andamento (202 na rota), não um erro (CodeRabbit PR #49).
+    expect(await first.profile.deleteAccount(user.id)).toBe('pending');
+    expect(first.authAdmin.deleted).toEqual([user.id]);
+    expect(await testDb.deletedUser.findUnique({ where: { id: user.id } })).not.toBeNull();
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).not.toBeNull();
+
+    const second = routineWith();
+    expect(await second.service.runDaily()).toMatchObject({ deleted: 1, failed: 0 });
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it('a rotina não assume uma exclusão em andamento pelo DELETE /me; a pessoa termina a dela (CodeRabbit PR #49)', async () => {
+    const user = await newUser({ email: `andamento-${crypto.randomUUID()}@fincontrol.dev` });
+    await request(on.app).get('/api/v1/me').set(user.auth).expect(200);
+    const cron = routineWith();
+    const authAdmin = fakeAuthAdmin();
+    let during: unknown = null;
+    const manual = createProfileService({
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
+      beforeDelete: async () => {
+        during = await cron.service.runDaily();
+      },
+    });
+    await manual.deleteAccount(user.id);
+    expect(during).toMatchObject({ deleted: 0, failed: 0 });
+    expect(cron.authAdmin.deleted).toEqual([]);
+    expect(authAdmin.deleted).toEqual([user.id]);
+    expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it('DELETE que herda a marca de uma exclusão anterior e recebe recusa clara do Auth: 503 e a marca fica para a rotina terminar (CodeRabbit PR #49, 3ª rodada)', async () => {
+    const id = await account({ status: 'courtesy' });
+    // A exclusão anterior apagou o Auth, parou nos dados e soltou a posse (espera zero).
+    await testDb.deletedUser.create({ data: { id, claimId: crypto.randomUUID(), claimedUntil: null, attempts: 1, lastAttemptAt: ago(0) } });
+    const authAdmin = fakeAuthAdmin();
+    authAdmin.refuseNext = true;
+    const profile = createProfileService({
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
+    });
+    await expect(profile.deleteAccount(id)).rejects.toMatchObject({ status: 503 });
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).toMatchObject({ claimedUntil: null, attempts: 2 });
+    const cron = routineWith();
+    expect(await cron.service.runDaily()).toMatchObject({ deleted: 1 });
+    expect(await testDb.profile.findUnique({ where: { id } })).toBeNull();
+  });
+
+  it('DELETE novo com recusa clara do Auth (ex.: 401) desfaz a marca que ele mesmo criou', async () => {
+    const id = await account({ status: 'courtesy' });
+    const authAdmin = fakeAuthAdmin();
+    authAdmin.refuseNext = true;
+    const profile = createProfileService({
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
+    });
+    await expect(profile.deleteAccount(id)).rejects.toMatchObject({ status: 503 });
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).toBeNull();
+  });
+
+  it('DELETE novo com resultado desconhecido no Auth (timeout, rede, 5xx): a marca fica, sem dono, e a rotina retoma (CodeRabbit PR #49, 4ª rodada)', async () => {
+    const id = await account({ status: 'courtesy' });
+    const authAdmin = fakeAuthAdmin();
+    authAdmin.failNext = true;
+    const profile = createProfileService({
+      repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
+    });
+    expect(await profile.deleteAccount(id)).toBe('pending');
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).toMatchObject({ claimedUntil: null });
+    const cron = routineWith();
+    expect(await cron.service.runDaily()).toMatchObject({ deleted: 1 });
+    expect(await testDb.profile.findUnique({ where: { id } })).toBeNull();
+  });
+
+  it('Auth com resultado desconhecido e o dropClaim falhando: continua "em andamento" e a marca fica (CodeRabbit PR #49, 6ª rodada)', async () => {
+    const id = await account({ status: 'courtesy' });
+    const authAdmin = fakeAuthAdmin();
+    authAdmin.failNext = true;
+    const real = createProfileRepository(testDb);
+    const repo = { ...real, dropClaim: async () => Promise.reject(new Error('banco caiu ao soltar a posse')) };
+    const profile = createProfileService({
+      repo, provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
+    });
+    expect(await profile.deleteAccount(id)).toBe('pending');
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).not.toBeNull();
+  });
+
+  it('só o dono da tentativa desfaz a marca; posse vencida pode ser assumida (CodeRabbit PR #49)', async () => {
+    const id = await account({ status: 'courtesy' });
+    const repo = createProfileRepository(testDb);
+    const first = (await repo.claimDeletion(id, async () => true))?.claimId;
+    expect(first).toEqual(expect.any(String));
+    expect(await repo.claimDeletion(id, async () => true)).toBeNull();
+    await repo.releaseClaim(id, crypto.randomUUID());
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).not.toBeNull();
+    await testDb.deletedUser.update({ where: { id }, data: { claimedUntil: ago(1) } });
+    const second = (await repo.claimDeletion(id, async () => true))?.claimId;
+    expect(second).toEqual(expect.any(String));
+    expect(second).not.toBe(first);
+    await repo.releaseClaim(id, first!);
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).not.toBeNull();
+    await repo.releaseClaim(id, second!);
+    expect(await testDb.deletedUser.findUnique({ where: { id } })).toBeNull();
+  });
+
+  it('exclusão pendente que falha vai para o fim da fila e a próxima rodada tenta outra (CodeRabbit PR #49)', async () => {
+    const a = await account({ status: 'courtesy' });
+    const b = await account({ status: 'courtesy' });
+    await testDb.deletedUser.create({ data: { id: a, deletedAt: ago(3), lastAttemptAt: ago(3) } });
+    await testDb.deletedUser.create({ data: { id: b, deletedAt: ago(2), lastAttemptAt: ago(2) } });
+    const run1 = routineWith({ failAuthFor: new Set([a]), deleteBatch: 1 });
+    expect(await run1.service.runDaily()).toMatchObject({ deleted: 0, failed: 1 });
+    const run2 = routineWith({ failAuthFor: new Set([a]), deleteBatch: 1 });
+    expect(await run2.service.runDaily()).toMatchObject({ deleted: 1, failed: 0 });
+    expect(run2.authAdmin.deleted).toEqual([b]);
+    expect(await testDb.deletedUser.findUnique({ where: { id: a } })).toMatchObject({ attempts: 1, deletedAt: ago(3) });
+  });
+
+  it('um orçamento de exclusões por rodada: as pendentes gastam o lote antes das expiradas (CodeRabbit PR #49)', async () => {
+    const pending = await account({ status: 'courtesy' });
+    await testDb.deletedUser.create({ data: { id: pending } });
+    const old = (await expiredUser()).id;
+    const run1 = routineWith({ deleteBatch: 1 });
+    expect(await run1.service.runDaily()).toMatchObject({ deleted: 1 });
+    expect(run1.authAdmin.deleted).toEqual([pending]);
+    expect(await testDb.profile.findUnique({ where: { id: old } })).not.toBeNull();
+  });
+
+  it('pendentes que falham sempre não tomam todas as vagas: as expiradas têm a metade delas (CodeRabbit PR #49, 3ª rodada)', async () => {
+    const a = await account({ status: 'courtesy' });
+    const b = await account({ status: 'courtesy' });
+    await testDb.deletedUser.createMany({ data: [{ id: a }, { id: b }] });
+    const old = (await expiredUser()).id;
+    const run1 = routineWith({ failAuthFor: new Set([a, b]), deleteBatch: 2 });
+    expect(await run1.service.runDaily()).toMatchObject({ deleted: 1, failed: 1 });
+    expect(run1.authAdmin.deleted).toEqual([old]);
+    expect(await testDb.profile.findUnique({ where: { id: old } })).toBeNull();
   });
 
   it('contas que falham sempre vão para o fim da fila: a que ficou de fora do lote é processada na rodada seguinte', async () => {
@@ -224,5 +380,64 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
     expect(await run2.service.runDaily()).toMatchObject({ deleted: 1 });
     expect(run2.authAdmin.deleted).toEqual([c.id]);
     expect(await testDb.profile.findUnique({ where: { id: c.id } })).toBeNull();
+  });
+});
+
+describe('rotina diária, sub-projeto 25', () => {
+  beforeEach(resetDb);
+
+  it('apaga a conta aguardando pagamento 30 dias depois de criada (M5), e não a de 29 dias', async () => {
+    const old = await account({ status: 'incomplete', createdAt: ago(31) });
+    const young = await account({ status: 'incomplete', createdAt: ago(29) });
+    expect((await testDb.subscription.findUnique({ where: { userId: old } }))?.status).toBe('incomplete');
+    const res = await run(on.app).expect(200);
+    expect(res.body).toMatchObject({ deleted: 1 });
+    expect(await testDb.profile.findUnique({ where: { id: old } })).toBeNull();
+    expect(await testDb.profile.findUnique({ where: { id: young } })).not.toBeNull();
+  });
+
+  it('tolerância de cobrança: cartão em vigor só expira 3 dias depois do fim; cancelado expira no fim', async () => {
+    const base = { status: 'active' as const, plan: 'pro' as const, billingCycle: 'monthly' as const, currentPeriodEnd: ago(2), paymentMethod: 'card' as const };
+    const live = await account({ ...base, providerRef: 'pre_1' });
+    const gone = await account({ ...base, providerRef: 'pre_2', canceledAt: ago(2) });
+    await run(on.app).expect(200);
+    expect(await testDb.subscription.findUnique({ where: { userId: live } })).toMatchObject({ status: 'active' });
+    expect(await testDb.subscription.findUnique({ where: { userId: gone } })).toMatchObject({ status: 'expired', expiredAt: ago(2) });
+    await testDb.subscription.update({ where: { userId: live }, data: { currentPeriodEnd: ago(3) } });
+    await run(on.app).expect(200);
+    expect(await testDb.subscription.findUnique({ where: { userId: live } })).toMatchObject({ status: 'expired', expiredAt: FIXED_NOW });
+  });
+
+  it('renovação que trava a linha antes da expiração: a expiração relê a própria linha e não derruba a renovada (CodeRabbit PR #49)', async () => {
+    const id = await account({ status: 'active', plan: 'pro', billingCycle: 'monthly', currentPeriodEnd: ago(1), paymentMethod: 'pix', providerRef: 'ORD1' });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => { locked = r; });
+    const renewal = testDb.$transaction(async (tx) => {
+      await tx.subscription.update({ where: { userId: id }, data: { currentPeriodEnd: ahead(365) } });
+      locked();
+      await gate;
+    }, { timeout: 20_000 });
+    await holding;
+    // O Prisma só dispara a consulta no `then`: o Promise.resolve a manda já, enquanto a renovação segura a linha.
+    const expiring = Promise.resolve(createSubscriptionsRepository(testDb).expireDue(FIXED_NOW));
+    try {
+      // Espera a expiração ficar de fato parada na trava da linha (com prazo), em vez de um tempo fixo.
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const [blocked] = await testDb.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND query ILIKE '%UPDATE "subscriptions"%expired%'`;
+        if (blocked && blocked.n > 0) break;
+        if (Date.now() > deadline) throw new Error('a expiração não chegou a esperar a trava da renovação');
+        await new Promise((r) => setImmediate(r));
+      }
+    } finally {
+      release();
+    }
+    await renewal;
+    expect(await expiring).toEqual([]);
+    expect(await testDb.subscription.findUnique({ where: { userId: id } })).toMatchObject({ status: 'active', plan: 'pro', currentPeriodEnd: ahead(365) });
   });
 });

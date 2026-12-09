@@ -17,6 +17,12 @@ describe('PrivacyPage', () => {
     expect(screen.getByRole('link', { name: /Voltar/ })).toHaveAttribute('href', '/entrar');
   });
 
+  it('diz que os pagamentos são do Mercado Pago e que não guardamos o cartão (M11)', async () => {
+    renderApp(<PrivacyPage />, { route: '/privacidade', path: '/privacidade' });
+    expect(await screen.findByText(/Mercado Pago:/)).toBeInTheDocument();
+    expect(screen.getByText(/não guarda os dados do cartão/)).toBeInTheDocument();
+  });
+
   it('informa a base legal de cada finalidade (LGPD art. 7º)', async () => {
     renderApp(<PrivacyPage />, { route: '/privacidade', path: '/privacidade' });
     // Cada base precisa estar no item da sua finalidade, não só em algum lugar da página.

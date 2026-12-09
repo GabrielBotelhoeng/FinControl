@@ -73,9 +73,11 @@ describe('tela de planos (sub-projeto 24, P1)', () => {
     expect(yearlyPerMonthCents({ ...APP_PLANS[0]!, yearlyCents: 10990 })).toBe(916);
     expect(yearlyPerMonthCents({ ...APP_PLANS[1]!, yearlyCents: 19990 })).toBe(1666);
     renderApp(<PlansPage />);
-    const essential = await screen.findByRole('listitem', { name: 'Essencial' });
-    expect(norm(essential.textContent)).toContain(norm(`(${formatBRL(916)} por mês)`));
-    expect(norm(screen.getByRole('listitem', { name: 'Pro' }).textContent)).toContain(norm(`(${formatBRL(1666)} por mês)`));
+    // Sub-projeto 25: o anual aparece pela chave Mensal/Anual.
+    await userEvent.click(await screen.findByRole('radio', { name: 'Anual' }));
+    const essential = screen.getByRole('listitem', { name: 'Essencial' });
+    expect(norm(essential.textContent)).toContain(norm(`${formatBRL(916)} por mês`));
+    expect(norm(screen.getByRole('listitem', { name: 'Pro' }).textContent)).toContain(norm(`${formatBRL(1666)} por mês`));
   });
 
   it('mostra Essencial e Pro com os preços de P1, sem plano grátis, e a contagem do teste', async () => {
@@ -86,10 +88,10 @@ describe('tela de planos (sub-projeto 24, P1)', () => {
     const essential = screen.getByRole('listitem', { name: 'Essencial' });
     const pro = screen.getByRole('listitem', { name: 'Pro' });
     expect(norm(essential.textContent)).toContain(norm(formatBRL(1099)));
-    expect(norm(essential.textContent)).toContain(norm(formatBRL(10990)));
     expect(norm(pro.textContent)).toContain(norm(formatBRL(1999)));
-    expect(norm(pro.textContent)).toContain(norm(formatBRL(19990)));
     expect(screen.queryByText('Grátis')).not.toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('A assinatura pelo app chega em breve.');
+    await userEvent.click(screen.getByRole('radio', { name: 'Anual' }));
+    expect(norm(essential.textContent)).toContain(norm(formatBRL(10990)));
+    expect(norm(pro.textContent)).toContain(norm(formatBRL(19990)));
   });
 });

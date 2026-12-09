@@ -58,3 +58,10 @@ export class UnprocessableError extends AppError {
     super(422, 'Regra de negócio violada', detail);
   }
 }
+
+/** Sub-projeto 25: o Mercado Pago não respondeu ou não está configurado. */
+export class ServiceUnavailableError extends AppError {
+  constructor(detail: string) {
+    super(503, 'Serviço indisponível', detail);
+  }
+}

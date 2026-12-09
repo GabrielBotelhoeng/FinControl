@@ -47,4 +47,14 @@ describe('loadConfig', () => {
     expect(loadConfig({ ...process.env, COURTESY_EMAILS: ' Eu@X.com, ,ju@y.com ' }).COURTESY_EMAILS).toEqual(['eu@x.com', 'ju@y.com']);
     expect(loadConfig({ ...process.env, COURTESY_EMAILS: undefined }).COURTESY_EMAILS).toEqual([]);
   });
+
+  it('Mercado Pago (sub-projeto 25): opcional, token e segredo juntos', () => {
+    const base = { ...process.env, MP_ACCESS_TOKEN: undefined, MP_WEBHOOK_SECRET: undefined, MP_TEST_PAYER_EMAIL: undefined };
+    expect(loadConfig(base).MP_ACCESS_TOKEN).toBeUndefined();
+    const ok = loadConfig({ ...base, MP_ACCESS_TOKEN: 'APP_USR-123-abc', MP_WEBHOOK_SECRET: 'segredo-de-teste-123', MP_TEST_PAYER_EMAIL: 'test_user_1@testuser.com' });
+    expect(ok.MP_ACCESS_TOKEN).toBe('APP_USR-123-abc');
+    expect(ok.MP_TEST_PAYER_EMAIL).toBe('test_user_1@testuser.com');
+    expect(() => loadConfig({ ...base, MP_ACCESS_TOKEN: 'APP_USR-123-abc' })).toThrow(/MP_ACCESS_TOKEN/);
+    expect(() => loadConfig({ ...base, MP_ACCESS_TOKEN: 'chave-qualquer', MP_WEBHOOK_SECRET: 'segredo-de-teste-123' })).toThrow(/MP_ACCESS_TOKEN/);
+  });
 });

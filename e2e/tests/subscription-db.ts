@@ -41,3 +41,19 @@ export async function setPlan(userId: string, plan: 'essential' | 'pro' | 'expir
     await client.end();
   }
 }
+
+/** Simula o cartão cadastrado (sub-projeto 25): a conta aguardando pagamento entra no teste de 7 dias. */
+export async function startTrial(userId: string): Promise<void> {
+  const client = new pg.Client({ connectionString: DATABASE_URL });
+  await client.connect();
+  try {
+    const updated = await client.query(
+      `UPDATE subscriptions SET status = 'trial', plan = 'pro', billing_cycle = 'monthly', trial_ends_at = now() + interval '7 days'
+       WHERE user_id = $1 AND status = 'incomplete'`,
+      [userId],
+    );
+    if (updated.rowCount !== 1) throw new Error(`Conta ${userId} não estava aguardando pagamento`);
+  } finally {
+    await client.end();
+  }
+}

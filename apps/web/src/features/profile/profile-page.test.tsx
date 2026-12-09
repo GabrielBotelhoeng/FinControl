@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { toast } from 'sonner';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api-client';
 import { fakeApi, fakeGateway, signedIn } from '../../test/fakes';
 import { renderApp } from '../../test/render';
@@ -31,6 +32,37 @@ describe('ProfilePage', () => {
     await userEvent.click(confirm);
     await waitFor(() => expect(api.del).toHaveBeenCalledWith('/me'));
     expect(gateway.signOut).toHaveBeenCalled();
+  });
+
+  async function deleteAccount(deleteResponse: unknown) {
+    const { gateway } = fakeGateway(signedIn());
+    const api = fakeApi({ 'GET /me': profile, 'DELETE /me': deleteResponse });
+    renderApp(<ProfilePage />, { api, gateway, extraRoutes: { '/entrar': <p>Entrada</p> } });
+    await userEvent.click(await screen.findByRole('button', { name: 'Excluir minha conta' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Digite EXCLUIR para confirmar'), 'EXCLUIR');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Excluir definitivamente' }));
+    expect(await screen.findByText('Entrada')).toBeInTheDocument();
+    expect(gateway.signOut).toHaveBeenCalled();
+  }
+
+  it('excluída na hora (204): aviso de sucesso e volta à entrada', async () => {
+    const success = vi.spyOn(toast, 'success');
+    const info = vi.spyOn(toast, 'info');
+    await deleteAccount(undefined);
+    expect(success).toHaveBeenCalledWith('Sua conta e todos os seus dados foram excluídos.');
+    expect(info).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it('exclusão em andamento (202): sai, volta à entrada e mostra o aviso da API como informação, não como sucesso', async () => {
+    const success = vi.spyOn(toast, 'success');
+    const info = vi.spyOn(toast, 'info');
+    const detail = 'Recebemos o seu pedido. A exclusão da conta está em andamento e será concluída automaticamente.';
+    await deleteAccount({ status: 'pending', detail });
+    expect(info).toHaveBeenCalledWith(detail);
+    expect(success).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
   });
 
   it('tem o link "Ver relatórios" (no celular, os relatórios não estão na barra; R12)', async () => {

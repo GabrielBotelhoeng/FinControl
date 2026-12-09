@@ -11,6 +11,7 @@ import { cn } from '../lib/cn';
 import { NotificationBell } from '../features/notifications/bell';
 import { useProLocked, useSubscription } from '../features/subscription/api';
 import { BlockedScreen } from '../features/subscription/blocked-screen';
+import { PixRenewalBanner } from '../features/subscription/pix-renewal-banner';
 import { TrialBanner } from '../features/subscription/trial-banner';
 import { TransactionForm } from '../features/transactions/transaction-form';
 import { BAR_ITEMS, isInMore, MORE_ITEMS, NAV_ITEMS } from './nav';
@@ -108,13 +109,23 @@ export function AppShell() {
       </main>
     );
   }
+  if (subscription?.enforced && subscription.status === 'incomplete') {
+    // M5: a conta nova escolhe o plano antes de usar o app.
+    return (
+      <main className="mx-auto w-full max-w-4xl px-5 py-8 md:px-10">
+        <Suspense fallback={<ListSkeleton />}>
+          <PlansPage fullScreen />
+        </Suspense>
+      </main>
+    );
+  }
   if (subscription?.plan === 'blocked') {
     // Bloqueada (P4): só a tela de bloqueio e a de planos, sem o menu do app.
     if (pathname === '/planos') {
       return (
         <main className="mx-auto w-full max-w-4xl px-5 py-8 md:px-10">
           <Suspense fallback={<ListSkeleton />}>
-            <PlansPage />
+            <PlansPage fullScreen />
           </Suspense>
           <Link to="/" className="mt-6 inline-block font-semibold underline underline-offset-2">
             Voltar
@@ -125,6 +136,7 @@ export function AppShell() {
     return <BlockedScreen subscription={subscription} />;
   }
   const trialDays = subscription?.enforced && subscription.status === 'trial' ? subscription.trialDaysLeft : null;
+  const pixEnd = subscription?.enforced && subscription.billing?.pixRenewalDue ? subscription.billing.currentPeriodEnd : null;
 
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[248px_minmax(0,1fr)]">
@@ -165,6 +177,11 @@ export function AppShell() {
           {trialDays != null && (
             <div className="order-last w-full sm:order-none sm:w-auto">
               <TrialBanner days={trialDays} />
+            </div>
+          )}
+          {pixEnd && (
+            <div className="order-last w-full sm:order-none sm:w-auto">
+              <PixRenewalBanner endsAt={pixEnd} />
             </div>
           )}
           <div className={cn('ml-auto', isDemo && 'sm:ml-0')}>

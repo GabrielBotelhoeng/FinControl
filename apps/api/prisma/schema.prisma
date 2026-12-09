@@ -79,7 +79,9 @@ enum AssetKind {
 }
 
 /// Sub-projeto 24: estado da assinatura. O plano efetivo sai de `effectivePlan` (src/domain/plans.ts).
+/// `incomplete` (sub-projeto 25, M5): conta nova esperando o cartão ou o Pix.
 enum SubscriptionStatus {
+  incomplete
   trial
   active
   expired
@@ -94,6 +96,12 @@ enum PaidPlan {
 enum BillingCycle {
   monthly
   yearly
+}
+
+/// Sub-projeto 25: como a assinatura é paga.
+enum PaymentMethod {
+  card
+  pix
 }
 
 enum Frequency {
@@ -520,8 +528,13 @@ model AssetValuation {
 /// Auditoria final (LGPD): ids de contas excluídas. Um token antigo, ainda válido, não recria o perfil.
 /// Guarda só o id (um UUID que o Supabase nunca reaproveita), sem nenhum dado pessoal.
 model DeletedUser {
-  id        String   @id @db.Uuid
-  deletedAt DateTime @default(now()) @map("deleted_at") @db.Timestamptz
+  id            String    @id @db.Uuid
+  deletedAt     DateTime  @default(now()) @map("deleted_at") @db.Timestamptz
+  /// Sub-projeto 25 (CodeRabbit PR #49): dono da tentativa de exclusão em andamento e até quando a posse vale.
+  claimId       String?   @map("claim_id") @db.Uuid
+  claimedUntil  DateTime? @map("claimed_until") @db.Timestamptz
+  attempts      Int       @default(0)
+  lastAttemptAt DateTime? @map("last_attempt_at") @db.Timestamptz
 
   @@map("deleted_users")
 }
@@ -538,11 +551,22 @@ model Subscription {
   expiredAt        DateTime?          @map("expired_at") @db.Timestamptz
   provider         String?
   providerRef      String?            @map("provider_ref")
+  /// Sub-projeto 25 (M7): o que muda na próxima renovação (downgrade, troca de ciclo).
+  pendingPlan      PaidPlan?          @map("pending_plan")
+  pendingCycle     BillingCycle?      @map("pending_cycle")
+  /// Sub-projeto 25 (CodeRabbit PR #49): a troca agendada no Pix vale a partir daqui (o fim do período já pago).
+  pendingFrom      DateTime?          @map("pending_from") @db.Timestamptz
+  paymentMethod    PaymentMethod?     @map("payment_method")
+  /// Só os 4 últimos dígitos, para o Perfil (M11). Nenhum outro dado do cartão.
+  cardLast4        String?            @map("card_last4")
+  /// Assinatura do cartão cancelada (pela pessoa ou pelo Mercado Pago): o acesso segue até o fim do período (M6, M8).
+  canceledAt       DateTime?          @map("canceled_at") @db.Timestamptz
   createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime           @updatedAt @map("updated_at") @db.Timestamptz
   user             Profile            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([status, expiredAt])
+  @@index([providerRef])
   @@map("subscriptions")
 }
 
@@ -553,4 +577,16 @@ model TrialHistory {
   usedAt    DateTime @default(now()) @map("used_at") @db.Timestamptz
 
   @@map("trial_history")
+}
+
+/// Avisos do Mercado Pago (sub-projeto 25, M9): um por evento, para processar uma vez só. Sem dados do cartão nem do
+/// pagador. `pix-applied:<order>` também mora aqui: cada order paga soma 12 meses uma vez só.
+model BillingEvent {
+  id          String    @id
+  type        String
+  resourceId  String    @map("resource_id")
+  receivedAt  DateTime  @default(now()) @map("received_at") @db.Timestamptz
+  processedAt DateTime? @map("processed_at") @db.Timestamptz
+
+  @@map("billing_events")
 }

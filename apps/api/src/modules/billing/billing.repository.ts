@@ -1,0 +1,202 @@
+import type { BillingCycle, PaidPlan } from '@fincontrol/shared';
+import { addMonthsUtc, type SubscriptionState } from '../../domain/plans';
+import type { Db, DbClient } from '../../infra/prisma';
+import { lockProfile } from '../../infra/profile-lock';
+
+const SELECT = {
+  status: true, plan: true, billingCycle: true, trialEndsAt: true, currentPeriodEnd: true, expiredAt: true, createdAt: true,
+  providerRef: true, paymentMethod: true, cardLast4: true, pendingPlan: true, pendingCycle: true, pendingFrom: true, canceledAt: true,
+} as const;
+
+type PlanChange = { plan: PaidPlan; cycle: BillingCycle; pendingPlan: PaidPlan | null; pendingCycle: BillingCycle | null };
+
+/** O que as ações da pessoa fazem dentro da trava da conta (leitura → Mercado Pago → gravação). */
+export type AccountOps = {
+  read(): Promise<SubscriptionState | null>;
+  /** Reserva o teste do e-mail. Falso se o e-mail já testou. */
+  claimTrial(emailHash: string, now: Date): Promise<boolean>;
+  /** Com `trialEndsAt`, vira `trial`; sem, fica como está até o aviso da primeira cobrança. */
+  saveCard(data: { trialEndsAt: Date | null; plan: PaidPlan; cycle: BillingCycle; providerRef: string; cardLast4: string | null }): Promise<void>;
+  /** M7: plano e ciclo de agora e o que entra na renovação. Só na assinatura do cartão que ainda é a da conta. */
+  applyChange(providerRef: string, data: PlanChange): Promise<boolean>;
+  /** M6 e M8: cancelada; o acesso segue até o fim do período (a rotina diária expira depois). */
+  markCanceled(providerRef: string, now: Date): Promise<boolean>;
+  setCard(providerRef: string, cardLast4: string | null): Promise<boolean>;
+  /**
+   * Cobrança do cartão aprovada (CodeRabbit PR #49): `active` e o período até a próxima cobrança, nunca para trás. O
+   * plano e o ciclo vêm do que foi cobrado (`charged`): se batem com o que a conta espera (a troca agendada, ou o plano
+   * de agora), entram e a troca sai; se não batem, houve uma mudança depois desta cobrança (ex.: upgrade na hora), e ela
+   * fica. Cada cobrança vale uma vez (`charge-applied:<id>`). Só a assinatura que é a da conta.
+   */
+  activateCharge(
+    providerRef: string,
+    chargeId: string,
+    data: { charged: { plan: PaidPlan; cycle: BillingCycle }; periodEnd: Date },
+    now: Date,
+  ): Promise<'applied' | 'duplicate' | 'other'>;
+  /** Esta order de Pix já foi tratada (aplicada, ou guardada para tratamento manual)? */
+  pixHandled(orderId: string): Promise<boolean>;
+  /**
+   * Pix pago que não pode virar acesso agora (conta em cortesia, cuja regra apagaria o período): fica registrado em
+   * `billing_events` (`pix-held:<order>`) para estorno ou acerto manual, sem se perder (CodeRabbit PR #49).
+   */
+  holdPix(orderId: string, now: Date): Promise<void>;
+  /** Pix anual pago (M4): +12 meses a partir do fim do período em vigor (ou de agora), uma vez por order. */
+  applyPix(orderId: string, plan: PaidPlan, now: Date): Promise<'applied' | 'duplicate' | 'gone'>;
+};
+
+/**
+ * Escritas da cobrança (sub-projeto 25). Toda mudança de estado pega a trava do perfil (a mesma da criação, da
+ * exclusão e da rotina diária) e confere que a conta não foi apagada no meio.
+ */
+export function createBillingRepository(db: Db) {
+  /** Uma escrita sob a trava do perfil; `gone` se a conta já foi apagada. */
+  function locked<T>(userId: string, fn: (tx: DbClient) => Promise<T>, gone: T): Promise<T> {
+    return db.$transaction(async (tx) => {
+      await lockProfile(tx, userId);
+      if (await tx.deletedUser.findUnique({ where: { id: userId }, select: { id: true } })) return gone;
+      return fn(tx);
+    });
+  }
+
+  return {
+    find(userId: string): Promise<SubscriptionState | null> {
+      return db.subscription.findUnique({ where: { userId }, select: SELECT });
+    },
+    /**
+     * Ações da pessoa (assinar, trocar, cancelar, cartão, Pix; Review Focus 4 e CodeRabbit PR #49): a conta fica
+     * travada da leitura até a gravação, incluindo a chamada ao Mercado Pago (até 10 s, o limite do cliente). Duas
+     * ações ao mesmo tempo viram uma fila: a segunda espera e lê o estado novo, e o Mercado Pago e a conta mudam na
+     * mesma ordem. Se algo lançar, a transação desfaz o que foi gravado (inclusive a reserva do teste). Nulo = a conta
+     * já foi apagada (ou está sendo).
+     */
+    withAccount<T>(userId: string, fn: (ops: AccountOps) => Promise<T>): Promise<T | null> {
+      return db.$transaction(
+        async (tx) => {
+          await lockProfile(tx, userId);
+          if (await tx.deletedUser.findUnique({ where: { id: userId }, select: { id: true } })) return null;
+          const canceled = async (providerRef: string, now: Date) =>
+            (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null, pendingFrom: null } })).count === 1;
+          return fn({
+            read: () => tx.subscription.findUnique({ where: { userId }, select: SELECT }),
+            // P9: `skipDuplicates` + `count`, como na criação da conta.
+            claimTrial: async (emailHash, now) => (await tx.trialHistory.createMany({ data: [{ emailHash, usedAt: now }], skipDuplicates: true })).count === 1,
+            saveCard: async (data) => {
+              await tx.subscription.update({
+                where: { userId },
+                data: {
+                  ...(data.trialEndsAt ? { status: 'trial', trialEndsAt: data.trialEndsAt } : {}),
+                  plan: data.plan, billingCycle: data.cycle, pendingPlan: null, pendingCycle: null, pendingFrom: null,
+                  provider: 'mercadopago', providerRef: data.providerRef, paymentMethod: 'card', cardLast4: data.cardLast4, canceledAt: null,
+                },
+              });
+            },
+            applyChange: async (providerRef, data) =>
+              (
+                await tx.subscription.updateMany({
+                  where: { userId, providerRef, canceledAt: null },
+                  data: { plan: data.plan, billingCycle: data.cycle, pendingPlan: data.pendingPlan, pendingCycle: data.pendingCycle, pendingFrom: null },
+                })
+              ).count === 1,
+            markCanceled: canceled,
+            setCard: async (providerRef, cardLast4) => (await tx.subscription.updateMany({ where: { userId, providerRef }, data: { cardLast4 } })).count === 1,
+            activateCharge: async (providerRef, chargeId, data, now) => {
+              const sub = await tx.subscription.findFirst({
+                where: { userId, providerRef },
+                select: { currentPeriodEnd: true, plan: true, billingCycle: true, pendingPlan: true, pendingCycle: true },
+              });
+              if (!sub) return 'other';
+              const first = await tx.billingEvent.createMany({
+                data: [{ id: `charge-applied:${chargeId}`, type: 'charge_applied', resourceId: chargeId, receivedAt: now, processedAt: now }],
+                skipDuplicates: true,
+              });
+              if (first.count === 0) return 'duplicate';
+              const expected = { plan: sub.pendingPlan ?? sub.plan, cycle: sub.pendingCycle ?? sub.billingCycle };
+              const matches = expected.plan === data.charged.plan && expected.cycle === data.charged.cycle;
+              const end = sub.currentPeriodEnd && sub.currentPeriodEnd > data.periodEnd ? sub.currentPeriodEnd : data.periodEnd;
+              await tx.subscription.update({
+                where: { userId },
+                data: {
+                  status: 'active', currentPeriodEnd: end, trialEndsAt: null, expiredAt: null, paymentMethod: 'card',
+                  ...(matches || sub.plan === null
+                    ? { plan: data.charged.plan, billingCycle: data.charged.cycle, pendingPlan: null, pendingCycle: null, pendingFrom: null }
+                    : {}),
+                },
+              });
+              return 'applied';
+            },
+            pixHandled: async (orderId) =>
+              (await tx.billingEvent.count({ where: { id: { in: [`pix-applied:${orderId}`, `pix-held:${orderId}`] } } })) > 0,
+            holdPix: async (orderId, now) => {
+              await tx.billingEvent.createMany({
+                data: [{ id: `pix-held:${orderId}`, type: 'pix_held', resourceId: orderId, receivedAt: now, processedAt: now }],
+                skipDuplicates: true,
+              });
+            },
+            applyPix: async (orderId, plan, now) => {
+              const sub = await tx.subscription.findUnique({
+                where: { userId },
+                select: { status: true, plan: true, currentPeriodEnd: true, pendingPlan: true, pendingFrom: true },
+              });
+              if (!sub) return 'gone';
+              const first = await tx.billingEvent.createMany({
+                data: [{ id: `pix-applied:${orderId}`, type: 'pix_applied', resourceId: orderId, receivedAt: now, processedAt: now }],
+                skipDuplicates: true,
+              });
+              if (first.count === 0) return 'duplicate';
+              const early = sub.status === 'active' && !!sub.currentPeriodEnd && sub.currentPeriodEnd > now;
+              const base = early && sub.currentPeriodEnd ? sub.currentPeriodEnd : now;
+              // Renovação antecipada para outro plano: o plano pago segue até o fim do período em vigor e a troca entra
+              // depois, pela rotina diária (`applyPixRenewals`); o mesmo plano só soma o ano (CodeRabbit PR #49).
+              // Antes de comparar, a troca que já venceu (passou do `pending_from` e a rotina ainda não acertou a linha)
+              // vira o plano de agora, e a data dela é consumida: senão um Pix pago nessa janela apagaria o plano já pago
+              // (CodeRabbit PR #49, 3ª rodada).
+              const due = !!sub.pendingPlan && !!sub.pendingFrom && sub.pendingFrom <= now;
+              const current = due ? { plan: sub.pendingPlan, pendingFrom: null } : { plan: sub.plan, pendingFrom: sub.pendingFrom };
+              const scheduled = early && current.plan !== null && current.plan !== plan;
+              await tx.subscription.update({
+                where: { userId },
+                data: {
+                  status: 'active', plan: scheduled ? current.plan : plan, billingCycle: 'yearly', currentPeriodEnd: addMonthsUtc(base, 12),
+                  trialEndsAt: null, expiredAt: null, provider: 'mercadopago', providerRef: orderId, paymentMethod: 'pix', cardLast4: null,
+                  canceledAt: null, pendingPlan: scheduled ? plan : null, pendingCycle: null,
+                  // Dois Pix antecipados seguidos: a troca continua no fim do período que estava pago antes do primeiro.
+                  pendingFrom: scheduled ? (current.pendingFrom ?? sub.currentPeriodEnd) : null,
+                },
+              });
+              return 'applied';
+            },
+          });
+        },
+        { maxWait: 10_000, timeout: 30_000 },
+      );
+    },
+    /** M9: registra o aviso. Falso se ele já foi processado; um que falhou antes é processado de novo. */
+    async beginEvent(id: string, type: string, resourceId: string, now: Date): Promise<boolean> {
+      await db.billingEvent.createMany({ data: [{ id, type, resourceId, receivedAt: now }], skipDuplicates: true });
+      const event = await db.billingEvent.findUnique({ where: { id }, select: { processedAt: true } });
+      return event?.processedAt === null;
+    },
+    async finishEvent(id: string, now: Date): Promise<void> {
+      await db.billingEvent.update({ where: { id }, data: { processedAt: now } });
+    },
+    /**
+     * Cancelamento já feito no Mercado Pago, gravado fora da transação de uma ação que falhou depois (a exclusão de
+     * conta, ou a assinatura nova recusada): fica mesmo se o resto parar (CodeRabbit PR #49). Só a assinatura que
+     * ainda é a da conta: se outra tomou o lugar no meio, nada muda.
+     */
+    async recordCanceled(userId: string, providerRef: string, now: Date): Promise<void> {
+      await db.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null, pendingFrom: null } });
+    },
+    async markCanceledByProvider(userId: string, providerRef: string, now: Date): Promise<boolean> {
+      return locked(
+        userId,
+        async (tx) =>
+          (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null, pendingFrom: null } })).count === 1,
+        false,
+      );
+    },
+  };
+}
+
+export type BillingRepository = ReturnType<typeof createBillingRepository>;

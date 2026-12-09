@@ -1,36 +1,98 @@
-import { Check } from 'lucide-react';
+import type { BillingCycle, PaidPlan } from '@fincontrol/shared';
+import { Check, LogOut } from 'lucide-react';
+import { useState } from 'react';
+import { useNavigate } from 'react-router';
+import { toast } from 'sonner';
+import { Button } from '../../components/ui/button';
+import { Logo } from '../../components/ui/logo';
 import { PageHeader } from '../../components/ui/page-header';
 import { formatBRL } from '../../lib/format';
+import { useAuth } from '../auth/auth-context';
 import { useSubscription } from './api';
 import { APP_PLANS, yearlyPerMonthCents } from './app-plans';
+import { useChangePlan } from './billing-api';
+import { Checkout, CycleSwitch } from './checkout';
 
-/** Planos dentro do app (sub-projeto 24). O pagamento chega no próximo sub-projeto (Mercado Pago). */
-export default function PlansPage() {
+/**
+ * Planos e pagamento (sub-projetos 24 e 25). `fullScreen` = conta aguardando pagamento ou bloqueada: sem o menu do
+ * app, com o "Sair". Quem já assina no cartão troca de plano aqui (M7).
+ */
+export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean }) {
   const { data } = useSubscription();
+  const { signOut } = useAuth();
+  const navigate = useNavigate();
+  const change = useChangePlan();
+  const [cycle, setCycle] = useState<BillingCycle>(data?.billingCycle ?? 'monthly');
+  const [chosen, setChosen] = useState<PaidPlan | null>(null);
+  const billing = data?.billing;
+  const switching = billing?.paymentMethod === 'card' && !billing.canceledAt && (data?.status === 'trial' || data?.status === 'active');
+
+  function keepCurrent() {
+    if (!billing?.paidPlan || !data?.billingCycle) return;
+    change.mutate(
+      { plan: billing.paidPlan, cycle: data.billingCycle },
+      {
+        onSuccess: () => {
+          toast.success('Pronto: seu plano atual continua.');
+          navigate('/perfil');
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  }
+
+  function pick(plan: PaidPlan) {
+    if (!switching) {
+      setChosen(plan);
+      return;
+    }
+    change.mutate(
+      { plan, cycle },
+      {
+        onSuccess: () => {
+          // No teste grátis a API troca na hora (não há período pago para esperar); fora dele, só o upgrade é imediato (M7).
+          toast.success(
+            data?.status === 'trial'
+              ? 'Pronto: o plano já mudou.'
+              : plan === 'pro' && billing?.paidPlan === 'essential'
+                ? 'Pronto: o Pro já está liberado.'
+                : 'Pronto: a mudança entra na próxima renovação.',
+          );
+          navigate('/perfil');
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  }
+
   return (
     <div className="grid gap-6">
+      {fullScreen && <Logo />}
       <PageHeader light="Escolha seu" bold="plano" />
+      {data?.status === 'incomplete' && (
+        <p className="text-muted">7 dias do Pro grátis ao cadastrar o cartão. A primeira cobrança é no 8º dia, e você cancela quando quiser.</p>
+      )}
       {data?.status === 'trial' && data.trialDaysLeft !== null && (
         <p className="text-muted">
           Você está no teste do Pro: {data.trialDaysLeft === 1 ? 'falta 1 dia' : `faltam ${data.trialDaysLeft} dias`}.
         </p>
       )}
+      <CycleSwitch value={cycle} onChange={setCycle} />
       <ul className="grid gap-4 md:grid-cols-2">
         {APP_PLANS.map((plan) => (
           <li
             key={plan.id}
             aria-labelledby={`plano-${plan.id}`}
-            className="flex flex-col gap-4 rounded-[var(--radius-card)] border border-border bg-surface p-6 shadow-panel"
+            className={`flex flex-col gap-4 rounded-[var(--radius-card)] border border-border bg-surface p-6 shadow-panel ${chosen === plan.id ? 'ring-2 ring-brand' : ''}`}
           >
             <h2 id={`plano-${plan.id}`} className="font-display text-xl font-bold">
               {plan.name}
             </h2>
             <p className="tabular text-3xl font-extrabold">
-              {formatBRL(plan.monthlyCents)} <span className="text-sm font-semibold text-muted">por mês</span>
+              {formatBRL(cycle === 'monthly' ? plan.monthlyCents : plan.yearlyCents)}{' '}
+              <span className="text-sm font-semibold text-muted">{cycle === 'monthly' ? 'por mês' : 'por ano'}</span>
             </p>
-            <p className="text-sm text-muted">
-              Ou {formatBRL(plan.yearlyCents)} por ano ({formatBRL(yearlyPerMonthCents(plan))} por mês).
-            </p>
+            {cycle === 'yearly' && <p className="text-sm text-muted">{formatBRL(yearlyPerMonthCents(plan))} por mês. Cartão ou Pix.</p>}
             <ul className="grid gap-2">
               {plan.features.map((f) => (
                 <li key={f} className="flex items-start gap-2 text-sm">
@@ -39,12 +101,38 @@ export default function PlansPage() {
                 </li>
               ))}
             </ul>
+            {switching && billing?.paidPlan === plan.id && data?.billingCycle === cycle ? (
+              billing.pendingPlan || billing.pendingCycle ? (
+                // Há troca agendada: pedir o plano e o ciclo de hoje desfaz o agendamento na API (M7, CodeRabbit 12).
+                <Button className="mt-auto" variant="secondary" loading={change.isPending} onClick={keepCurrent}>
+                  Manter meu plano atual
+                </Button>
+              ) : (
+                // O plano e o ciclo de hoje: nada a mudar (QA, obs. d). O outro ciclo do mesmo plano é uma mudança (M7).
+                <Button className="mt-auto" variant="secondary" disabled>
+                  Seu plano
+                </Button>
+              )
+            ) : (
+              <Button className="mt-auto" loading={change.isPending && change.variables?.plan === plan.id} onClick={() => pick(plan.id)}>
+                {switching ? `Mudar para o ${plan.name}` : `Escolher ${plan.name}`}
+              </Button>
+            )}
           </li>
         ))}
       </ul>
-      <p role="status" className="rounded-[var(--radius-control)] bg-banana-soft px-4 py-3 text-sm font-semibold">
-        A assinatura pelo app chega em breve.
-      </p>
+      {chosen && !switching && (
+        <section aria-label="Pagamento" className="grid gap-4 rounded-[var(--radius-card)] border border-border bg-surface p-6 shadow-panel">
+          <h2 className="font-display text-lg font-bold">Pagamento do {APP_PLANS.find((p) => p.id === chosen)!.name}</h2>
+          <Checkout key={`${chosen}-${cycle}`} plan={chosen} cycle={cycle} onDone={() => navigate('/', { replace: true })} />
+        </section>
+      )}
+      {fullScreen && (
+        <Button variant="ghost" className="self-center" onClick={() => void signOut()}>
+          <LogOut aria-hidden className="h-4 w-4" strokeWidth={1.75} />
+          Sair
+        </Button>
+      )}
     </div>
   );
 }

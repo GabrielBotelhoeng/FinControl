@@ -1,0 +1,250 @@
+import { CYCLE_MONTHS, PLAN_PRICES_CENTS, type BillingCycle, type PaidPlan } from '@fincontrol/shared';
+
+const BASE = 'https://api.mercadopago.com';
+const PLAN_NAME: Record<PaidPlan, string> = { essential: 'Essencial', pro: 'Pro' };
+const CYCLE_NAME: Record<BillingCycle, string> = { monthly: 'mensal', yearly: 'anual' };
+
+/** Erro do Mercado Pago: o status, o código e um detalhe curto sem e-mails; nunca o corpo inteiro (ele pode ecoar dados do pagador). */
+export class MercadoPagoError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | null,
+    readonly detail: string | null = null,
+  ) {
+    super(`Mercado Pago respondeu ${status}${code ? ` (${code})` : ''}`);
+    this.name = 'MercadoPagoError';
+  }
+
+  /** 4xx: o Mercado Pago recusou (cartão, dados); 5xx e rede: indisponível. */
+  get refused(): boolean {
+    return this.status >= 400 && this.status < 500;
+  }
+}
+
+export type MpPreapproval = {
+  id: string;
+  status: string;
+  externalReference: string | null;
+  nextPaymentDate: Date | null;
+  amountCents: number | null;
+  frequencyMonths: number | null;
+};
+export type MpAuthorizedPayment = {
+  id: string;
+  preapprovalId: string | null;
+  status: string;
+  paymentStatus: string | null;
+  /** O valor desta cobrança (não o configurado hoje na assinatura). */
+  amountCents?: number | null;
+};
+export type MpOrder = {
+  id: string;
+  status: string;
+  statusDetail: string | null;
+  externalReference: string | null;
+  totalCents: number | null;
+  qrCode: string | null;
+  qrCodeBase64: string | null;
+};
+
+export type CreatePreapprovalInput = {
+  userId: string;
+  plan: PaidPlan;
+  cycle: BillingCycle;
+  cardTokenId: string;
+  payerEmail: string;
+  /** Primeira cobrança: o fim do teste (M5). Nulo = cobra na hora. */
+  startDate: Date | null;
+  backUrl: string;
+};
+export type PreapprovalPatch = { status?: 'cancelled'; cardTokenId?: string; amountCents?: number; frequencyMonths?: 1 | 12 };
+export type CreatePixOrderInput = { userId: string; plan: PaidPlan; payerEmail: string; payerFirstName?: string; idempotencyKey: string };
+
+export interface MercadoPagoClient {
+  createPreapproval(input: CreatePreapprovalInput): Promise<MpPreapproval>;
+  getPreapproval(id: string): Promise<MpPreapproval>;
+  updatePreapproval(id: string, patch: PreapprovalPatch): Promise<MpPreapproval>;
+  getAuthorizedPayment(id: string): Promise<MpAuthorizedPayment>;
+  createPixOrder(input: CreatePixOrderInput): Promise<MpOrder>;
+  getOrder(id: string): Promise<MpOrder>;
+}
+
+/** A documentação usa as duas grafias. */
+export const isCanceledStatus = (status: string): boolean => status === 'cancelled' || status === 'canceled';
+
+type Raw = Record<string, unknown>;
+const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : typeof v === 'number' ? String(v) : null);
+const reais = (cents: number): number => Math.round(cents) / 100;
+const reaisText = (cents: number): string => (Math.round(cents) / 100).toFixed(2);
+const centsOf = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v !== '' ? Number(v) : Number.NaN;
+  return Number.isFinite(n) ? Math.round(n * 100) : null;
+};
+const SAFE_ID = /^[\w-]{1,64}$/;
+const EMAIL = /[^\s'"@,;<>()]+@[^\s'"@,;<>()]+/g;
+/** Trecho numérico, com ou sem separadores (. - / ( ) e espaço): 123.456.789-00, (11) 91234-5678, 4509 9535 6623 3704. */
+const NUMBER_RUN = /\(?\d[\d.\-/() ]*\d/g;
+/** CPF, telefone e cartão somam 11 dígitos ou mais; datas e valores curtos ficam. */
+const maskLongNumbers = (s: string): string => s.replace(NUMBER_RUN, (run) => (run.replace(/\D/g, '').length >= 11 ? '[número]' : run));
+
+/** Primeiro detalhe do erro, curto e sem e-mails nem números longos, para o log dizer qual campo o Mercado Pago recusou. */
+function safeDetail(v: unknown): string | null {
+  const raw = Array.isArray(v) ? v.find((d) => typeof d === 'string') : v;
+  const s = text(raw);
+  return s ? maskLongNumbers(s.replace(EMAIL, '[e-mail]')).slice(0, 200) : null;
+}
+
+/**
+ * A de Orders responde `errors[]` com `code` e `details`; a de assinaturas (preapproval) responde
+ * `{ message, error, status, cause }`, com `cause` em lista ou objeto e às vezes vazio. Tudo passa pelas máscaras.
+ */
+function errorOf(data: Raw): { code: string | null; detail: string | null } {
+  const first = (key: string): Raw | undefined => {
+    const v = data[key];
+    if (Array.isArray(v)) return v.find((item): item is Raw => typeof item === 'object' && item !== null);
+    return typeof v === 'object' && v !== null ? (v as Raw) : undefined;
+  };
+  const order = first('errors');
+  if (order) return { code: safeDetail(order.code), detail: safeDetail(order.details) ?? safeDetail(order.message) };
+  const cause = first('cause');
+  return {
+    code: safeDetail(cause?.code) ?? safeDetail(data.code) ?? safeDetail(data.error),
+    detail: safeDetail(cause?.description) ?? safeDetail(data.message),
+  };
+}
+
+/**
+ * Um 2xx sem o id ou o status do recurso não é uma resposta válida: lança, para o aviso virar 500 e o Mercado Pago
+ * reenviar, em vez de ser lido como "ainda não pago" e marcado como processado (CodeRabbit PR #49).
+ */
+function requireFields(r: Raw, what: string): Raw {
+  if (Array.isArray(r) || text(r.id) === null || text(r.status) === null) throw new Error(`Mercado Pago respondeu ${what} sem os campos obrigatórios`);
+  return r;
+}
+
+function toPreapproval(r: Raw): MpPreapproval {
+  requireFields(r, 'a assinatura');
+  const auto = (r.auto_recurring ?? {}) as Raw;
+  const next = text(r.next_payment_date);
+  return {
+    id: text(r.id) ?? '',
+    status: text(r.status) ?? 'unknown',
+    externalReference: text(r.external_reference),
+    nextPaymentDate: next ? new Date(next) : null,
+    amountCents: centsOf(auto.transaction_amount),
+    frequencyMonths: auto.frequency_type === 'months' && typeof auto.frequency === 'number' ? auto.frequency : null,
+  };
+}
+
+function toOrder(r: Raw): MpOrder {
+  requireFields(r, 'a order');
+  const payments = ((r.transactions as Raw | undefined)?.payments ?? []) as Raw[];
+  const method = (payments[0]?.payment_method ?? {}) as Raw;
+  return {
+    id: text(r.id) ?? '',
+    status: text(r.status) ?? 'unknown',
+    statusDetail: text(r.status_detail),
+    externalReference: text(r.external_reference),
+    totalCents: centsOf(r.total_amount),
+    qrCode: text(method.qr_code),
+    qrCodeBase64: text(method.qr_code_base64),
+  };
+}
+
+/** Cliente do Mercado Pago (sub-projeto 25) com `fetch` injetável: os testes não usam rede. */
+export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: typeof fetch }): MercadoPagoClient {
+  const fetchFn = opts.fetchFn ?? fetch;
+
+  async function call(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, extra: Record<string, string> = {}): Promise<Raw> {
+    const res = await fetchFn(`${BASE}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${opts.accessToken}`, 'Content-Type': 'application/json', Accept: 'application/json', ...extra },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      // Bem abaixo dos 22 s que o Mercado Pago espera pela resposta do aviso.
+      signal: AbortSignal.timeout(10_000),
+    });
+    const parsed = (await res.json().catch(() => undefined)) as Raw | undefined;
+    // Corpo ilegível só é tolerado ao montar o erro; num 2xx, lança (o aviso vira 500 e o Mercado Pago reenvia).
+    if (res.ok && (parsed === undefined || parsed === null || typeof parsed !== 'object')) throw new Error('Mercado Pago respondeu um corpo ilegível');
+    const data = parsed ?? {};
+    if (!res.ok) {
+      const { code, detail } = errorOf(data);
+      throw new MercadoPagoError(res.status, code, detail);
+    }
+    return data;
+  }
+
+  const id = (value: string): string => {
+    if (!SAFE_ID.test(value)) throw new Error('id inválido do Mercado Pago');
+    return value;
+  };
+
+  return {
+    async createPreapproval(input) {
+      const auto: Raw = {
+        frequency: CYCLE_MONTHS[input.cycle],
+        frequency_type: 'months',
+        transaction_amount: reais(PLAN_PRICES_CENTS[input.plan][input.cycle]),
+        currency_id: 'BRL',
+      };
+      if (input.startDate) auto.start_date = input.startDate.toISOString();
+      return toPreapproval(
+        await call('POST', '/preapproval', {
+          reason: `FinControl ${PLAN_NAME[input.plan]} ${CYCLE_NAME[input.cycle]}`,
+          external_reference: input.userId,
+          payer_email: input.payerEmail,
+          card_token_id: input.cardTokenId,
+          back_url: input.backUrl,
+          status: 'authorized',
+          auto_recurring: auto,
+        }),
+      );
+    },
+    async getPreapproval(preapprovalId) {
+      return toPreapproval(await call('GET', `/preapproval/${id(preapprovalId)}`));
+    },
+    async updatePreapproval(preapprovalId, patch) {
+      const body: Raw = {};
+      if (patch.status) body.status = patch.status;
+      if (patch.cardTokenId) body.card_token_id = patch.cardTokenId;
+      if (patch.amountCents !== undefined) {
+        body.auto_recurring = {
+          transaction_amount: reais(patch.amountCents),
+          currency_id: 'BRL',
+          ...(patch.frequencyMonths ? { frequency: patch.frequencyMonths, frequency_type: 'months' } : {}),
+        };
+      }
+      return toPreapproval(await call('PUT', `/preapproval/${id(preapprovalId)}`, body));
+    },
+    async getAuthorizedPayment(paymentId) {
+      const r = requireFields(await call('GET', `/authorized_payments/${id(paymentId)}`), 'a cobrança');
+      const payment = (r.payment ?? {}) as Raw;
+      return {
+        id: text(r.id) ?? '', preapprovalId: text(r.preapproval_id), status: text(r.status) ?? 'unknown', paymentStatus: text(payment.status),
+        amountCents: centsOf(r.transaction_amount),
+      };
+    },
+    async createPixOrder(input) {
+      const amount = reaisText(PLAN_PRICES_CENTS[input.plan].yearly);
+      return toOrder(
+        await call(
+          'POST',
+          '/v1/orders',
+          {
+            type: 'online',
+            processing_mode: 'automatic',
+            total_amount: amount,
+            // A API de Orders só aceita letras, números, `-` e `_` (até 64).
+            external_reference: `pix_${input.userId}_${input.plan}`,
+            payer: { email: input.payerEmail, ...(input.payerFirstName ? { first_name: input.payerFirstName } : {}) },
+            transactions: { payments: [{ amount, payment_method: { id: 'pix', type: 'bank_transfer' }, expiration_time: 'PT30M' }] },
+          },
+          { 'X-Idempotency-Key': input.idempotencyKey },
+        ),
+      );
+    },
+    async getOrder(orderId) {
+      return toOrder(await call('GET', `/v1/orders/${id(orderId)}`));
+    },
+  };
+}

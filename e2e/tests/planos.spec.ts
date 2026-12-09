@@ -61,6 +61,21 @@ for (const size of SIZES) {
       await expect(page.getByRole('article', { name: 'Carro' })).toContainText('40.000,00');
     });
 
+    test('conta nova aguardando pagamento: só a escolha do plano, sem o app, e sai', async ({ page }) => {
+      await signUp(page, { name: 'Iara Inicio', email: uniqueEmail('aguarda'), keepIncomplete: true });
+      await expect(page.getByText(/7 dias do Pro grátis/)).toBeVisible();
+      await expect(page.getByRole('navigation', { name: 'Principal' })).toHaveCount(0);
+      expect(await noSideScroll(page)).toBe(true);
+      await page.getByRole('button', { name: 'Escolher Pro' }).click();
+      // Sem o Mercado Pago no E2E: o aviso de indisponível, nunca uma tela quebrada.
+      await expect(page.getByText(/pagamento está indisponível agora/)).toBeVisible();
+      expect(await noSideScroll(page)).toBe(true);
+      await page.getByRole('button', { name: 'Sair' }).click();
+      // Sem sessão, a / volta a ser o site de apresentação.
+      await expect(page.getByRole('heading', { name: /Escolha seu plano/ })).toHaveCount(0);
+      await expect(page.getByRole('link', { name: 'Entrar' }).first()).toBeVisible();
+    });
+
     test('bloqueada: aviso com os dias, baixar os dados e excluir a conta', async ({ page }) => {
       await signUp(page, { name: 'Bruna Bloqueio', email: uniqueEmail('bloqueio') });
       // A faixa só aparece depois que a API criou a assinatura da conta nova.

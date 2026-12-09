@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config/env';
 import { fromDateOnly } from '../src/infra/date-mapping';
 import { buildTestApp } from './helpers/app';
 import { newUser, tokenFor } from './helpers/auth';
@@ -94,12 +95,43 @@ describe('provisionamento e /me', () => {
     expect(authAdmin.deleted).toEqual([user.id]);
   });
 
-  it('se a exclusão no Auth falha, a pessoa ainda consegue voltar (revisão final)', async () => {
+  it('se a exclusão no Auth falha, nada é apagado e a pessoa recebe 503 para tentar de novo (E-010)', async () => {
+    const user = await newUser();
+    await request(app).get('/api/v1/me').set(user.auth);
+    const account = await testDb.account.create({ data: { userId: user.id, name: 'C', type: 'checking', color: '#000000' } });
+    await testDb.transaction.create({
+      data: { userId: user.id, type: 'expense', amount: 100n, description: 'X', accountId: account.id, dueDate: fromDateOnly('2026-11-01') },
+    });
+    authAdmin.refuseNext = true;
+
+    const res = await request(app).delete('/api/v1/me').set(user.auth);
+    expect(res.status).toBe(503);
+    expect(res.body.detail).toBe('Não foi possível excluir a conta agora e nada foi apagado. Tente de novo em alguns minutos.');
+    expect(authAdmin.deleted).not.toContain(user.id);
+    expect(await testDb.profile.count({ where: { id: user.id } })).toBe(1);
+    expect(await testDb.transaction.count({ where: { userId: user.id } })).toBe(1);
+    expect(await testDb.deletedUser.count({ where: { id: user.id } })).toBe(0);
+    expect((await request(app).get('/api/v1/me').set(user.auth)).status).toBe(200);
+
+    // A nova tentativa, com o Auth de volta, apaga tudo.
+    expect((await request(app).delete('/api/v1/me').set(user.auth)).status).toBe(204);
+    expect(authAdmin.deleted).toContain(user.id);
+    expect(await testDb.profile.count({ where: { id: user.id } })).toBe(0);
+    expect(await testDb.transaction.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  it('Auth com resultado desconhecido: 202 "exclusão em andamento", a marca fica e nada diz que foi tudo apagado (CodeRabbit PR #49, 5ª rodada)', async () => {
     const user = await newUser();
     await request(app).get('/api/v1/me').set(user.auth);
     authAdmin.failNext = true;
-    expect((await request(app).delete('/api/v1/me').set(user.auth)).status).toBe(500);
-    expect((await request(app).get('/api/v1/me').set(user.auth)).status).toBe(200);
+    const res = await request(app).delete('/api/v1/me').set(user.auth);
+    expect(res.status).toBe(202);
+    expect(res.body).toEqual({
+      status: 'pending',
+      detail: 'Recebemos o seu pedido. A exclusão da conta está em andamento e será concluída automaticamente.',
+    });
+    expect(await testDb.deletedUser.count({ where: { id: user.id } })).toBe(1);
+    expect((await request(app).get('/api/v1/me').set(user.auth)).status).toBe(401);
   });
 
   it('depois de excluir a conta, o token antigo não recria o perfil (auditoria final, LGPD)', async () => {
@@ -113,4 +145,29 @@ describe('provisionamento e /me', () => {
     expect(await testDb.profile.count({ where: { id: user.id } })).toBe(0);
     expect(await testDb.category.count({ where: { userId: user.id } })).toBe(0);
   });
+});
+
+describe('conta lembrada como excluída (CodeRabbit PR #49, segurança)', () => {
+  beforeEach(resetDb);
+
+  for (const enforced of [true, false]) {
+    for (const status of ['active', 'courtesy', 'trial'] as const) {
+      it(`BILLING_ENFORCED=${enforced}, conta ${status} com o perfil em cache: a marca de exclusão barra toda rota com 401`, async () => {
+        const { app: built } = buildTestApp({ config: { ...loadConfig(), BILLING_ENFORCED: enforced } });
+        const user = await newUser({ email: `marca-${randomUUID()}@fincontrol.dev` });
+        // Primeiro acesso: o perfil entra no cache do provisionamento.
+        await request(built).get('/api/v1/me').set(user.auth).expect(200);
+        const end = new Date(Date.now() + 86_400_000 * 30);
+        await testDb.subscription.update({
+          where: { userId: user.id },
+          data: { status, plan: status === 'active' ? 'pro' : null, currentPeriodEnd: status === 'active' ? end : null, trialEndsAt: status === 'trial' ? end : null },
+        });
+        await request(built).get('/api/v1/accounts').set(user.auth).expect(200);
+        // O Auth já foi apagado e os dados falharam: só a marca separa esta conta das outras.
+        await testDb.deletedUser.create({ data: { id: user.id } });
+        expect((await request(built).get('/api/v1/accounts').set(user.auth)).status).toBe(401);
+        expect((await request(built).get('/api/v1/me').set(user.auth)).status).toBe(401);
+      });
+    }
+  }
 });

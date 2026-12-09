@@ -44,6 +44,7 @@ export const PRO_SUBSCRIPTION: SubscriptionDTO = {
   daysUntilDelete: null,
   enforced: false,
   proData: null,
+  billing: null,
 };
 
 /** ApiClient falso: rotas por "MÉTODO /caminho" (prefixo); sem rota lança erro para o teste falhar alto. */
@@ -71,9 +72,7 @@ export function fakeApi(overrides: Record<string, Handler | unknown> = {}) {
     post: vi.fn((path: string, body?: unknown) => call('POST', path, body)),
     patch: vi.fn((path: string, body: unknown) => call('PATCH', path, body)),
     put: vi.fn((path: string, body: unknown) => call('PUT', path, body)),
-    del: vi.fn(async (path: string) => {
-      await call('DELETE', path);
-    }),
+    del: vi.fn(async (path: string) => call('DELETE', path)),
     download: vi.fn(async (path: string, query?: unknown) => (await call('GET', path, undefined, query)) as Blob),
   };
   return api as typeof api & ApiClient;

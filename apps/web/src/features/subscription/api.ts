@@ -8,9 +8,14 @@ export const SUBSCRIPTION_KEY = ['subscription'] as const;
 export type ProFeature = 'assistant' | 'netWorth' | 'debts' | 'loans' | 'exports';
 
 /** Estado da assinatura (sub-projeto 24). A API é quem barra; isto só desenha. */
-export function useSubscription() {
+export function useSubscription(opts: { refetchInterval?: number | false } = {}) {
   const api = useApi();
-  return useQuery({ queryKey: SUBSCRIPTION_KEY, queryFn: () => api.get<SubscriptionDTO>('/me/subscription'), staleTime: 60_000 });
+  return useQuery({
+    queryKey: SUBSCRIPTION_KEY,
+    queryFn: () => api.get<SubscriptionDTO>('/me/subscription'),
+    staleTime: 60_000,
+    refetchInterval: opts.refetchInterval,
+  });
 }
 
 /** Cadeado do Pro: só no Essencial. Carregando ou com erro, nada de cadeado (a API continua barrando). */

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ProDataCountsDTO, SubscriptionStatus } from '@fincontrol/shared';
-import { trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import { BILLING_GRACE_DAYS, trialEndFrom, type SubscriptionState } from '../../domain/plans';
 import type { Prisma } from '../../generated/prisma/client';
 import type { Db, DbClient } from '../../infra/prisma';
 import { lockProfile } from '../../infra/profile-lock';
@@ -11,24 +11,33 @@ export const emailHash = (email: string): string => createHash('sha256').update(
 
 const normalize = (email: string | null): string | null => email?.trim().toLowerCase() || null;
 
-const SELECT = { status: true, plan: true, billingCycle: true, trialEndsAt: true, currentPeriodEnd: true, expiredAt: true } as const;
+const SELECT = {
+  status: true, plan: true, billingCycle: true, trialEndsAt: true, currentPeriodEnd: true, expiredAt: true, createdAt: true,
+  providerRef: true, paymentMethod: true, cardLast4: true, pendingPlan: true, pendingCycle: true, pendingFrom: true, canceledAt: true,
+} as const;
 
-const NO_DATES = { plan: null, billingCycle: null, trialEndsAt: null, currentPeriodEnd: null, expiredAt: null } as const;
+const NO_DATES = {
+  plan: null, billingCycle: null, trialEndsAt: null, currentPeriodEnd: null, expiredAt: null, pendingPlan: null, pendingCycle: null,
+} as const;
 
 /**
- * A linha da conta nova (P3, P8, P9), na mesma transação que cria o perfil. Cortesia pela lista; senão, o teste de
- * 7 dias se o e-mail nunca testou; se já testou, nasce bloqueada. A demo não tem linha (P10).
+ * A linha da conta nova (P3, P8, P9; sub-projeto 25, M5), na mesma transação que cria o perfil. Cortesia pela lista;
+ * se o e-mail já testou, nasce bloqueada. Senão: com a chave ligada, "aguardando pagamento" (o teste começa quando o
+ * cartão é cadastrado); desligada, o teste de 7 dias como no sub-projeto 24. A demo não tem linha (P10).
  */
 export async function createInitialSubscription(
   tx: DbClient,
   claims: Pick<AuthClaims, 'userId' | 'email' | 'isAnonymous'>,
-  opts: { now: Date; courtesyEmails: readonly string[] },
+  opts: { now: Date; courtesyEmails: readonly string[]; enforced: boolean },
 ): Promise<void> {
   if (claims.isAnonymous) return;
   const email = normalize(claims.email);
   let data: Prisma.SubscriptionCreateManyInput;
   if (email && opts.courtesyEmails.includes(email)) {
     data = { userId: claims.userId, status: 'courtesy' };
+  } else if (opts.enforced) {
+    const used = email !== null && (await tx.trialHistory.count({ where: { emailHash: emailHash(email) } })) > 0;
+    data = used ? { userId: claims.userId, status: 'expired', expiredAt: opts.now } : { userId: claims.userId, status: 'incomplete' };
   } else {
     // `skipDuplicates` + `count`: duas contas com o mesmo e-mail ao mesmo tempo não ganham dois testes.
     const firstTrial =
@@ -47,7 +56,10 @@ export function createSubscriptionsRepository(db: Db) {
       return db.subscription.findUnique({ where: { userId }, select: SELECT });
     },
     /** Conta real sem linha com a chave ligada (ex.: demo convertida no mesmo id): a mesma regra da conta nova. */
-    async createInitial(claims: Pick<AuthClaims, 'userId' | 'email' | 'isAnonymous'>, opts: { now: Date; courtesyEmails: readonly string[] }): Promise<void> {
+    async createInitial(
+      claims: Pick<AuthClaims, 'userId' | 'email' | 'isAnonymous'>,
+      opts: { now: Date; courtesyEmails: readonly string[]; enforced: boolean },
+    ): Promise<void> {
       await db.$transaction((tx) => createInitialSubscription(tx, claims, opts));
     },
     /**
@@ -87,34 +99,66 @@ export function createSubscriptionsRepository(db: Db) {
         await tx.subscription.updateMany({ where: { userId, status: 'courtesy' }, data: { status: 'trial', ...NO_DATES, trialEndsAt } });
       });
     },
-    /** Teste ou período pago que acabou vira `expired`, com o momento em que acabou (a carência conta daí). */
+    /**
+     * Teste ou período pago que acabou vira `expired`, com o momento em que o acesso acabou (a carência conta daí).
+     * Assinatura do cartão em vigor: só depois da tolerância de cobrança (sub-projeto 25), como no `effectivePlan`.
+     * O status e o fim são conferidos na própria linha (sem CTE): se uma renovação segura a linha, o Postgres relê a
+     * versão nova depois da trava e a conta renovada não expira (CodeRabbit PR #49).
+     */
     expireDue(now: Date): Promise<{ userId: string; expiredAt: Date }[]> {
       return db.$queryRaw<{ userId: string; expiredAt: Date }[]>`
-        UPDATE "subscriptions"
+        UPDATE "subscriptions" s
         SET "status" = 'expired',
-            "expired_at" = CASE WHEN "status" = 'trial' THEN "trial_ends_at" ELSE "current_period_end" END,
+            "expired_at" = CASE WHEN s."status" = 'trial' THEN s."trial_ends_at" ELSE s."current_period_end" END
+              + CASE WHEN s."payment_method" = 'card' AND s."provider_ref" IS NOT NULL AND s."canceled_at" IS NULL
+                     THEN make_interval(days => ${BILLING_GRACE_DAYS}::int) ELSE interval '0' END,
             "plan" = NULL, "billing_cycle" = NULL, "updated_at" = now()
-        WHERE ("status" = 'trial' AND "trial_ends_at" <= ${now})
-           OR ("status" = 'active' AND "current_period_end" <= ${now})
-        RETURNING "user_id"::text AS "userId", "expired_at" AS "expiredAt"`;
+        WHERE ((s."status" = 'trial' AND s."trial_ends_at" IS NOT NULL) OR (s."status" = 'active' AND s."current_period_end" IS NOT NULL))
+          AND CASE WHEN s."status" = 'trial' THEN s."trial_ends_at" ELSE s."current_period_end" END
+              + CASE WHEN s."payment_method" = 'card' AND s."provider_ref" IS NOT NULL AND s."canceled_at" IS NULL
+                     THEN make_interval(days => ${BILLING_GRACE_DAYS}::int) ELSE interval '0' END <= ${now}
+        RETURNING s."user_id"::text AS "userId", s."expired_at" AS "expiredAt"`;
+    },
+    /**
+     * Troca de plano agendada por uma renovação antecipada no Pix: acerta a linha depois da data guardada em
+     * `pending_from` (o acesso já usa o plano novo desde a data, pelo `planNow`; CodeRabbit PR #49).
+     */
+    applyPixRenewals(now: Date): Promise<{ userId: string }[]> {
+      return db.$queryRaw<{ userId: string }[]>`
+        UPDATE "subscriptions"
+        SET "plan" = "pending_plan", "pending_plan" = NULL, "pending_cycle" = NULL, "pending_from" = NULL, "updated_at" = now()
+        WHERE "payment_method" = 'pix' AND "status" = 'active' AND "pending_plan" IS NOT NULL
+          AND "pending_from" IS NOT NULL AND "pending_from" <= ${now}
+        RETURNING "user_id"::text AS "userId"`;
+    },
+    /**
+     * Exclusões que pararam depois da admissão (o caso que importa: passaram do Auth e pararam nos dados): a conta está
+     * lembrada em `deleted_users`, o perfil ainda existe e ninguém é dono da tentativa (CodeRabbit PR #49). Qualquer
+     * status, inclusive cortesia. Nunca tentadas primeiro, depois as que falharam há mais tempo.
+     */
+    async pendingDeletions(limit: number): Promise<string[]> {
+      if (limit <= 0) return [];
+      const rows = await db.$queryRaw<{ id: string }[]>`
+        SELECT p."id"::text AS "id" FROM "profiles" p JOIN "deleted_users" d ON d."id" = p."id"
+        WHERE d."claimed_until" IS NULL OR d."claimed_until" < now()
+        ORDER BY d."last_attempt_at" ASC NULLS FIRST, d."deleted_at" ASC LIMIT ${limit}`;
+      return rows.map((r) => r.id);
     },
     /** Manda a conta para o fim da fila da rotina depois de uma falha (CodeRabbit PR #48). */
     async touch(userId: string): Promise<void> {
       await db.$executeRaw`UPDATE "subscriptions" SET "updated_at" = now() WHERE "user_id" = ${userId}::uuid`;
     },
-    /** A conta já está lembrada como excluída (passo A da exclusão da rotina, ou a exclusão pedida pela pessoa)? */
-    async isRemembered(userId: string): Promise<boolean> {
-      return (await db.deletedUser.count({ where: { id: userId } })) > 0;
-    },
-    /** Releitura dentro da transação da exclusão: ainda `expired` e com a carência vencida antes de `cutoff`? */
+    /** Releitura dentro da transação da exclusão: ainda sem plano e com os 30 dias vencidos antes de `cutoff`? */
     async stillExpiredBefore(tx: DbClient, userId: string, cutoff: Date): Promise<boolean> {
-      const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, expiredAt: true } });
-      return sub?.status === 'expired' && sub.expiredAt !== null && sub.expiredAt < cutoff;
+      const sub = await tx.subscription.findUnique({ where: { userId }, select: { status: true, expiredAt: true, createdAt: true } });
+      if (sub?.status === 'expired') return sub.expiredAt !== null && sub.expiredAt < cutoff;
+      return sub?.status === 'incomplete' && sub.createdAt < cutoff;
     },
     async expiredBefore(cutoff: Date, limit: number): Promise<string[]> {
       const rows = await db.subscription.findMany({
         // Pela última mudança: quem falhou foi para o fim da fila (`touch`), e o lote nunca trava nas mesmas contas.
-        where: { status: 'expired', expiredAt: { lt: cutoff } }, select: { userId: true }, orderBy: [{ updatedAt: 'asc' }, { userId: 'asc' }], take: limit,
+        // `incomplete` criada há 30 dias também (sub-projeto 25, M5).
+        where: { OR: [{ status: 'expired', expiredAt: { lt: cutoff } }, { status: 'incomplete', createdAt: { lt: cutoff } }] }, select: { userId: true }, orderBy: [{ updatedAt: 'asc' }, { userId: 'asc' }], take: limit,
       });
       return rows.map((r) => r.userId);
     },
