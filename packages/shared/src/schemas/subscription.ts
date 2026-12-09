@@ -48,6 +48,8 @@ export type BillingDTO = {
    * (CodeRabbit PR #49).
    */
   paidPixOrderId: string | null;
+  /** Sub-projeto 26 (U8): a cotação do upgrade Essencial anual -> Pro anual; nula quando ele não é oferecido. */
+  yearlyUpgrade: YearlyUpgradeDTO | null;
 };
 
 export type SubscriptionDTO = {

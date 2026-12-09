@@ -1,5 +1,5 @@
 import type { BillingDTO, EffectivePlan, SubscriptionDTO } from '@fincontrol/shared';
-import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, PIX_RENEWAL_NOTICE_DAYS, planNow, trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, PIX_RENEWAL_NOTICE_DAYS, planNow, trialEndFrom, yearlyUpgradeOffer, type SubscriptionState } from '../../domain/plans';
 import type { Logger } from '../../infra/logger';
 import type { Notifier } from '../../infra/notifier';
 import type { AuthClaims } from '../../infra/token-verifier';
@@ -58,6 +58,13 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     return sub;
   }
 
+  /** Sub-projeto 26: a cotação só aparece quando dá para pagar (credenciais e a chave ligada) e o upgrade vale. */
+  function yearlyUpgradeOf(sub: SubscriptionState, now: Date): BillingDTO['yearlyUpgrade'] {
+    if (!(deps.billingAvailable ?? false) || !deps.enforced) return null;
+    const offer = yearlyUpgradeOffer(sub, now);
+    return offer ? { amountCents: offer.amountCents, daysLeft: offer.daysLeft, periodEnd: offer.periodEnd.toISOString() } : null;
+  }
+
   function billingOf(sub: SubscriptionState, now: Date): BillingDTO {
     const end = sub.currentPeriodEnd;
     const pixRenewalDue =
@@ -68,6 +75,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
       paymentMethod: sub.paymentMethod ?? null,
       paidPlan: sub.status === 'courtesy' ? null : planNow(sub, now).plan,
       paidPixOrderId: sub.paymentMethod === 'pix' ? (sub.providerRef ?? null) : null,
+      yearlyUpgrade: yearlyUpgradeOf(sub, now),
       currentPeriodEnd: end?.toISOString() ?? null,
       cardLast4: sub.cardLast4 ?? null,
       pendingPlan: planNow(sub, now).pendingPlan,

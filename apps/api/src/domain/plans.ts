@@ -1,4 +1,4 @@
-import type { BillingCycle, EffectivePlan, PaidPlan, PaymentMethod, SubscriptionStatus } from '@fincontrol/shared';
+import { yearlyUpgradeQuote, type BillingCycle, type EffectivePlan, type PaidPlan, type PaymentMethod, type SubscriptionStatus } from '@fincontrol/shared';
 
 /** Sub-projeto 24 (P3 e P4). */
 export const TRIAL_DAYS = 7;
@@ -73,6 +73,20 @@ export function effectivePlan(sub: SubscriptionState | null, now: Date, enforced
   const end = accessEndsAt(sub);
   if (end !== null && now.getTime() >= end.getTime()) return 'blocked';
   return sub.status === 'trial' ? 'pro' : (planNow(sub, now).plan ?? 'essential');
+}
+
+/**
+ * Sub-projeto 26 (U1, U5-U7): o upgrade Essencial anual -> Pro anual pagando só a diferença é oferecido a quem está
+ * `active` no Essencial anual (no plano de agora, `planNow`), no cartão em vigor ou no Pix, com pelo menos 1 dia até o
+ * vencimento. Devolve a cotação, ou nulo (trial, mensal, Pro, cortesia, menos de 1 dia, cartão cancelado).
+ */
+export function yearlyUpgradeOffer(sub: SubscriptionState | null, now: Date): { amountCents: number; daysLeft: number; periodEnd: Date } | null {
+  if (!sub || sub.status !== 'active' || sub.billingCycle !== 'yearly' || !sub.currentPeriodEnd) return null;
+  if (planNow(sub, now).plan !== 'essential') return null;
+  const card = sub.paymentMethod === 'card' && !!sub.providerRef && !sub.canceledAt;
+  if (!card && sub.paymentMethod !== 'pix') return null;
+  const quote = yearlyUpgradeQuote(sub.currentPeriodEnd, now);
+  return quote ? { amountCents: quote.amountCents, daysLeft: quote.daysLeft, periodEnd: sub.currentPeriodEnd } : null;
 }
 
 /** Quando a conta bloqueada será apagada (P4): fim do acesso + 30 dias. Nulo se ela não está bloqueada. */
