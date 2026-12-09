@@ -50,7 +50,15 @@ export type BillingDTO = {
   paidPixOrderId: string | null;
   /** Sub-projeto 26 (U8): a cotação do upgrade Essencial anual -> Pro anual; nula quando ele não é oferecido. */
   yearlyUpgrade: YearlyUpgradeDTO | null;
+  /**
+   * Sub-projeto 26 (CodeRabbit PR #50): o pagamento da diferença mais recente que ainda não virou Pro. `pending` em
+   * análise ou com o Pix em aberto; `rejected` recusado (a web volta o formulário); `held` pago e retido para acerto
+   * manual (a web mostra o aviso, sem formulário). Nulo sem pagamento, ou depois de aplicado.
+   */
+  upgradePayment: UpgradePaymentDTO | null;
 };
+
+export type UpgradePaymentDTO = { method: 'card' | 'pix'; status: 'pending' | 'rejected' | 'held'; detail: string | null };
 
 export type SubscriptionDTO = {
   status: SubscriptionStatus;

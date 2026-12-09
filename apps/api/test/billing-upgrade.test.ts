@@ -318,4 +318,21 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     expect(keys).toHaveLength(2);
     expect(keys[1]).not.toBe(keys[0]);
   });
+
+  it('resumo: upgradePayment pendente, recusado pelo aviso (com o motivo) e nulo depois de aplicado ou de uma nova tentativa', async () => {
+    const { app, mp, notify } = setup();
+    const user = await essentialYearly(app, 'estado@fincontrol.dev', 'card');
+    const summary = async () => (await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.upgradePayment;
+    expect(await summary()).toBeNull();
+    mp.nextPayment('in_process');
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202);
+    expect(await summary()).toEqual({ method: 'card', status: 'pending', detail: null });
+    const paymentId = [...mp.payments.keys()][0]!;
+    mp.payments.get(paymentId)!.status = 'rejected';
+    await notify('payment', paymentId, 'ev40').expect(200);
+    expect(await summary()).toEqual({ method: 'card', status: 'rejected', detail: 'Cartão recusado. Confira os dados ou use outro cartão.' });
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200);
+    expect(await summary()).toBeNull();
+    expect(await row(user.id)).toMatchObject({ plan: 'pro' });
+  });
 });

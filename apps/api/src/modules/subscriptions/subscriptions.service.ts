@@ -4,6 +4,7 @@ import type { Logger } from '../../infra/logger';
 import type { Notifier } from '../../infra/notifier';
 import type { AuthClaims } from '../../infra/token-verifier';
 import type { ProfileService } from '../profile/profile.service';
+import { REFUSED, UPGRADE_HELD_MESSAGE } from '../billing/billing.service';
 import type { SubscriptionsRepository } from './subscriptions.repository';
 
 export type SubscriptionsServiceDeps = {
@@ -24,6 +25,8 @@ export type Access = { plan: EffectivePlan; deleteAt: Date | null };
 
 /** Lote pequeno por execução: cada exclusão também chama o Supabase Auth, e a função tem tempo limitado. */
 const DELETE_BATCH = 50;
+/** O QR do Pix da diferença vale 30 minutos (como o do anual). */
+const PIX_UPGRADE_MINUTES = 30;
 
 export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
   /**
@@ -58,6 +61,16 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     return sub;
   }
 
+  /** Sub-projeto 26 (CodeRabbit PR #50): o pagamento da diferença que ainda não virou Pro; o Pix vencido some. */
+  async function upgradePaymentOf(userId: string, now: Date): Promise<BillingDTO['upgradePayment']> {
+    const attempt = await deps.repo.upgradeAttempt(userId);
+    if (!attempt || attempt.status === 'applied') return null;
+    if (attempt.status === 'rejected') return { method: attempt.method, status: 'rejected', detail: REFUSED };
+    if (attempt.status === 'held') return { method: attempt.method, status: 'held', detail: UPGRADE_HELD_MESSAGE };
+    if (attempt.method === 'pix' && now.getTime() - attempt.createdAt.getTime() >= PIX_UPGRADE_MINUTES * 60_000) return null;
+    return { method: attempt.method, status: 'pending', detail: null };
+  }
+
   /** Sub-projeto 26: a cotação só aparece quando dá para pagar (credenciais e a chave ligada) e o upgrade vale. */
   function yearlyUpgradeOf(sub: SubscriptionState, now: Date): BillingDTO['yearlyUpgrade'] {
     if (!(deps.billingAvailable ?? false) || !deps.enforced) return null;
@@ -65,7 +78,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     return offer ? { amountCents: offer.amountCents, daysLeft: offer.daysLeft, periodEnd: offer.periodEnd.toISOString() } : null;
   }
 
-  function billingOf(sub: SubscriptionState, now: Date): BillingDTO {
+  function billingOf(sub: SubscriptionState, now: Date): Omit<BillingDTO, 'upgradePayment'> {
     const end = sub.currentPeriodEnd;
     const pixRenewalDue =
       sub.paymentMethod === 'pix' && sub.status === 'active' && end !== null && end > now && end.getTime() - now.getTime() <= PIX_RENEWAL_NOTICE_DAYS * DAY_MS;
@@ -110,7 +123,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
         daysUntilDelete: deleteAt ? daysLeft(deleteAt, now) : null,
         enforced: deps.enforced,
         proData: plan === 'essential' ? await deps.repo.proDataCounts(claims.userId) : null,
-        billing: sub ? billingOf(sub, now) : null,
+        billing: sub ? { ...billingOf(sub, now), upgradePayment: await upgradePaymentOf(claims.userId, now) } : null,
       };
     },
 

@@ -87,7 +87,7 @@ describe('GET /me/subscription', () => {
     expect(res.body).toEqual({
       status: 'trial', plan: 'pro', billingCycle: null, trialEndsAt: new Date(FIXED_NOW.getTime() + 7 * DAY_MS).toISOString(),
       trialDaysLeft: 7, deleteAt: null, daysUntilDelete: null, enforced: true, proData: null,
-      billing: { available: false, paymentMethod: null, paidPlan: null, currentPeriodEnd: null, cardLast4: null, pendingPlan: null, pendingCycle: null, canceledAt: null, pixRenewalDue: false, paidPixOrderId: null, yearlyUpgrade: null },
+      billing: { available: false, paymentMethod: null, paidPlan: null, currentPeriodEnd: null, cardLast4: null, pendingPlan: null, pendingCycle: null, canceledAt: null, pixRenewalDue: false, paidPixOrderId: null, yearlyUpgrade: null, upgradePayment: null },
     });
   });
 
@@ -101,7 +101,7 @@ describe('GET /me/subscription', () => {
     const res = await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200);
     expect(res.body.billing).toEqual({
       available: false, paymentMethod: 'card', paidPlan: 'pro', currentPeriodEnd: end.toISOString(), cardLast4: '4242',
-      pendingPlan: 'essential', pendingCycle: null, canceledAt: null, pixRenewalDue: false, paidPixOrderId: null, yearlyUpgrade: null,
+      pendingPlan: 'essential', pendingCycle: null, canceledAt: null, pixRenewalDue: false, paidPixOrderId: null, yearlyUpgrade: null, upgradePayment: null,
     });
   });
 
