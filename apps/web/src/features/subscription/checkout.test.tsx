@@ -36,6 +36,7 @@ const BILLING = {
   canceledAt: null,
   pixRenewalDue: false,
   paidPixOrderId: null,
+  yearlyUpgrade: null,
 };
 const INCOMPLETE: SubscriptionDTO = {
   ...PRO_SUBSCRIPTION,
