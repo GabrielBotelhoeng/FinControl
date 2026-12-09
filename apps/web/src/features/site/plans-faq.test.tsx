@@ -69,6 +69,17 @@ describe('perguntas', () => {
     await userEvent.keyboard(' ');
     expect(first).toHaveAttribute('aria-expanded', 'false');
   });
+
+  it('explica o desconto do upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', async () => {
+    await renderSite();
+    const section = document.getElementById('perguntas')!;
+    const question = within(section).getByRole('button', { name: /Essencial anual para o Pro/ });
+    await userEvent.click(question);
+    const panel = document.getElementById(question.getAttribute('aria-controls')!)!;
+    expect(panel).toHaveTextContent(/só a diferença/);
+    expect(panel).toHaveTextContent(/dias que faltam/);
+    expect(panel).toHaveTextContent(/vencimento continua o mesmo/);
+  });
 });
 
 describe('chamada final', () => {
