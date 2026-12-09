@@ -5,7 +5,7 @@ _Atualizado em 2026-12-09 (sub-projeto 26, upgrade do anual com desconto proporc
 ## Sub-projeto 26: upgrade do anual com desconto proporcional (2026-12-08/09, branch feat/upgrade-anual-proporcional)
 
 - **Spec:** `docs/superpowers/specs/2026-12-08-fincontrol-sp26-upgrade-anual-proporcional-design.md` (U1–U9). Quem está no Essencial anual passa para o Pro anual pagando só a diferença dos dias que faltam (`yearlyUpgradeQuote` no shared, a mesma conta na web e na API), no Pix (order) ou num pagamento avulso no cartão (Payments API). O vencimento não muda; no cartão, a assinatura do Mercado Pago vai para R$ 199,90 anual antes de o Pro valer.
-- **Onde fica o estado (sem migration):** em `billing_events`. `upgrade-open:<id da conta>` é a última tentativa, com o tipo `upgrade_<pix|card>_<pending|rejected|held|applied>` e o `resource_id` da order (`ORD…`), do pagamento (número) ou `key:<uuid>` (tentativa no cartão gravada antes da cobrança, com a chave de idempotência). `upgrade-applied:<resource_id>` marca a diferença aplicada; `upgrade-held:<resource_id>`, a diferença paga e **retida**.
+- **Onde fica o estado (sem migration):** em `billing_events`. `upgrade-open:<id da conta>` é a última tentativa, com o tipo `upgrade_<pix|card>_<pending|rejected|held|applied>`. No Pix, o `resource_id` é a order (`ORD…`); no cartão, `card:<chave>` antes da cobrança e `card:<chave>:<pagamento>` depois. A chave é a de idempotência e vai também na referência externa do pagamento (`upg_<conta>_<chave>`), e é o `attemptId` que o resumo mostra. `upgrade-applied:<resource_id>` marca a diferença aplicada; `upgrade-held:<resource_id>`, a diferença paga e **retida**.
 
 ### Acerto manual de um upgrade RETIDO (`upgrade_held`)
 
@@ -20,9 +20,9 @@ Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta dei
    order by received_at;
    ```
 
-   Para uma conta: `select type, resource_id, received_at from billing_events where id = 'upgrade-open:<USER_ID>';` e o registro da retenção: `select * from billing_events where id = 'upgrade-held:<RESOURCE_ID>';`.
+   Para uma conta: `select type, resource_id, received_at from billing_events where id = 'upgrade-open:<USER_ID>';`. O `<PAGAMENTO>` dos próximos passos é o `resource_id` no Pix (`ORD…`) e, no cartão, o número depois do último `:` de `card:<chave>:<pagamento>`. O registro da retenção: `select * from billing_events where id = 'upgrade-held:<PAGAMENTO>';`.
 
-2. **Conferir o pagamento no painel do Mercado Pago** (Atividade): busque o `RESOURCE_ID` (número = pagamento no cartão; `ORD…` = order do Pix). Confira que está **aprovado**, o valor e a referência externa `upg_<USER_ID>`. Se não estiver aprovado, não há nada a acertar além de liberar a conta (passo 5, como recusado).
+2. **Conferir o pagamento no painel do Mercado Pago** (Atividade): busque o `<PAGAMENTO>` (número = pagamento no cartão; `ORD…` = order do Pix). Confira que está **aprovado**, o valor e a referência externa (`upg_<USER_ID>` no Pix, `upg_<USER_ID>_<chave>` no cartão). Se não estiver aprovado, não há nada a acertar além de liberar a conta (passo 5, como recusado).
 
 3. **Ver a assinatura de agora:**
 
@@ -31,7 +31,7 @@ Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta dei
    from subscriptions where user_id = '<USER_ID>';
    ```
 
-   **Aplicar o Pro** só se ela continua `active`, `essential`, `yearly`, com `current_period_end` no futuro e sem `pending_plan = 'pro'`, e o valor pago cobre a diferença justa (`yearlyUpgradeQuote` no shared, com o vencimento e a data do pagamento). Senão, **estorne** (passo 4b).
+   **Aplicar o Pro** só se ela continua `active`, `essential`, `yearly`, com `current_period_end` no futuro e sem `pending_plan = 'pro'`, e o valor pago cobre a diferença justa (`yearlyUpgradeQuote` no shared, com esse vencimento e a data do pagamento). Senão, **estorne** (passo 4b). **Anote o `current_period_end` exato** que você viu: o passo 4a só aplica se ele não tiver mudado (um Pix de renovação pago no meio estende o vencimento e muda a conta).
 
 4. **a) Aplicar o Pro.** Se `payment_method = 'card'`, primeiro reajuste a assinatura no Mercado Pago (com o token de produção da Vercel, nunca colado no chat nem em arquivo):
 
@@ -46,12 +46,18 @@ Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta dei
    ```sql
    begin;
    select pg_advisory_xact_lock(hashtext('profile'), hashtext('<USER_ID>'));
+   -- Reconfere sob a trava tudo o que o passo 3 viu: o mesmo vencimento (logo, o mesmo valor devido), Essencial anual
+   -- ativo e sem o Pro já agendado. Se algo mudou, não aplica.
    update subscriptions
      set plan = 'pro', billing_cycle = 'yearly', pending_plan = null, pending_cycle = null, pending_from = null, updated_at = now()
-     where user_id = '<USER_ID>' and status = 'active' and plan = 'essential';
-   -- Tem que dizer UPDATE 1; se disser UPDATE 0, rode rollback; e volte ao passo 3.
+     where user_id = '<USER_ID>' and status = 'active' and plan = 'essential' and billing_cycle = 'yearly'
+       and current_period_end = '<CURRENT_PERIOD_END visto no passo 3>'
+       and current_period_end > now()
+       and (pending_plan is null or pending_plan <> 'pro');
+   -- Tem que dizer UPDATE 1. Se disser UPDATE 0: rode rollback; (nada foi gravado), volte a assinatura do cartão para
+   -- R$ 109,90 anual com o mesmo curl ("transaction_amount":109.90) se você a reajustou, e refaça a partir do passo 3.
    insert into billing_events (id, type, resource_id, received_at, processed_at)
-     values ('upgrade-applied:<RESOURCE_ID>', 'upgrade_applied', '<RESOURCE_ID>', now(), now())
+     values ('upgrade-applied:<PAGAMENTO>', 'upgrade_applied', '<PAGAMENTO>', now(), now())
      on conflict (id) do nothing;
    update billing_events set type = replace(type, '_held', '_applied') where id = 'upgrade-open:<USER_ID>';
    commit;
@@ -72,7 +78,7 @@ Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta dei
 - aplicar o Pro **e** estornar o mesmo pagamento;
 - aplicar o Pro de uma conta no cartão sem antes reajustar a assinatura para R$ 199,90 anual (a renovação cobraria o Essencial);
 - mexer em `current_period_end` (o upgrade não muda o vencimento);
-- rodar o `update subscriptions` fora do `begin … commit` com o `pg_advisory_xact_lock`, ou com o `WHERE` sem `user_id`;
+- rodar o `update subscriptions` fora do `begin … commit` com o `pg_advisory_xact_lock`, ou tirar do `WHERE` qualquer uma das condições (o `user_id` e o vencimento anotado no passo 3, principalmente);
 - liberar a conta (passo 5) antes de o estorno estar concluído no painel;
 - colar o token do Mercado Pago, o e-mail ou qualquer dado do cartão no chat, em issue ou em log.
 
