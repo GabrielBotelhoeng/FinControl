@@ -134,6 +134,8 @@ export function createBillingService(deps: BillingServiceDeps) {
   const UPGRADE_UNAVAILABLE = 'O upgrade com desconto não está disponível para a sua assinatura agora.';
   const UPGRADE_BUSY = 'Já existe um pagamento da diferença em andamento.';
   /** Pagamento avulso no cartão que ainda pode virar aprovado (ou aprovado esperando o aviso aplicar). */
+  /** Order do Pix encerrada sem pagamento: só nesses casos nasce uma cobrança nova. */
+  const PIX_FINAL_UNPAID = new Set(['expired', 'cancelled', 'canceled', 'refunded', 'rejected', 'failed']);
   const CARD_OPEN = new Set(['pending', 'in_process', 'authorized', 'approved']);
 
   /** O que fazer com a tentativa anterior de pagar a diferença antes de cobrar de novo (QA item B, CodeRabbit PR #50). */
@@ -172,8 +174,10 @@ export function createBillingService(deps: BillingServiceDeps) {
     }
     const order = await callMp(() => mp.getOrder(open.attemptId), UNAVAILABLE);
     if (order.status === 'processed') return reconcile(ops, mp, order.id, order.totalCents, order.id);
-    if (order.status !== 'action_required' || !fresh || !order.qrCode || !order.qrCodeBase64) return { kind: 'none' };
-    if (method === 'card') throw busyError();
+    // Só um status final não pago libera uma cobrança nova; qualquer outro (processing, action_required, created…)
+    // ainda pode virar pago e bloqueia (CodeRabbit PR #50). O Pix ainda válido volta igual para quem pede Pix.
+    if (PIX_FINAL_UNPAID.has(order.status)) return { kind: 'none' };
+    if (method === 'card' || order.status !== 'action_required' || !fresh || !order.qrCode || !order.qrCodeBase64) throw busyError();
     const expiresAt = new Date(open.createdAt.getTime() + PIX_MINUTES * 60_000).toISOString();
     return { kind: 'reuse-pix', charge: { orderId: order.id, qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt, attemptId: order.id } };
   }

@@ -201,6 +201,8 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     const user = await essentialYearly(app, 'pixvencido@fincontrol.dev', 'pix');
     const first = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
     await testDb.billingEvent.update({ where: { id: `upgrade-open:${user.id}` }, data: { receivedAt: new Date(FIXED_NOW.getTime() - 31 * 60_000) } });
+    // O Mercado Pago encerra a order no fim dos 30 min (PR #50: só um status final não pago libera outra cobrança).
+    mp.orders.get(first)!.status = 'expired';
     const second = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
     expect(second).not.toBe(first);
     mp.orders.get(second)!.status = 'expired';
@@ -504,5 +506,31 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     expect(res.body.code).toBe('upgrade_attempt_changed');
     expect(mp.calls.slice(before)).toHaveLength(0);
     expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+  });
+
+  it('PR #50 final (b): order do Pix em processing bloqueia nova cobrança (409 upgrade_in_progress); processed aplica; só status final não pago libera', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'pixprocessing@fincontrol.dev', 'pix');
+    const orderId = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
+    mp.orders.get(orderId)!.status = 'processing';
+    for (const body of [{ method: 'pix' }, card]) {
+      expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(body).expect(409)).body.code).toBe('upgrade_in_progress');
+    }
+    // Passados os 30 min do QR, mas ainda em processing no Mercado Pago: continua bloqueado.
+    await testDb.billingEvent.update({ where: { id: `upgrade-open:${user.id}` }, data: { receivedAt: new Date(FIXED_NOW.getTime() - 40 * 60_000) } });
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(409);
+    expect(mp.calls.filter((c) => c.op === 'createPixOrder' || c.op === 'createPayment')).toHaveLength(1);
+    mp.orders.get(orderId)!.status = 'processed';
+    expect((await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body).toEqual({ status: 'approved', attemptId: orderId });
+    expect(await row(user.id)).toMatchObject({ plan: 'pro' });
+  });
+
+  it('PR #50 final (b): order do Pix com status final não pago (failed) libera uma cobrança nova', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'pixfailed@fincontrol.dev', 'pix');
+    const first = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
+    mp.orders.get(first)!.status = 'failed';
+    const second = (await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
+    expect(second).not.toBe(first);
   });
 });
