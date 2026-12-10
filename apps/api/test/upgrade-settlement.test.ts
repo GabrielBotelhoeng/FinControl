@@ -107,6 +107,50 @@ describe('acerto manual de upgrade retido pelo comando (sub-projeto 26, CodeRabb
     expect(await ok.run({ userId: user.id, action: 'apply' })).toMatchObject({ verdict: 'ready', price: { mismatch: false } });
   });
 
+  it('apply com o PUT feito e falha depois -> estorno -> refund-release recusa pelo descompasso -> fix-price -> refund-release libera', async () => {
+    const { app, mp, user, paymentId } = await heldCard();
+    mp.payments.get(paymentId)!.amountCents = QUOTE;
+    const real = createBillingRepository(testDb);
+    const broken = {
+      ...real,
+      withAccount: <T>(userId: string, fn: Parameters<typeof real.withAccount<T>>[1], opts?: { timeoutMs?: number }) =>
+        real.withAccount(userId, (ops) => fn({ ...ops, applyUpgrade: async () => { throw new Error('banco caiu'); } }), opts),
+    };
+    const failing = createUpgradeSettlement({ repo: broken, mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent') });
+    const { fingerprint } = await failing.run({ userId: user.id, action: 'apply' });
+    await expect(failing.run({ userId: user.id, action: 'apply', confirm: fingerprint })).rejects.toThrow(/ESTADO INCONSISTENTE/);
+    mp.payments.get(paymentId)!.status = 'refunded';
+    const ok = createUpgradeSettlement({ repo: real, mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent') });
+    expect(await ok.run({ userId: user.id, action: 'refund-release' })).toMatchObject({ verdict: 'blocked', reason: expect.stringMatching(/--fix-price/) });
+    const fix = await ok.run({ userId: user.id, action: 'fix-price' });
+    await ok.run({ userId: user.id, action: 'fix-price', confirm: fix.fingerprint });
+    const rel = await ok.run({ userId: user.id, action: 'refund-release' });
+    expect(rel).toMatchObject({ verdict: 'ready' });
+    expect(await ok.run({ userId: user.id, action: 'refund-release', confirm: rel.fingerprint })).toMatchObject({ done: true });
+    expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.upgradePayment).toMatchObject({ status: 'rejected' });
+  });
+
+  it('falha no COMMIT da transação depois do PUT: nada gravado no banco, ESTADO INCONSISTENTE, e o relatório mostra o descompasso', async () => {
+    const { mp, user, paymentId } = await heldCard();
+    mp.payments.get(paymentId)!.amountCents = QUOTE;
+    const real = createBillingRepository(testDb);
+    const commitFails = {
+      ...real,
+      withAccount: <T>(userId: string, fn: Parameters<typeof real.withAccount<T>>[1], opts?: { timeoutMs?: number }) =>
+        real.withAccount(userId, async (ops) => {
+          await fn(ops);
+          throw new Error('commit falhou');
+        }, opts),
+    };
+    const settlement = createUpgradeSettlement({ repo: commitFails, mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent') });
+    const ok = createUpgradeSettlement({ repo: real, mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent') });
+    const { fingerprint } = await ok.run({ userId: user.id, action: 'apply' });
+    await expect(settlement.run({ userId: user.id, action: 'apply', confirm: fingerprint })).rejects.toThrow(/ESTADO INCONSISTENTE/);
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+    expect(await testDb.billingEvent.findUnique({ where: { id: `upgrade-applied:${paymentId}` } })).toBeNull();
+    expect(await ok.run({ userId: user.id, action: 'apply' })).toMatchObject({ verdict: 'blocked', price: { mismatch: true } });
+  });
+
   it('--fix-price respeita a troca agendada e aborta pela impressão se ela muda no meio', async () => {
     const { mp, user, settlement } = await heldCard();
     await testDb.subscription.update({ where: { userId: user.id }, data: { pendingPlan: 'pro', pendingCycle: 'monthly' } });

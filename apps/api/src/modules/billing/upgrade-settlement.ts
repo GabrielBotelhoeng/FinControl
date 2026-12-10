@@ -115,6 +115,9 @@ export function createUpgradeSettlement(deps: { repo: BillingRepository; mp: Mer
               else if (r.price?.mismatch) r.reason = 'o preço no Mercado Pago não bate com o banco: rode --fix-price antes';
             } else if (!RELEASABLE.has(r.payment.status)) {
               r.reason = 'o pagamento ainda não consta como estornado no Mercado Pago: estorne no painel primeiro';
+            } else if (r.price?.mismatch) {
+              // Liberar com o preço fora do banco deixaria a renovação cobrando outro plano (CodeRabbit PR #50).
+              r.reason = 'o preço no Mercado Pago não bate com o banco: rode --fix-price antes';
             }
             r.verdict = r.reason ? 'blocked' : 'ready';
             // Com --confirm, o estado diferente do relatório vem antes de qualquer outro motivo.

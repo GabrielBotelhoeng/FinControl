@@ -36,7 +36,7 @@ Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta dei
    npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --refund-release --confirm <FINGERPRINT>
    ```
 
-   O primeiro só relata e fica `blocked` enquanto o pagamento não consta como estornado (ou cancelado/recusado/vencido) no Mercado Pago. O segundo marca a tentativa como recusada: a conta volta a ver a oferta (se ainda valer) e pode pagar de novo. Avise a pessoa pelo e-mail de suporte do que foi feito.
+   O primeiro só relata e fica `blocked` enquanto o pagamento não consta como estornado (ou cancelado/recusado/vencido) no Mercado Pago, ou enquanto o preço da assinatura no Mercado Pago não bate com o banco (`price.mismatch`: rode o passo 6 antes). O segundo marca a tentativa como recusada: a conta volta a ver a oferta (se ainda valer) e pode pagar de novo. Avise a pessoa pelo e-mail de suporte do que foi feito.
 
 6. **Preço da assinatura fora do banco (`price.mismatch: true`):** depois de um `ESTADO INCONSISTENTE`, ou se o relatório mostrar o descompasso por qualquer motivo:
 
