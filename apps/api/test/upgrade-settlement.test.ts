@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config/env';
 import { DAY_MS } from '../src/domain/plans';
 import { createLogger } from '../src/infra/logger';
+import { MercadoPagoError } from '../src/infra/mercadopago-client';
 import { createBillingRepository } from '../src/modules/billing/billing.repository';
 import { createUpgradeSettlement, parseSettleArgs } from '../src/modules/billing/upgrade-settlement';
 import { buildTestApp, FIXED_NOW } from './helpers/app';
@@ -149,6 +150,29 @@ describe('acerto manual de upgrade retido pelo comando (sub-projeto 26, CodeRabb
     expect(await row(user.id)).toMatchObject({ plan: 'essential' });
     expect(await testDb.billingEvent.findUnique({ where: { id: `upgrade-applied:${paymentId}` } })).toBeNull();
     expect(await ok.run({ userId: user.id, action: 'apply' })).toMatchObject({ verdict: 'blocked', price: { mismatch: true } });
+  });
+
+  it('resposta do PUT perdida (o MP aplica o preço): ESTADO INCONSISTENTE -> estorno -> refund-release recusa -> fix-price -> refund-release libera (CodeRabbit PR #50)', async () => {
+    const { app, mp, user, paymentId, settlement } = await heldCard();
+    mp.payments.get(paymentId)!.amountCents = QUOTE;
+    const realUpdate = mp.client.updatePreapproval;
+    mp.client.updatePreapproval = async (id, patch) => {
+      await realUpdate(id, patch);
+      throw new MercadoPagoError(504, null);
+    };
+    const { fingerprint } = await settlement.run({ userId: user.id, action: 'apply' });
+    await expect(settlement.run({ userId: user.id, action: 'apply', confirm: fingerprint })).rejects.toThrow(/ESTADO INCONSISTENTE/);
+    mp.client.updatePreapproval = realUpdate;
+    expect(mp.preapprovals.get('pre_1')).toMatchObject({ amountCents: 19990, frequencyMonths: 12 });
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+    mp.payments.get(paymentId)!.status = 'refunded';
+    expect(await settlement.run({ userId: user.id, action: 'refund-release' })).toMatchObject({ verdict: 'blocked', reason: expect.stringMatching(/--fix-price/) });
+    const fix = await settlement.run({ userId: user.id, action: 'fix-price' });
+    expect(await settlement.run({ userId: user.id, action: 'fix-price', confirm: fix.fingerprint })).toMatchObject({ done: true });
+    expect(mp.preapprovals.get('pre_1')).toMatchObject({ amountCents: 10990, frequencyMonths: 12 });
+    const rel = await settlement.run({ userId: user.id, action: 'refund-release' });
+    expect(await settlement.run({ userId: user.id, action: 'refund-release', confirm: rel.fingerprint })).toMatchObject({ done: true });
+    expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.upgradePayment).toMatchObject({ status: 'rejected' });
   });
 
   it('--fix-price respeita a troca agendada e aborta pela impressão se ela muda no meio', async () => {
