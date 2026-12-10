@@ -31,7 +31,7 @@ Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta dei
    from subscriptions where user_id = '<USER_ID>';
    ```
 
-   **Aplicar o Pro** só se ela continua `active`, `essential`, `yearly`, com `current_period_end` no futuro e sem `pending_plan = 'pro'`, e o valor pago cobre a diferença justa (`yearlyUpgradeQuote` no shared, com esse vencimento e a data do pagamento). Senão, **estorne** (passo 4b). **Anote o `current_period_end` exato** que você viu: o passo 4a só aplica se ele não tiver mudado (um Pix de renovação pago no meio estende o vencimento e muda a conta).
+   Anote também `pending_plan` e `pending_cycle` (podem ser nulos). **Aplicar o Pro** só se ela continua `active`, `essential`, `yearly`, com `current_period_end` no futuro e sem `pending_plan = 'pro'`, e o valor pago cobre a diferença justa (`yearlyUpgradeQuote` no shared, com esse vencimento e a data do pagamento). Senão, **estorne** (passo 4b). **Anote o `current_period_end` exato** que você viu: o passo 4a só aplica se ele não tiver mudado (um Pix de renovação pago no meio estende o vencimento e muda a conta).
 
 4. **a) Aplicar o Pro.** Se `payment_method = 'card'`, primeiro reajuste a assinatura no Mercado Pago (com o token de produção da Vercel, nunca colado no chat nem em arquivo):
 
@@ -41,27 +41,47 @@ Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta dei
      -d '{"auto_recurring":{"transaction_amount":199.90,"currency_id":"BRL","frequency":12,"frequency_type":"months"}}'
    ```
 
-   Confira na resposta `"transaction_amount": 199.9` e `"frequency": 12`. Depois, numa transação só, com a mesma trava da API:
+   Confira na resposta `"transaction_amount": 199.9` e `"frequency": 12`. Depois rode **um bloco só**, com a mesma trava
+   da API. Ele reconfere tudo o que o passo 3 viu (o vencimento anotado, logo o mesmo valor devido; Essencial anual
+   ativo; o plano e o ciclo agendados anotados, sem o Pro) e **aborta sem gravar nada** se algo mudou:
 
    ```sql
-   begin;
-   select pg_advisory_xact_lock(hashtext('profile'), hashtext('<USER_ID>'));
-   -- Reconfere sob a trava tudo o que o passo 3 viu: o mesmo vencimento (logo, o mesmo valor devido), Essencial anual
-   -- ativo e sem o Pro já agendado. Se algo mudou, não aplica.
-   update subscriptions
-     set plan = 'pro', billing_cycle = 'yearly', pending_plan = null, pending_cycle = null, pending_from = null, updated_at = now()
-     where user_id = '<USER_ID>' and status = 'active' and plan = 'essential' and billing_cycle = 'yearly'
-       and current_period_end = '<CURRENT_PERIOD_END visto no passo 3>'
-       and current_period_end > now()
-       and (pending_plan is null or pending_plan <> 'pro');
-   -- Tem que dizer UPDATE 1. Se disser UPDATE 0: rode rollback; (nada foi gravado), volte a assinatura do cartão para
-   -- R$ 109,90 anual com o mesmo curl ("transaction_amount":109.90) se você a reajustou, e refaça a partir do passo 3.
-   insert into billing_events (id, type, resource_id, received_at, processed_at)
-     values ('upgrade-applied:<PAGAMENTO>', 'upgrade_applied', '<PAGAMENTO>', now(), now())
-     on conflict (id) do nothing;
-   update billing_events set type = replace(type, '_held', '_applied') where id = 'upgrade-open:<USER_ID>';
-   commit;
+   do $$
+   declare
+     v_user          uuid        := '<USER_ID>';
+     v_payment       text        := '<PAGAMENTO>';
+     v_end           timestamptz := '<CURRENT_PERIOD_END visto no passo 3>';
+     v_pending_plan  text        := <PENDING_PLAN visto no passo 3, entre aspas, ou null>;
+     v_pending_cycle text        := <PENDING_CYCLE visto no passo 3, entre aspas, ou null>;
+     v_rows          int;
+   begin
+     perform pg_advisory_xact_lock(hashtext('profile'), hashtext(v_user::text));
+     update subscriptions
+       set plan = 'pro', billing_cycle = 'yearly', pending_plan = null, pending_cycle = null, pending_from = null, updated_at = now()
+       where user_id = v_user and status = 'active' and plan = 'essential' and billing_cycle = 'yearly'
+         and current_period_end = v_end and current_period_end > now()
+         and pending_plan::text is not distinct from v_pending_plan
+         and pending_cycle::text is not distinct from v_pending_cycle
+         and (pending_plan is null or pending_plan <> 'pro');
+     get diagnostics v_rows = row_count;
+     if v_rows <> 1 then
+       raise exception 'acerto abortado: a assinatura mudou desde o passo 3 (% linhas). Nada foi gravado. Revise antes de qualquer outra coisa.', v_rows;
+     end if;
+     insert into billing_events (id, type, resource_id, received_at, processed_at)
+       values ('upgrade-applied:' || v_payment, 'upgrade_applied', v_payment, now(), now())
+       on conflict (id) do nothing;
+     update billing_events set type = replace(type, '_held', '_applied') where id = 'upgrade-open:' || v_user::text;
+   end $$;
    ```
+
+   Saiu `DO` sem erro: aplicado. Saiu `acerto abortado`: **nada foi gravado**. Leia a assinatura de novo (passo 3) e
+   **não restaure preço às cegas**:
+   - se `plan`, `billing_cycle`, `pending_plan` e `pending_cycle` continuam como você anotou (mudou só outra coisa, ex.:
+     o vencimento), volte a assinatura do cartão para R$ 109,90 anual com o mesmo `curl` (`"transaction_amount":109.90`)
+     e recomece do passo 3;
+   - se a troca agendada (ou o plano) mudou no meio, **pare**: a pessoa trocou o plano e o Mercado Pago já pode estar
+     no preço dessa troca. Não mexa na assinatura; revise com a equipe qual preço a renovação deve ter antes de qualquer
+     outro passo.
 
    **b) Estornar.** No painel do Mercado Pago, abra o pagamento (ou o pagamento da order do Pix) e use **Devolver** pelo valor total. Espere o estorno aparecer como concluído.
 
@@ -78,7 +98,8 @@ Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta dei
 - aplicar o Pro **e** estornar o mesmo pagamento;
 - aplicar o Pro de uma conta no cartão sem antes reajustar a assinatura para R$ 199,90 anual (a renovação cobraria o Essencial);
 - mexer em `current_period_end` (o upgrade não muda o vencimento);
-- rodar o `update subscriptions` fora do `begin … commit` com o `pg_advisory_xact_lock`, ou tirar do `WHERE` qualquer uma das condições (o `user_id` e o vencimento anotado no passo 3, principalmente);
+- rodar o acerto fora do bloco `do $$ … $$` (com o `pg_advisory_xact_lock` e o `raise exception`), ou tirar do `WHERE` qualquer uma das condições (o `user_id`, o vencimento e a troca agendada anotados no passo 3, principalmente);
+- restaurar o preço da assinatura no Mercado Pago depois de um acerto abortado sem antes reler a assinatura: com uma troca agendada no meio, o preço certo é o dela;
 - liberar a conta (passo 5) antes de o estorno estar concluído no painel;
 - colar o token do Mercado Pago, o e-mail ou qualquer dado do cartão no chat, em issue ou em log.
 
