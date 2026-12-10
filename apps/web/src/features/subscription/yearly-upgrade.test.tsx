@@ -108,7 +108,7 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
         const detail = 'Cartão recusado. Confira os dados ou use outro cartão.';
         const onDone = await payPending({
           ...ESSENTIAL_YEARLY,
-          billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'rejected', detail, attemptId: 'K1' } },
+          billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'rejected', detail, attemptId: 'K1', resumable: false } },
         });
         expect(await screen.findByRole('alert')).toHaveTextContent(detail);
         expect(screen.queryByText(/Pagamento em análise/)).not.toBeInTheDocument();
@@ -123,7 +123,7 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
         const detail = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
-        await payPending({ ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'held', detail, attemptId: 'K1' } } });
+        await payPending({ ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'held', detail, attemptId: 'K1', resumable: false } } });
         expect(await screen.findByRole('alert')).toHaveTextContent(detail);
         expect(screen.queryByRole('button', { name: 'Pagar com o cartão de teste' })).not.toBeInTheDocument();
         expect(screen.queryByText(/Pagamento em análise/)).not.toBeInTheDocument();
@@ -139,7 +139,7 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
       // O resumo ainda traz a recusa da tentativa anterior (K0) enquanto a nova (K1) está em análise.
       const stale: SubscriptionDTO = {
         ...ESSENTIAL_YEARLY,
-        billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'rejected', detail: 'Recusado antes.', attemptId: 'K0' } },
+        billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'rejected', detail: 'Recusado antes.', attemptId: 'K0', resumable: false } },
       };
       const onDone = vi.fn();
       renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, {
@@ -162,7 +162,7 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
       let approved = false;
       const pending: SubscriptionDTO = {
         ...ESSENTIAL_YEARLY,
-        billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'pending', detail: null, attemptId: 'K1' } },
+        billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'pending', detail: null, attemptId: 'K1', resumable: false } },
       };
       const getSub = vi.fn(() => (approved ? NOW_PRO : pending));
       const onDone = vi.fn();
@@ -177,9 +177,41 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
     }
   });
 
+  describe('tentativa no cartão sem pagamento criado (resumable, CodeRabbit PR #50, 3a rodada)', () => {
+    const RESUMABLE: SubscriptionDTO = {
+      ...ESSENTIAL_YEARLY,
+      billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'pending', detail: null, attemptId: 'K7', resumable: true } },
+    };
+
+    it('oferece "Tentar de novo", que reenvia com a mesma tentativa (attemptId), sem criar outra', async () => {
+      const onDone = vi.fn();
+      const upgrade = vi.fn(() => ({ status: 'approved', attemptId: 'K7' }));
+      renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': RESUMABLE, 'POST /billing/upgrade': upgrade }) });
+      expect(await screen.findByText(/pagamento anterior não chegou a ser feito/)).toBeInTheDocument();
+      expect(screen.queryByText(/Pagamento em análise/)).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      expect(JSON.stringify(upgrade.mock.calls[0])).toContain('"attemptId":"K7"');
+    });
+
+    it('se a tentativa mudou (409 upgrade_attempt_changed), mostra o aviso e busca o resumo de novo', async () => {
+      const detail = 'Essa tentativa de pagamento mudou. Recarregue a página e tente de novo.';
+      const getSub = vi.fn(() => RESUMABLE);
+      const upgrade = vi.fn(() => {
+        throw new ApiError(409, 'Conflito', detail, [], 'upgrade_attempt_changed');
+      });
+      renderApp(<YearlyUpgrade quote={QUOTE} onDone={vi.fn()} />, { api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': upgrade }) });
+      await userEvent.click(await screen.findByRole('button', { name: 'Tentar de novo' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));
+      expect(await screen.findByText(detail)).toBeInTheDocument();
+      await waitFor(() => expect(getSub).toHaveBeenCalledTimes(2));
+    });
+  });
+
   it('ao abrir com um pagamento já retido (held), mostra o aviso e não oferece pagar de novo', async () => {
     const detail = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
-    const held: SubscriptionDTO = { ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'pix', status: 'held', detail, attemptId: 'ORD-UP' } } };
+    const held: SubscriptionDTO = { ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'pix', status: 'held', detail, attemptId: 'ORD-UP', resumable: false } } };
     renderApp(<YearlyUpgrade quote={QUOTE} onDone={vi.fn()} />, { api: fakeApi({ 'GET /me/subscription': held }) });
     expect(await screen.findByRole('alert')).toHaveTextContent(detail);
     expect(screen.queryByRole('tab', { name: 'Pix' })).not.toBeInTheDocument();

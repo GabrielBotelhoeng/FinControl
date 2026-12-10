@@ -91,7 +91,7 @@ describe('Perfil → Assinatura (sub-projeto 25, M8)', () => {
       ...ACTIVE,
       plan: 'essential',
       billingCycle: 'yearly',
-      billing: { ...BILLING, paidPlan: 'essential', yearlyUpgrade: null, upgradePayment: { method: 'pix', status: 'held', detail, attemptId: 'ORD-UP' } },
+      billing: { ...BILLING, paidPlan: 'essential', yearlyUpgrade: null, upgradePayment: { method: 'pix', status: 'held', detail, attemptId: 'ORD-UP', resumable: false } },
     };
     renderApp(<SubscriptionPanel />, { api: fakeApi({ 'GET /me/subscription': held }) });
     expect(await screen.findByRole('alert')).toHaveTextContent(detail);

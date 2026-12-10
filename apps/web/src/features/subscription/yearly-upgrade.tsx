@@ -1,6 +1,7 @@
-import { todayInSaoPaulo, UPGRADE_HELD, UPGRADE_IN_PROGRESS, type YearlyUpgradeDTO } from '@fincontrol/shared';
+import { todayInSaoPaulo, UPGRADE_ATTEMPT_CHANGED, UPGRADE_HELD, UPGRADE_IN_PROGRESS, type YearlyUpgradeDTO } from '@fincontrol/shared';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { Button } from '../../components/ui/button';
 import { ApiError } from '../../lib/api-client';
 import { formatBRL, formatDate } from '../../lib/format';
 import { ensureMercadoPago } from '../../lib/mercadopago';
@@ -42,7 +43,7 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
   const held = heldByApi ?? (payment?.status === 'held' ? (payment.detail ?? HELD_FALLBACK) : null);
   // Ao reabrir com um cartão ainda em análise, retoma a espera dessa tentativa, sem o formulário. (Um Pix em aberto
   // não entra aqui: gerar o QR de novo devolve a mesma order, e a pessoa ainda pode pagar.)
-  const resumed = attempt === null && payment?.status === 'pending' && payment.method === 'card' ? payment.attemptId : null;
+  const resumed = attempt === null && payment?.status === 'pending' && payment.method === 'card' && !payment.resumable ? payment.attemptId : null;
   // Guardada no estado: quando o Pro é aplicado, o resumo zera o upgradePayment, e a espera precisa durar até lá.
   useEffect(() => {
     if (resumed) setAttempt(resumed);
@@ -50,6 +51,11 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
   const watching = attempt ?? resumed;
   const waiting = watching !== null && !held;
   useEffect(() => setPolling(waiting), [waiting]);
+  // Tentativa no cartão que caiu antes de criar o pagamento no Mercado Pago (CodeRabbit PR #50, 3a rodada): "Tentar de
+  // novo" pede o cartão outra vez (o token é de uso único) e reenvia com a MESMA tentativa, sem criar outra.
+  const resumable = !waiting && payment?.status === 'pending' && payment.method === 'card' && payment.resumable ? payment.attemptId : null;
+  const [retrying, setRetrying] = useState(false);
+  const [attemptChanged, setAttemptChanged] = useState<string | null>(null);
 
   // Cartão em análise (202): a conta vira Pro quando o aviso do Mercado Pago chega.
   const approvedLater = waiting && sub.data?.plan === 'pro';
@@ -72,6 +78,11 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
   return (
     <div className="grid gap-4">
       <p className="text-sm">{upgradeExplanation(quote)}</p>
+      {attemptChanged && !held && (
+        <p role="alert" className="rounded-[var(--radius-control)] bg-banana-soft px-4 py-3 text-sm font-semibold">
+          {attemptChanged}
+        </p>
+      )}
       {held ? (
         <p role="alert" className="rounded-[var(--radius-control)] bg-banana-soft px-4 py-3 text-sm font-semibold">
           {held}
@@ -84,6 +95,15 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
         <p role="status" className="text-sm font-semibold">
           Pagamento em análise… O Pro é liberado assim que o Mercado Pago aprovar.
         </p>
+      ) : resumable && !retrying ? (
+        <div className="grid gap-3">
+          <p role="status" className="text-sm font-semibold">
+            Seu pagamento anterior não chegou a ser feito. Preencha o cartão de novo para tentar outra vez.
+          </p>
+          <Button className="justify-self-start" onClick={() => setRetrying(true)}>
+            Tentar de novo
+          </Button>
+        </div>
       ) : (
         <>
           {rejected && (
@@ -112,8 +132,22 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
                 let result;
                 try {
                   setRejected(null);
-                  result = await card.mutateAsync({ method: 'card', cardToken, paymentMethodId, ...(last4 ? { cardLast4: last4 } : {}) });
+                  setAttemptChanged(null);
+                  result = await card.mutateAsync({
+                    method: 'card',
+                    cardToken,
+                    paymentMethodId,
+                    ...(last4 ? { cardLast4: last4 } : {}),
+                    ...(resumable ? { attemptId: resumable } : {}),
+                  });
                 } catch (err) {
+                  // A tentativa mudou desde que a tela abriu: mostra o aviso e busca o resumo de novo.
+                  if (err instanceof ApiError && err.code === UPGRADE_ATTEMPT_CHANGED) {
+                    setAttemptChanged(err.message);
+                    setRetrying(false);
+                    void sub.refetch();
+                    return;
+                  }
                   // Pago mas não aplicado, ou outro pagamento da diferença em andamento: o formulário sai, para ninguém
                   // pagar de novo, e fica o aviso da API. Os outros erros voltam ao formulário (ex.: cartão recusado).
                   if (err instanceof ApiError && (err.code === UPGRADE_HELD || err.code === UPGRADE_IN_PROGRESS)) {
