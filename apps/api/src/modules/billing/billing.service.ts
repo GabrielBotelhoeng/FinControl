@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { CYCLE_MONTHS, PLAN_PRICES_CENTS, planFromPrice, type BillingCycle, type CardInput, type ChangePlanInput, type PaidPlan, type CardUpgradeDTO, type PixChargeDTO, type UpgradePixDTO, type PixInput, type SubscribeInput, type UpgradeInput, UPGRADE_HELD, UPGRADE_IN_PROGRESS } from '@fincontrol/shared';
+import { CYCLE_MONTHS, PLAN_PRICES_CENTS, planFromPrice, type BillingCycle, type CardInput, type ChangePlanInput, type PaidPlan, type CardUpgradeDTO, type PixChargeDTO, type UpgradePixDTO, type PixInput, type SubscribeInput, type UpgradeInput, UPGRADE_ATTEMPT_CHANGED, UPGRADE_HELD, UPGRADE_IN_PROGRESS } from '@fincontrol/shared';
 import { addMonthsUtc, trialEndFrom, yearlyUpgradeOffer, type SubscriptionState } from '../../domain/plans';
 import { ConflictError, ForbiddenError, ServiceUnavailableError, UnauthorizedError, UnprocessableError } from '../../http/errors';
 import type { Logger } from '../../infra/logger';
@@ -483,6 +483,10 @@ export function createBillingService(deps: BillingServiceDeps) {
       const first = await locked(claims, async (ops) => {
         if (!yearlyUpgradeOffer(await ops.read(), deps.clock())) throw new ConflictError(UPGRADE_UNAVAILABLE);
         const prev = await previousAttempt(ops, mp, input.method);
+        // A web retoma uma tentativa sem pagamento criado mandando o attemptId dela; se ela mudou, recarrega o resumo.
+        if (input.method === 'card' && input.attemptId && (prev.kind !== 'reuse-key' || prev.key !== input.attemptId)) {
+          throw new ConflictError('Essa tentativa de pagamento mudou. Recarregue a página e tente de novo.', { code: UPGRADE_ATTEMPT_CHANGED });
+        }
         if (prev.kind === 'applied' || prev.kind === 'held') return prev;
         if (prev.kind === 'reuse-pix') return { kind: 'pix' as const, charge: prev.charge };
         const offer = yearlyUpgradeOffer(await ops.read(), deps.clock());

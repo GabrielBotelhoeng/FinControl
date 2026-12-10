@@ -64,6 +64,11 @@ export type UpgradePaymentDTO = {
   detail: string | null;
   /** Id estável da tentativa (o mesmo da resposta do POST /billing/upgrade): a chave no cartão, a order no Pix. */
   attemptId: string;
+  /**
+   * Tentativa no cartão pendente SEM pagamento criado no Mercado Pago (a resposta se perdeu): a web oferece "Tentar de
+   * novo" com o cartão de novo no Brick e `attemptId`, e a API usa a mesma chave de idempotência.
+   */
+  resumable: boolean;
 };
 
 export type SubscriptionDTO = {
@@ -135,7 +140,14 @@ function oneYearBefore(d: DateOnly): DateOnly {
 /** Sub-projeto 26 (U2): a diferença no Pix (QR na tela) ou num pagamento avulso no cartão (token do Brick). */
 export const upgradeSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('pix') }),
-  z.object({ method: z.literal('card'), cardToken, paymentMethodId: z.string().trim().min(1).max(50), cardLast4 }),
+  z.object({
+    method: z.literal('card'),
+    cardToken,
+    paymentMethodId: z.string().trim().min(1).max(50),
+    cardLast4,
+    /** Retomar a tentativa sem pagamento criado (`upgradePayment.resumable`), com a mesma chave (CodeRabbit PR #50). */
+    attemptId: z.string().trim().min(1).max(64).optional(),
+  }),
 ]);
 export type UpgradeInput = z.infer<typeof upgradeSchema>;
 
@@ -152,6 +164,8 @@ export type YearlyUpgradeDTO = { amountCents: number; daysLeft: number; periodEn
 export const UPGRADE_IN_PROGRESS = 'upgrade_in_progress';
 /** Sub-projeto 26: o cartão foi aprovado, mas o Pro não pôde ser aplicado; o acerto é manual. */
 export const UPGRADE_HELD = 'upgrade_held';
+/** Sub-projeto 26: o `attemptId` enviado não é o da tentativa retomável de agora; a web recarrega o resumo. */
+export const UPGRADE_ATTEMPT_CHANGED = 'upgrade_attempt_changed';
 
 /** `code` dos 402 da API. */
 export const PLAN_REQUIRED = 'plan_required';

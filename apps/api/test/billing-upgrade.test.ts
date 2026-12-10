@@ -262,7 +262,7 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     }
     expect(mp.calls.filter((c) => c.op === 'createPayment' || c.op === 'createPixOrder')).toHaveLength(1);
     expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.upgradePayment).toEqual({
-      method: 'card', status: 'held', detail: 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.', attemptId: expect.any(String),
+      method: 'card', status: 'held', detail: 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.', attemptId: expect.any(String), resumable: false,
     });
   });
 
@@ -327,11 +327,11 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     expect(await summary()).toBeNull();
     mp.nextPayment('in_process');
     await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202);
-    expect(await summary()).toEqual({ method: 'card', status: 'pending', detail: null, attemptId: expect.any(String) });
+    expect(await summary()).toEqual({ method: 'card', status: 'pending', detail: null, attemptId: expect.any(String), resumable: false });
     const paymentId = [...mp.payments.keys()][0]!;
     mp.payments.get(paymentId)!.status = 'rejected';
     await notify('payment', paymentId, 'ev40').expect(200);
-    expect(await summary()).toEqual({ method: 'card', status: 'rejected', detail: 'Cartão recusado. Confira os dados ou use outro cartão.', attemptId: expect.any(String) });
+    expect(await summary()).toEqual({ method: 'card', status: 'rejected', detail: 'Cartão recusado. Confira os dados ou use outro cartão.', attemptId: expect.any(String), resumable: false });
     await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200);
     expect(await summary()).toBeNull();
     expect(await row(user.id)).toMatchObject({ plan: 'pro' });
@@ -379,7 +379,7 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     const res = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202);
     expect(res.body).toEqual({ status: 'pending', attemptId: expect.any(String) });
     expect((await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.upgradePayment).toEqual({
-      method: 'card', status: 'pending', detail: null, attemptId: res.body.attemptId,
+      method: 'card', status: 'pending', detail: null, attemptId: res.body.attemptId, resumable: false,
     });
     const pixUser = await essentialYearly(app, 'attemptpix@fincontrol.dev', 'pix');
     const orderId = (await request(app).post('/api/v1/billing/upgrade').set(pixUser.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
@@ -393,10 +393,37 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
       const user = await essentialYearly(app, email, 'card');
       await repo.withAccount(user.id, (ops) => ops.startCardAttempt('chave-k', FIXED_NOW));
       expect(await repo.withAccount(user.id, (ops) => ops.settleCardAttempt('chave-k', 'pending', 'P1', FIXED_NOW))).toBe(true);
-      await repo.withAccount(user.id, (ops) => (final === 'held' ? ops.holdUpgrade('P1', FIXED_NOW, 'chave-k') : ops.applyUpgrade('P1', FIXED_NOW, 'chave-k')));
+      await repo.withAccount(user.id, async (ops) => {
+        if (final === 'held') await ops.holdUpgrade('P1', FIXED_NOW, 'chave-k');
+        else await ops.applyUpgrade('P1', FIXED_NOW, 'chave-k');
+      });
       expect(await repo.withAccount(user.id, (ops) => ops.settleCardAttempt('chave-k', 'pending', 'P1', FIXED_NOW))).toBe(false);
       expect(await repo.withAccount(user.id, (ops) => ops.settleCardAttempt('chave-k', 'rejected', 'P1', FIXED_NOW))).toBe(false);
       expect(await repo.withAccount(user.id, (ops) => ops.openUpgrade())).toMatchObject({ status: final, attemptId: 'chave-k', paymentId: 'P1' });
     }
+  });
+
+  it('PR #50 3a (2): tentativa no cartão sem pagamento criado é retomável; o reenvio com o mesmo attemptId usa a mesma chave; outro attemptId dá 409', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'retomar@fincontrol.dev', 'card');
+    const realCreate = mp.client.createPayment;
+    const keys: string[] = [];
+    mp.client.createPayment = async (input) => {
+      keys.push(input.idempotencyKey);
+      throw new MercadoPagoError(503, null);
+    };
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(503);
+    const summary = async () => (await request(app).get('/api/v1/me/subscription').set(user.auth).expect(200)).body.billing.upgradePayment;
+    expect(await summary()).toEqual({ method: 'card', status: 'pending', detail: null, attemptId: keys[0], resumable: true });
+    const wrong = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ ...card, attemptId: 'outra-tentativa' }).expect(409);
+    expect(wrong.body.code).toBe('upgrade_attempt_changed');
+    mp.client.createPayment = async (input) => {
+      keys.push(input.idempotencyKey);
+      return realCreate(input);
+    };
+    const res = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ ...card, cardToken: 'tok_novo', attemptId: keys[0] }).expect(200);
+    expect(res.body).toEqual({ status: 'approved', attemptId: keys[0] });
+    expect(keys).toEqual([keys[0], keys[0]]);
+    expect(await summary()).toBeNull();
   });
 });

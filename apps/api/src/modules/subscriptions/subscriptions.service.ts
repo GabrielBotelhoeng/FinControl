@@ -66,10 +66,10 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     const attempt = await deps.repo.upgradeAttempt(userId);
     if (!attempt || attempt.status === 'applied') return null;
     const { method, attemptId } = attempt;
-    if (attempt.status === 'rejected') return { method, status: 'rejected', detail: REFUSED, attemptId };
-    if (attempt.status === 'held') return { method, status: 'held', detail: UPGRADE_HELD_MESSAGE, attemptId };
+    if (attempt.status === 'rejected') return { method, status: 'rejected', detail: REFUSED, attemptId, resumable: false };
+    if (attempt.status === 'held') return { method, status: 'held', detail: UPGRADE_HELD_MESSAGE, attemptId, resumable: false };
     if (attempt.method === 'pix' && now.getTime() - attempt.createdAt.getTime() >= PIX_UPGRADE_MINUTES * 60_000) return null;
-    return { method, status: 'pending', detail: null, attemptId };
+    return { method, status: 'pending', detail: null, attemptId, resumable: method === 'card' && attempt.paymentId === null };
   }
 
   /** Sub-projeto 26: a cotação só aparece quando dá para pagar (credenciais e a chave ligada) e o upgrade vale. */
