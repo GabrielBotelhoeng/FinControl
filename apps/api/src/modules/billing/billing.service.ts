@@ -178,6 +178,15 @@ export function createBillingService(deps: BillingServiceDeps) {
     return { kind: 'reuse-pix', charge: { orderId: order.id, qrCode: order.qrCode, qrCodeBase64: order.qrCodeBase64, expiresAt, attemptId: order.id } };
   }
 
+  /** A tentativa desta chave já foi resolvida por outro caminho (o aviso): retida vira 409, aplicada vira aprovação. */
+  async function settledElsewhere(ops: AccountOps, key: string): Promise<{ kind: 'held' } | { kind: 'approved' } | null> {
+    const attempt = await ops.openUpgrade();
+    if (!attempt || attempt.method !== 'card' || attempt.attemptId !== key) return null;
+    if (attempt.status === 'held') return { kind: 'held' };
+    if (attempt.status === 'applied') return { kind: 'approved' };
+    return null;
+  }
+
   /** Pagamento anterior já pago sem o aviso: aplica agora, uma vez só (CodeRabbit PR #50). */
   async function reconcile(ops: AccountOps, mp: MercadoPagoClient, resourceId: string, paidCents: number | null, attemptId: string): Promise<Previous> {
     let result: 'applied' | 'duplicate' | 'held';
@@ -542,10 +551,18 @@ export function createBillingService(deps: BillingServiceDeps) {
         }
         if (payment.status === 'rejected' || payment.status === 'cancelled') {
           // Só na tentativa desta chave (compare-and-set): uma resposta atrasada não apaga uma tentativa mais nova.
-          await ops.settleCardAttempt(key, 'rejected', payment.id, now);
+          if (!(await ops.settleCardAttempt(key, 'rejected', payment.id, now))) {
+            const resolved = await settledElsewhere(ops, key);
+            if (resolved) return resolved;
+          }
           return { kind: 'refused' as const };
         }
-        await ops.settleCardAttempt(key, 'pending', payment.id, now);
+        // Se o aviso já resolveu a tentativa desta chave (retida ou aplicada), a resposta segue o que ele decidiu
+        // (CodeRabbit PR #50).
+        if (!(await ops.settleCardAttempt(key, 'pending', payment.id, now))) {
+          const resolved = await settledElsewhere(ops, key);
+          if (resolved) return resolved;
+        }
         if (payment.status !== 'approved') return { kind: 'pending' as const };
         try {
           const result = await applyUpgrade(ops, mp, payment.id, payment.amountCents, key);

@@ -426,4 +426,26 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     expect(keys).toEqual([keys[0], keys[0]]);
     expect(await summary()).toBeNull();
   });
+
+  it('PR #50 reaberta (A): a fase B respeita o estado da tentativa: já retida -> 409 upgrade_held; já aplicada -> 200 approved', async () => {
+    const { app, mp } = setup();
+    for (const [email, final, status] of [['faseheld@fincontrol.dev', 'held', 409], ['faseapplied@fincontrol.dev', 'applied', 200]] as const) {
+      const user = await essentialYearly(app, email, 'card');
+      const realCreate = mp.client.createPayment;
+      // O aviso do pagamento chega "no meio" da fase B e já resolveu a tentativa desta chave.
+      mp.client.createPayment = async (input) => {
+        const payment = await realCreate(input);
+        await testDb.billingEvent.update({
+          where: { id: `upgrade-open:${user.id}` },
+          data: { type: `upgrade_card_${final}`, resourceId: `card:${input.idempotencyKey}:${payment.id}` },
+        });
+        return payment;
+      };
+      const res = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(status);
+      mp.client.createPayment = realCreate;
+      if (final === 'held') expect(res.body.code).toBe('upgrade_held');
+      else expect(res.body).toEqual({ status: 'approved', attemptId: expect.any(String) });
+      expect(mp.calls.filter((c) => c.op === 'updatePreapproval')).toHaveLength(0);
+    }
+  });
 });
