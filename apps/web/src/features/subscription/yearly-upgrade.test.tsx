@@ -187,7 +187,7 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
       const onDone = vi.fn();
       const upgrade = vi.fn(() => ({ status: 'approved', attemptId: 'K7' }));
       renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': RESUMABLE, 'POST /billing/upgrade': upgrade }) });
-      expect(await screen.findByText(/pagamento anterior não chegou a ser feito/)).toBeInTheDocument();
+      expect(await screen.findByText('Ainda não recebemos a confirmação do seu pagamento. Se quiser, tente de novo: usamos a mesma tentativa, sem cobrar duas vezes.')).toBeInTheDocument();
       expect(screen.queryByText(/Pagamento em análise/)).not.toBeInTheDocument();
       await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
       await userEvent.click(await screen.findByRole('button', { name: 'Pagar com o cartão de teste' }));

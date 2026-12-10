@@ -98,7 +98,7 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
       ) : resumable && !retrying ? (
         <div className="grid gap-3">
           <p role="status" className="text-sm font-semibold">
-            Seu pagamento anterior não chegou a ser feito. Preencha o cartão de novo para tentar outra vez.
+            Ainda não recebemos a confirmação do seu pagamento. Se quiser, tente de novo: usamos a mesma tentativa, sem cobrar duas vezes.
           </p>
           <Button className="justify-self-start" onClick={() => setRetrying(true)}>
             Tentar de novo
