@@ -147,7 +147,7 @@ export function createUpgradeSettlement(deps: { repo: BillingRepository; mp: Mer
         // Nada de compensação automática: depois de mexer no Mercado Pago, quem decide é o relatório seguinte.
         if (touchedMp) {
           deps.logger.error({ userId: input.userId, action: input.action, err: err instanceof Error ? err.message : String(err) }, INCONSISTENT);
-          throw new Error(`${INCONSISTENT} (${err instanceof Error ? err.message : String(err)})`);
+          throw new Error(`${INCONSISTENT} (${err instanceof Error ? err.message : String(err)})`, { cause: err });
         }
         throw err;
       }
