@@ -491,11 +491,14 @@ export function createBillingService(deps: BillingServiceDeps) {
       // com a chave de idempotência ANTES de cobrar, num commit próprio (CodeRabbit PR #50).
       const first = await locked(claims, async (ops) => {
         if (!yearlyUpgradeOffer(await ops.read(), deps.clock())) throw new ConflictError(UPGRADE_UNAVAILABLE);
+        // A web retoma uma tentativa mandando o attemptId dela. A identidade é conferida ANTES de qualquer reconciliação:
+        // se não é a tentativa aberta, 409 sem tocar em nada; se é, o que a reconciliação decidir (Pro aplicado ou retido)
+        // vira a resposta, sem rollback (CodeRabbit PR #50).
+        const changed = () => new ConflictError('Essa tentativa de pagamento mudou. Recarregue a página e tente de novo.', { code: UPGRADE_ATTEMPT_CHANGED });
+        const resuming = input.method === 'card' ? input.attemptId : undefined;
+        if (resuming && (await ops.openUpgrade())?.attemptId !== resuming) throw changed();
         const prev = await previousAttempt(ops, mp, input.method);
-        // A web retoma uma tentativa sem pagamento criado mandando o attemptId dela; se ela mudou, recarrega o resumo.
-        if (input.method === 'card' && input.attemptId && (prev.kind !== 'reuse-key' || prev.key !== input.attemptId)) {
-          throw new ConflictError('Essa tentativa de pagamento mudou. Recarregue a página e tente de novo.', { code: UPGRADE_ATTEMPT_CHANGED });
-        }
+        if (resuming && prev.kind !== 'applied' && prev.kind !== 'held' && !(prev.kind === 'reuse-key' && prev.key === resuming)) throw changed();
         if (prev.kind === 'applied' || prev.kind === 'held') return prev;
         if (prev.kind === 'reuse-pix') return { kind: 'pix' as const, charge: prev.charge };
         const offer = yearlyUpgradeOffer(await ops.read(), deps.clock());

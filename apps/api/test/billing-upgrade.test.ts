@@ -480,4 +480,29 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
       expect(mp.calls.filter((c) => c.op === 'createPayment')).toHaveLength(0);
     }
   });
+
+  it('PR #50 4a (a): duas abas; a segunda manda o attemptId de uma tentativa já paga sem aviso: aplica e responde 200 (nunca 409 changed)', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'duasabas@fincontrol.dev', 'card');
+    mp.nextPayment('in_process');
+    const first = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202);
+    mp.payments.get([...mp.payments.keys()][0]!)!.status = 'approved';
+    const second = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ ...card, attemptId: first.body.attemptId }).expect(200);
+    expect(second.body).toEqual({ status: 'approved', attemptId: first.body.attemptId });
+    expect(await row(user.id)).toMatchObject({ plan: 'pro' });
+    expect(mp.calls.filter((c) => c.op === 'createPayment')).toHaveLength(1);
+  });
+
+  it('PR #50 4a (a): attemptId de outra tentativa: 409 changed sem reconciliar nem gravar', async () => {
+    const { app, mp } = setup();
+    const user = await essentialYearly(app, 'outraaba@fincontrol.dev', 'card');
+    mp.nextPayment('in_process');
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(202);
+    mp.payments.get([...mp.payments.keys()][0]!)!.status = 'approved';
+    const before = mp.calls.length;
+    const res = await request(app).post('/api/v1/billing/upgrade').set(user.auth).send({ ...card, attemptId: 'nao-e-essa' }).expect(409);
+    expect(res.body.code).toBe('upgrade_attempt_changed');
+    expect(mp.calls.slice(before)).toHaveLength(0);
+    expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+  });
 });
