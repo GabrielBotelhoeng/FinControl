@@ -1,10 +1,12 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { enterDemo } from './helpers';
 
 test.describe('tela de 360 px', () => {
   test.use({ viewport: { width: 360, height: 780 } });
 
-  test('nenhuma página tem rolagem horizontal', async ({ page }) => {
+  // Dividido em dois testes (CI do PR #50): as 22 páginas num teste só somavam ~30 s, o orçamento inteiro de um teste.
+  // As conferências são as mesmas; só o conjunto de páginas de cada um muda.
+  test('nenhuma página tem rolagem horizontal: início, lançamentos, contas, empréstimos e dívidas', async ({ page }) => {
     await enterDemo(page);
     await page.goto('/contas');
     const faturas = await page.getByRole('article', { name: 'Cartão principal' }).getByRole('link', { name: 'Ver faturas' }).getAttribute('href');
@@ -12,11 +14,18 @@ test.describe('tela de 360 px', () => {
     const emprestimo = await page.getByRole('article', { name: 'Financiamento do carro' }).getByRole('link', { name: /Ver detalhes/ }).getAttribute('href');
     await page.goto('/dividas');
     const divida = await page.getByRole('article', { name: 'Crediário da loja de móveis' }).getByRole('link', { name: /Ver detalhes/ }).getAttribute('href');
+    await expectNoSideScroll(page, ['/', '/lancamentos', '/importar', '/contas', faturas!, '/emprestimos', emprestimo!, '/dividas', divida!, '/dividas/plano']);
+  });
 
-    const paths = [
-      '/', '/lancamentos', '/importar', '/contas', faturas!, '/emprestimos', emprestimo!, '/dividas', divida!, '/dividas/plano', '/patrimonio', '/planejamento', '/planejamento?aba=metas',
-      '/calendario', '/resumo', '/relatorios', '/notificacoes', '/assistente', '/categorias', '/perfil', '/privacidade', '/termos',
-    ];
+  test('nenhuma página tem rolagem horizontal: patrimônio, planejamento, calendário, relatórios, perfil e páginas públicas', async ({ page }) => {
+    await enterDemo(page);
+    await expectNoSideScroll(page, [
+      '/patrimonio', '/planejamento', '/planejamento?aba=metas', '/calendario', '/resumo', '/relatorios', '/notificacoes', '/assistente', '/categorias', '/perfil', '/privacidade', '/termos',
+    ]);
+  });
+});
+
+async function expectNoSideScroll(page: Page, paths: string[]) {
     for (const path of paths) {
       await page.goto(path);
       await page.waitForLoadState('networkidle');
@@ -56,8 +65,7 @@ test.describe('tela de 360 px', () => {
       });
       expect(header, `cabeçalho em ${path}`).toEqual({ overflowing: [], outside: false, underBell: 0 });
     }
-  });
-});
+}
 
 test.describe('barra do celular a 360 px (sub-projeto 16, L6)', () => {
   test.use({ viewport: { width: 360, height: 780 } });

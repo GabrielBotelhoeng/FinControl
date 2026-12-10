@@ -1,18 +1,15 @@
 import { z } from 'zod';
+import { todayInSaoPaulo, type DateOnly } from '../dates';
+import { PLAN_PRICES_CENTS, type BillingCycle, type PaidPlan } from '../prices';
 
 /** Sub-projetos 24 e 25: assinatura e plano efetivo. `incomplete` = conta nova esperando o cartão ou o Pix (M5). */
 export type SubscriptionStatus = 'incomplete' | 'trial' | 'active' | 'expired' | 'courtesy';
-export type PaidPlan = 'essential' | 'pro';
 /** O que a conta usa agora: o plano, ou `blocked` (sem plano, P4). */
 export type EffectivePlan = PaidPlan | 'blocked';
-export type BillingCycle = 'monthly' | 'yearly';
 export type PaymentMethod = 'card' | 'pix';
 
-/** P1: preços em centavos. Fonte única para a web e a API. */
-export const PLAN_PRICES_CENTS: Record<PaidPlan, Record<BillingCycle, number>> = {
-  essential: { monthly: 1099, yearly: 10990 },
-  pro: { monthly: 1999, yearly: 19990 },
-};
+// Preços e os dois tipos moram em `prices.ts` (sem zod, para o site; sub-projeto 26) e continuam saindo daqui.
+export { PLAN_PRICES_CENTS, type BillingCycle, type PaidPlan } from '../prices';
 
 export const CYCLE_MONTHS: Record<BillingCycle, 1 | 12> = { monthly: 1, yearly: 12 };
 
@@ -51,6 +48,27 @@ export type BillingDTO = {
    * (CodeRabbit PR #49).
    */
   paidPixOrderId: string | null;
+  /** Sub-projeto 26 (U8): a cotação do upgrade Essencial anual -> Pro anual; nula quando ele não é oferecido. */
+  yearlyUpgrade: YearlyUpgradeDTO | null;
+  /**
+   * Sub-projeto 26 (CodeRabbit PR #50): o pagamento da diferença mais recente que ainda não virou Pro. `pending` em
+   * análise ou com o Pix em aberto; `rejected` recusado (a web volta o formulário); `held` pago e retido para acerto
+   * manual (a web mostra o aviso, sem formulário). Nulo sem pagamento, ou depois de aplicado.
+   */
+  upgradePayment: UpgradePaymentDTO | null;
+};
+
+export type UpgradePaymentDTO = {
+  method: 'card' | 'pix';
+  status: 'pending' | 'rejected' | 'held';
+  detail: string | null;
+  /** Id estável da tentativa (o mesmo da resposta do POST /billing/upgrade): a chave no cartão, a order no Pix. */
+  attemptId: string;
+  /**
+   * Tentativa no cartão pendente SEM pagamento criado no Mercado Pago (a resposta se perdeu): a web oferece "Tentar de
+   * novo" com o cartão de novo no Brick e `attemptId`, e a API usa a mesma chave de idempotência.
+   */
+  resumable: boolean;
 };
 
 export type SubscriptionDTO = {
@@ -89,6 +107,65 @@ export type SubscribeInput = z.infer<typeof subscribeSchema>;
 export type PixInput = z.infer<typeof pixSchema>;
 export type ChangePlanInput = z.infer<typeof changePlanSchema>;
 export type CardInput = z.infer<typeof cardSchema>;
+
+/**
+ * Sub-projeto 26 (U1): diferença proporcional do upgrade Essencial anual -> Pro anual. Conta os dias pelo calendário de
+ * São Paulo, de hoje até o vencimento (`daysLeft`), sobre os dias do ano pago (`periodDays`: 365, ou 366 com 29/02).
+ * Mínimo cobrado R$ 1,00 e nunca mais que a diferença cheia. Nulo se falta menos de 1 dia (vence hoje ou já venceu):
+ * aí o upgrade fica para a renovação. A web e a API usam esta mesma conta.
+ */
+export function yearlyUpgradeQuote(periodEnd: Date, now: Date): { amountCents: number; daysLeft: number; periodDays: number } | null {
+  const end = todayInSaoPaulo(periodEnd);
+  const daysLeft = daysBetween(todayInSaoPaulo(now), end);
+  if (daysLeft < 1) return null;
+  const periodDays = daysBetween(oneYearBefore(end), end);
+  const full = PLAN_PRICES_CENTS.pro.yearly - PLAN_PRICES_CENTS.essential.yearly;
+  const amountCents = Math.min(full, Math.max(MIN_UPGRADE_CENTS, Math.round((full * Math.min(daysLeft, periodDays)) / periodDays)));
+  return { amountCents, daysLeft, periodDays };
+}
+
+/** U1: o mínimo cobrado pela diferença. */
+export const MIN_UPGRADE_CENTS = 100;
+
+const utcOf = (d: DateOnly) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
+const daysBetween = (from: DateOnly, to: DateOnly) => Math.round((utcOf(to) - utcOf(from)) / 86_400_000);
+/** O mesmo dia um ano antes; 29/02 vira 28/02. */
+function oneYearBefore(d: DateOnly): DateOnly {
+  const year = Number(d.slice(0, 4)) - 1;
+  const month = Number(d.slice(5, 7));
+  const day = Math.min(Number(d.slice(8, 10)), new Date(Date.UTC(year, month, 0)).getUTCDate());
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/** Sub-projeto 26 (U2): a diferença no Pix (QR na tela) ou num pagamento avulso no cartão (token do Brick). */
+export const upgradeSchema = z.discriminatedUnion('method', [
+  z.object({ method: z.literal('pix') }),
+  z.object({
+    method: z.literal('card'),
+    cardToken,
+    paymentMethodId: z.string().trim().min(1).max(50),
+    cardLast4,
+    /** Retomar a tentativa sem pagamento criado (`upgradePayment.resumable`), com a mesma chave (CodeRabbit PR #50). */
+    attemptId: z.string().trim().min(1).max(64).optional(),
+  }),
+]);
+export type UpgradeInput = z.infer<typeof upgradeSchema>;
+
+/** Resposta do upgrade no cartão: `approved` já virou Pro; `pending` vira com o aviso do Mercado Pago. */
+export type CardUpgradeDTO = { status: 'approved' | 'pending'; attemptId: string };
+
+/** Pix da diferença do upgrade: o QR e o id da tentativa (a própria order). */
+export type UpgradePixDTO = PixChargeDTO & { attemptId: string };
+
+/** Cotação do upgrade no resumo (U8): não nula só quando o upgrade imediato é oferecido. */
+export type YearlyUpgradeDTO = { amountCents: number; daysLeft: number; periodEnd: string };
+
+/** Sub-projeto 26: `code` dos 409 do upgrade. Já há um pagamento da diferença em aberto. */
+export const UPGRADE_IN_PROGRESS = 'upgrade_in_progress';
+/** Sub-projeto 26: o cartão foi aprovado, mas o Pro não pôde ser aplicado; o acerto é manual. */
+export const UPGRADE_HELD = 'upgrade_held';
+/** Sub-projeto 26: o `attemptId` enviado não é o da tentativa retomável de agora; a web recarrega o resumo. */
+export const UPGRADE_ATTEMPT_CHANGED = 'upgrade_attempt_changed';
 
 /** `code` dos 402 da API. */
 export const PLAN_REQUIRED = 'plan_required';

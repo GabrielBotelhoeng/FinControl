@@ -1,5 +1,5 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { describe, expect, it, vi } from 'vitest';
@@ -36,6 +36,8 @@ const BILLING = {
   canceledAt: null,
   pixRenewalDue: false,
   paidPixOrderId: null,
+  yearlyUpgrade: null,
+  upgradePayment: null,
 };
 const INCOMPLETE: SubscriptionDTO = {
   ...PRO_SUBSCRIPTION,
@@ -55,8 +57,90 @@ const TRIAL: SubscriptionDTO = {
   trialDaysLeft: 7,
   billing: { ...BILLING, paymentMethod: 'card', paidPlan: 'pro', cardLast4: '4242' },
 };
+/** Sub-projeto 26: Essencial anual ativo no cartão, com a cotação do upgrade para o Pro anual. */
+const ESSENTIAL_YEARLY: SubscriptionDTO = {
+  ...PRO_SUBSCRIPTION,
+  status: 'active',
+  plan: 'essential',
+  billingCycle: 'yearly',
+  enforced: true,
+  billing: {
+    ...BILLING,
+    paymentMethod: 'card',
+    paidPlan: 'essential',
+    cardLast4: '4242',
+    currentPeriodEnd: '2027-06-08T15:00:00.000Z',
+    yearlyUpgrade: { amountCents: 4488, daysLeft: 182, periodEnd: '2027-06-08T15:00:00.000Z' },
+  },
+};
 
 describe('Escolha seu plano (sub-projeto 25)', () => {
+  it('o seletor começa no ciclo atual da pessoa quando o resumo chega, e não desfaz a escolha dela depois', async () => {
+    let calls = 0;
+    const getSub = vi.fn(() => {
+      calls += 1;
+      return ESSENTIAL_YEARLY;
+    });
+    const { queryClient } = renderApp(<PlansPage />, { api: fakeApi({ 'GET /me/subscription': getSub }) });
+    const yearly = () => screen.getByRole('radio', { name: 'Anual' });
+    await waitFor(() => expect(yearly()).toHaveAttribute('aria-checked', 'true'));
+    expect(screen.getByRole('button', { name: /Mudar para o Pro por/ })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Mensal' }));
+    await queryClient.refetchQueries();
+    await waitFor(() => expect(calls).toBeGreaterThan(1));
+    expect(screen.getByRole('radio', { name: 'Mensal' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('Essencial anual: o Pro anual oferece pagar só a diferença, com a conta explicada (sub-projeto 26, U8)', async () => {
+    renderApp(<PlansPage />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY }) });
+    await userEvent.click(await screen.findByRole('radio', { name: 'Anual' }));
+    const pro = screen.getByRole('listitem', { name: 'Pro' });
+    expect(within(pro).getByText(/Você paga só a diferença dos 182 dias que faltam/)).toBeInTheDocument();
+    await userEvent.click(within(pro).getByRole('button', { name: /^Mudar para o Pro por R\$\s44,88 agora$/ }));
+    const payment = screen.getByRole('region', { name: 'Pagamento da diferença' });
+    expect(await within(payment).findByRole('tab', { name: 'Pix' })).toBeInTheDocument();
+  });
+
+  it('upgrade pago no Pix: mesmo com o resumo sem a cotação, avisa o sucesso e leva ao Perfil (CodeRabbit PR #50, 6)', async () => {
+    const success = vi.spyOn(toast, 'success');
+    let paid = false;
+    const nowPro: SubscriptionDTO = { ...ESSENTIAL_YEARLY, plan: 'pro', billing: { ...ESSENTIAL_YEARLY.billing!, paidPlan: 'pro', yearlyUpgrade: null } };
+    const getSub = vi.fn(() => (paid ? nowPro : ESSENTIAL_YEARLY));
+    const upgrade = vi.fn(() => ({ orderId: 'ORD-UP', qrCode: '00020126up', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderApp(<PlansPage />, {
+        api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/upgrade': upgrade }),
+        extraRoutes: { '/perfil': <p>Perfil</p> },
+      });
+      await userEvent.click(await screen.findByRole('button', { name: /Mudar para o Pro por/ }));
+      const payment = screen.getByRole('region', { name: 'Pagamento da diferença' });
+      await userEvent.click(await within(payment).findByRole('tab', { name: 'Pix' }));
+      await userEvent.click(within(payment).getByRole('button', { name: 'Gerar QR code do Pix' }));
+      expect(await screen.findByRole('img', { name: 'QR code do Pix' })).toBeInTheDocument();
+      paid = true;
+      await vi.advanceTimersByTimeAsync(5_100);
+      expect(await screen.findByText('Perfil')).toBeInTheDocument();
+      expect(success).toHaveBeenCalledWith('Pagamento recebido. O Pro já está liberado.');
+    } finally {
+      vi.useRealTimers();
+      success.mockRestore();
+    }
+  });
+
+  it('Essencial anual: o Pro mensal fica para a renovação, e a mensagem diz isso (sub-projeto 26, U7)', async () => {
+    const success = vi.spyOn(toast, 'success');
+    const change = vi.fn(() => ({ ...ESSENTIAL_YEARLY, billing: { ...ESSENTIAL_YEARLY.billing!, pendingPlan: 'pro' as const, pendingCycle: 'monthly' as const } }));
+    renderApp(<PlansPage />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY, 'POST /billing/change': change }) });
+    // O seletor abre no ciclo atual (Anual); o Pro mensal é escolhido trocando para Mensal.
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Anual' })).toHaveAttribute('aria-checked', 'true'));
+    await userEvent.click(screen.getByRole('radio', { name: 'Mensal' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Mudar para o Pro' }));
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Pronto: a mudança entra na próxima renovação.'));
+    success.mockRestore();
+  });
+
   it('o formulário do cartão aceita só crédito, à vista, e o título diz isso', async () => {
     renderApp(<PlansPage fullScreen />, { api: fakeApi({ 'GET /me/subscription': INCOMPLETE }) });
     await userEvent.click(await screen.findByRole('button', { name: 'Escolher Pro' }));
@@ -135,7 +219,7 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
   });
 
   it('Pix só no anual: QR code e "copia e cola", esperando o aviso (M4)', async () => {
-    const pix = vi.fn(() => ({ orderId: 'ORD1', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-11-11T15:30:00.000Z' }));
+    const pix = vi.fn(() => ({ orderId: 'ORD1', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }));
     renderApp(<PlansPage fullScreen />, { api: fakeApi({ 'GET /me/subscription': INCOMPLETE, 'POST /billing/pix': pix }) });
     await userEvent.click(await screen.findByRole('button', { name: /Escolher Essencial/ }));
     expect(screen.queryByRole('tab', { name: 'Pix' })).not.toBeInTheDocument();
@@ -165,7 +249,7 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
       },
     };
     const onPaid = vi.fn();
-    const pix = vi.fn(() => ({ orderId: 'ORD2', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-12-08T15:30:00.000Z' }));
+    const pix = vi.fn(() => ({ orderId: 'ORD2', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }));
     renderApp(<PixCharge plan="pro" onPaid={onPaid} />, { api: fakeApi({ 'GET /me/subscription': paidYear, 'POST /billing/pix': pix }) });
     await userEvent.click(await screen.findByRole('button', { name: 'Gerar QR code do Pix' }));
     expect(await screen.findByText(/Esperando o pagamento/)).toBeInTheDocument();
@@ -185,7 +269,7 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     let paid = false;
     // Depois do aviso, a order nova está aplicada; o plano pago continua Pro até o fim do período (a rotina troca depois).
     const getSub = vi.fn(() => (paid ? { ...paidPro, billing: { ...paidPro.billing!, paidPixOrderId: 'ORD3', pendingPlan: 'essential' as const } } : paidPro));
-    const pix = vi.fn(() => ({ orderId: 'ORD3', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2026-12-08T15:30:00.000Z' }));
+    const pix = vi.fn(() => ({ orderId: 'ORD3', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }));
     const onPaid = vi.fn();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

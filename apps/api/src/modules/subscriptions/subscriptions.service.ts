@@ -1,9 +1,10 @@
 import type { BillingDTO, EffectivePlan, SubscriptionDTO } from '@fincontrol/shared';
-import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, PIX_RENEWAL_NOTICE_DAYS, planNow, trialEndFrom, type SubscriptionState } from '../../domain/plans';
+import { DAY_MS, daysLeft, deleteAtOf, effectivePlan, GRACE_DAYS, PIX_RENEWAL_NOTICE_DAYS, planNow, trialEndFrom, yearlyUpgradeOffer, type SubscriptionState } from '../../domain/plans';
 import type { Logger } from '../../infra/logger';
 import type { Notifier } from '../../infra/notifier';
 import type { AuthClaims } from '../../infra/token-verifier';
 import type { ProfileService } from '../profile/profile.service';
+import { REFUSED, UPGRADE_HELD_MESSAGE } from '../billing/billing.service';
 import type { SubscriptionsRepository } from './subscriptions.repository';
 
 export type SubscriptionsServiceDeps = {
@@ -24,6 +25,8 @@ export type Access = { plan: EffectivePlan; deleteAt: Date | null };
 
 /** Lote pequeno por execução: cada exclusão também chama o Supabase Auth, e a função tem tempo limitado. */
 const DELETE_BATCH = 50;
+/** O QR do Pix da diferença vale 30 minutos (como o do anual). */
+const PIX_UPGRADE_MINUTES = 30;
 
 export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
   /**
@@ -58,7 +61,25 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     return sub;
   }
 
-  function billingOf(sub: SubscriptionState, now: Date): BillingDTO {
+  /** Sub-projeto 26 (CodeRabbit PR #50): o pagamento da diferença que ainda não virou Pro; o Pix vencido some. */
+  async function upgradePaymentOf(userId: string, now: Date): Promise<BillingDTO['upgradePayment']> {
+    const attempt = await deps.repo.upgradeAttempt(userId);
+    if (!attempt || attempt.status === 'applied') return null;
+    const { method, attemptId } = attempt;
+    if (attempt.status === 'rejected') return { method, status: 'rejected', detail: REFUSED, attemptId, resumable: false };
+    if (attempt.status === 'held') return { method, status: 'held', detail: UPGRADE_HELD_MESSAGE, attemptId, resumable: false };
+    if (attempt.method === 'pix' && now.getTime() - attempt.createdAt.getTime() >= PIX_UPGRADE_MINUTES * 60_000) return null;
+    return { method, status: 'pending', detail: null, attemptId, resumable: method === 'card' && attempt.paymentId === null };
+  }
+
+  /** Sub-projeto 26: a cotação só aparece quando dá para pagar (credenciais e a chave ligada) e o upgrade vale. */
+  function yearlyUpgradeOf(sub: SubscriptionState, now: Date): BillingDTO['yearlyUpgrade'] {
+    if (!(deps.billingAvailable ?? false) || !deps.enforced) return null;
+    const offer = yearlyUpgradeOffer(sub, now);
+    return offer ? { amountCents: offer.amountCents, daysLeft: offer.daysLeft, periodEnd: offer.periodEnd.toISOString() } : null;
+  }
+
+  function billingOf(sub: SubscriptionState, now: Date): Omit<BillingDTO, 'upgradePayment'> {
     const end = sub.currentPeriodEnd;
     const pixRenewalDue =
       sub.paymentMethod === 'pix' && sub.status === 'active' && end !== null && end > now && end.getTime() - now.getTime() <= PIX_RENEWAL_NOTICE_DAYS * DAY_MS;
@@ -68,6 +89,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
       paymentMethod: sub.paymentMethod ?? null,
       paidPlan: sub.status === 'courtesy' ? null : planNow(sub, now).plan,
       paidPixOrderId: sub.paymentMethod === 'pix' ? (sub.providerRef ?? null) : null,
+      yearlyUpgrade: yearlyUpgradeOf(sub, now),
       currentPeriodEnd: end?.toISOString() ?? null,
       cardLast4: sub.cardLast4 ?? null,
       pendingPlan: planNow(sub, now).pendingPlan,
@@ -102,7 +124,7 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
         daysUntilDelete: deleteAt ? daysLeft(deleteAt, now) : null,
         enforced: deps.enforced,
         proData: plan === 'essential' ? await deps.repo.proDataCounts(claims.userId) : null,
-        billing: sub ? billingOf(sub, now) : null,
+        billing: sub ? { ...billingOf(sub, now), upgradePayment: await upgradePaymentOf(claims.userId, now) } : null,
       };
     },
 

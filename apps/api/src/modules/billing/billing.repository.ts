@@ -41,9 +41,78 @@ export type AccountOps = {
    * `billing_events` (`pix-held:<order>`) para estorno ou acerto manual, sem se perder (CodeRabbit PR #49).
    */
   holdPix(orderId: string, now: Date): Promise<void>;
+  /** Sub-projeto 26: a última tentativa de pagar a diferença, para não cobrar duas vezes (CodeRabbit PR #50). */
+  openUpgrade(): Promise<UpgradeAttempt | null>;
+  /** Nova tentativa no Pix, com a order criada. */
+  startPixAttempt(orderId: string, now: Date): Promise<void>;
+  /** Nova tentativa no cartão, gravada ANTES da cobrança, com a chave de idempotência (CodeRabbit PR #50). */
+  startCardAttempt(key: string, now: Date): Promise<void>;
+  /**
+   * Resultado da cobrança no cartão (fase B), só se a linha ainda é da MESMA chave (compare-and-set): uma resposta
+   * atrasada nunca sobrescreve uma tentativa mais nova. Devolve se gravou.
+   */
+  settleCardAttempt(key: string, status: UpgradeAttempt['status'], paymentId: string | null, now: Date): Promise<boolean>;
+  /** O aviso trouxe a recusa do pagamento desta tentativa. */
+  markUpgradeRejected(match: AttemptMatch): Promise<void>;
+  /** Sub-projeto 26: esta diferença de upgrade (order ou pagamento) já foi tratada? */
+  upgradeHandled(resourceId: string): Promise<boolean>;
+  /** Diferença paga que não pode virar Pro agora (não oferecido mais, ou valor menor): registrada para acerto manual. */
+  holdUpgrade(resourceId: string, now: Date, key?: string | null): Promise<void>;
+  /** U3: Pro na hora, o vencimento não muda, e a troca agendada sai. Uma vez por pagamento. */
+  applyUpgrade(resourceId: string, now: Date, key?: string | null): Promise<'applied' | 'duplicate'>;
   /** Pix anual pago (M4): +12 meses a partir do fim do período em vigor (ou de agora), uma vez por order. */
   applyPix(orderId: string, plan: PaidPlan, now: Date): Promise<'applied' | 'duplicate' | 'gone'>;
 };
+
+/**
+ * Sub-projeto 26: a última tentativa de pagar a diferença do upgrade, em `billing_events` (`upgrade-open:<conta>`, tipo
+ * `upgrade_<forma>_<estado>`), sem migration. No Pix, `resource_id` é a order. No cartão, `card:<chave>` antes da
+ * cobrança e `card:<chave>:<pagamento>` depois: a chave (a mesma de idempotência e da referência externa do pagamento)
+ * identifica a tentativa mesmo quando a resposta do Mercado Pago se perde (CodeRabbit PR #50).
+ */
+export type UpgradeAttempt = {
+  method: 'pix' | 'card';
+  status: 'pending' | 'rejected' | 'held' | 'applied';
+  /** Id estável da tentativa: a chave no cartão, a order no Pix. */
+  attemptId: string;
+  /** O pagamento (ou a order) no Mercado Pago; nulo na tentativa de cartão ainda sem resposta. */
+  paymentId: string | null;
+  createdAt: Date;
+};
+
+const ATTEMPT_TYPE = /^upgrade_(pix|card)_(pending|rejected|held|applied|open)$/;
+
+/** Lê `card:<chave>[:<pagamento>]`; os formatos anteriores (`key:<chave>`, o pagamento puro) também valem. */
+function parseResource(method: UpgradeAttempt['method'], resource: string): { attemptId: string; paymentId: string | null } {
+  if (method === 'pix') return { attemptId: resource, paymentId: resource };
+  const card = /^card:([^:]+)(?::(.+))?$/.exec(resource);
+  if (card) return { attemptId: card[1]!, paymentId: card[2] ?? null };
+  if (resource.startsWith('key:')) return { attemptId: resource.slice(4), paymentId: null };
+  return { attemptId: resource, paymentId: resource };
+}
+
+export async function readUpgradeAttempt(db: DbClient, userId: string): Promise<UpgradeAttempt | null> {
+  const row = await db.billingEvent.findUnique({ where: { id: `upgrade-open:${userId}` }, select: { type: true, resourceId: true, receivedAt: true } });
+  const match = row ? ATTEMPT_TYPE.exec(row.type) : null;
+  if (!row || !match) return null;
+  const method = match[1] as UpgradeAttempt['method'];
+  // `upgrade_<forma>_open` é o formato do QA do SP26, antes deste: pendente.
+  const status = match[2] === 'open' ? 'pending' : (match[2] as UpgradeAttempt['status']);
+  return { method, status, ...parseResource(method, row.resourceId), createdAt: row.receivedAt };
+}
+
+/** A tentativa deste pagamento (pela chave, quando o aviso a traz, ou pelo id do pagamento ou da order). */
+export type AttemptMatch = { paymentId: string; key?: string | null };
+
+/** Muda o estado da tentativa só se ela ainda é a deste pagamento; uma mais nova não é tocada. */
+async function setAttemptStatus(db: DbClient, userId: string, match: AttemptMatch, status: UpgradeAttempt['status']): Promise<void> {
+  const attempt = await readUpgradeAttempt(db, userId);
+  if (!attempt) return;
+  const mine = (match.key && attempt.attemptId === match.key) || attempt.paymentId === match.paymentId;
+  if (!mine) return;
+  const resourceId = attempt.method === 'card' ? `card:${attempt.attemptId}:${match.paymentId}` : attempt.attemptId;
+  await db.billingEvent.update({ where: { id: `upgrade-open:${userId}` }, data: { type: `upgrade_${attempt.method}_${status}`, resourceId } });
+}
 
 /**
  * Escritas da cobrança (sub-projeto 25). Toda mudança de estado pega a trava do perfil (a mesma da criação, da
@@ -70,7 +139,7 @@ export function createBillingRepository(db: Db) {
      * mesma ordem. Se algo lançar, a transação desfaz o que foi gravado (inclusive a reserva do teste). Nulo = a conta
      * já foi apagada (ou está sendo).
      */
-    withAccount<T>(userId: string, fn: (ops: AccountOps) => Promise<T>): Promise<T | null> {
+    withAccount<T>(userId: string, fn: (ops: AccountOps) => Promise<T>, opts: { timeoutMs?: number } = {}): Promise<T | null> {
       return db.$transaction(
         async (tx) => {
           await lockProfile(tx, userId);
@@ -125,6 +194,50 @@ export function createBillingRepository(db: Db) {
               });
               return 'applied';
             },
+            openUpgrade: () => readUpgradeAttempt(tx, userId),
+            startPixAttempt: async (orderId, now) => {
+              const data = { type: 'upgrade_pix_pending', resourceId: orderId, receivedAt: now, processedAt: null };
+              await tx.billingEvent.upsert({ where: { id: `upgrade-open:${userId}` }, create: { id: `upgrade-open:${userId}`, ...data }, update: data });
+            },
+            startCardAttempt: async (key, now) => {
+              const data = { type: 'upgrade_card_pending', resourceId: `card:${key}`, receivedAt: now, processedAt: null };
+              await tx.billingEvent.upsert({ where: { id: `upgrade-open:${userId}` }, create: { id: `upgrade-open:${userId}`, ...data }, update: data });
+            },
+            settleCardAttempt: async (key, status, paymentId, now) => {
+              const attempt = await readUpgradeAttempt(tx, userId);
+              if (!attempt || attempt.method !== 'card' || attempt.attemptId !== key) return false;
+              // O estado só avança: retida ou aplicada (pelo aviso, no meio) nunca volta a pendente nem vira recusada
+              // (CodeRabbit PR #50).
+              if (attempt.status === 'held' || attempt.status === 'applied') return false;
+              await tx.billingEvent.update({
+                where: { id: `upgrade-open:${userId}` },
+                data: { type: `upgrade_card_${status}`, resourceId: paymentId ? `card:${key}:${paymentId}` : `card:${key}`, receivedAt: now },
+              });
+              return true;
+            },
+            markUpgradeRejected: (match) => setAttemptStatus(tx, userId, match, 'rejected'),
+            upgradeHandled: async (resourceId) =>
+              (await tx.billingEvent.count({ where: { id: { in: [`upgrade-applied:${resourceId}`, `upgrade-held:${resourceId}`] } } })) > 0,
+            holdUpgrade: async (resourceId, now, key) => {
+              await tx.billingEvent.createMany({
+                data: [{ id: `upgrade-held:${resourceId}`, type: 'upgrade_held', resourceId, receivedAt: now, processedAt: now }],
+                skipDuplicates: true,
+              });
+              await setAttemptStatus(tx, userId, { paymentId: resourceId, key }, 'held');
+            },
+            applyUpgrade: async (resourceId, now, key) => {
+              const first = await tx.billingEvent.createMany({
+                data: [{ id: `upgrade-applied:${resourceId}`, type: 'upgrade_applied', resourceId, receivedAt: now, processedAt: now }],
+                skipDuplicates: true,
+              });
+              if (first.count === 0) return 'duplicate';
+              await tx.subscription.update({
+                where: { userId },
+                data: { plan: 'pro', billingCycle: 'yearly', pendingPlan: null, pendingCycle: null, pendingFrom: null },
+              });
+              await setAttemptStatus(tx, userId, { paymentId: resourceId, key }, 'applied');
+              return 'applied';
+            },
             pixHandled: async (orderId) =>
               (await tx.billingEvent.count({ where: { id: { in: [`pix-applied:${orderId}`, `pix-held:${orderId}`] } } })) > 0,
             holdPix: async (orderId, now) => {
@@ -168,7 +281,7 @@ export function createBillingRepository(db: Db) {
             },
           });
         },
-        { maxWait: 10_000, timeout: 30_000 },
+        { maxWait: 10_000, timeout: opts.timeoutMs ?? 30_000 },
       );
     },
     /** M9: registra o aviso. Falso se ele já foi processado; um que falhou antes é processado de novo. */

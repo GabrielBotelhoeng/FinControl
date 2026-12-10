@@ -125,7 +125,7 @@ test('sem sessão, a / hidrata o HTML estático (os mesmos nós, sem redesenhar)
   // Interativa depois da hidratação: a chave dos planos responde ao clique.
   await page.locator('#planos').scrollIntoViewIfNeeded();
   await page.getByRole('radiogroup', { name: 'Forma de pagamento' }).getByRole('radio', { name: /Anual/ }).click();
-  await expect(page.getByTestId('preco-complete')).toContainText('por ano');
+  await expect(page.getByTestId('preco-pro')).toContainText('por ano');
   expect(errors).toEqual([]);
 });
 

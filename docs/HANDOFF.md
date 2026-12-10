@@ -1,6 +1,63 @@
 # HANDOFF — FinControl
 
-_Atualizado em 2026-12-02 (sub-projeto 25, pagamento com Mercado Pago)._
+_Atualizado em 2026-12-09 (sub-projeto 26, upgrade do anual com desconto proporcional)._
+
+## Sub-projeto 26: upgrade do anual com desconto proporcional (2026-12-08/09, branch feat/upgrade-anual-proporcional)
+
+- **Spec:** `docs/superpowers/specs/2026-12-08-fincontrol-sp26-upgrade-anual-proporcional-design.md` (U1–U9). Quem está no Essencial anual passa para o Pro anual pagando só a diferença dos dias que faltam (`yearlyUpgradeQuote` no shared, a mesma conta na web e na API), no Pix (order) ou num pagamento avulso no cartão (Payments API). O vencimento não muda; no cartão, a assinatura do Mercado Pago vai para R$ 199,90 anual antes de o Pro valer.
+- **Onde fica o estado (sem migration):** em `billing_events`. `upgrade-open:<id da conta>` é a última tentativa, com o tipo `upgrade_<pix|card>_<pending|rejected|held|applied>`. No Pix, o `resource_id` é a order (`ORD…`); no cartão, `card:<chave>` antes da cobrança e `card:<chave>:<pagamento>` depois. A chave é a de idempotência e vai também na referência externa do pagamento (`upg_<conta>_<chave>`), e é o `attemptId` que o resumo mostra. `upgrade-applied:<resource_id>` marca a diferença aplicada; `upgrade-held:<resource_id>`, a diferença paga e **retida**.
+
+### Acerto manual de um upgrade RETIDO (`upgrade_held`)
+
+Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta deixou de valer entre o pagamento e o aviso, ou o valor pago ficou abaixo da diferença do dia). A API respondeu 409 `upgrade_held`, o resumo mostra `upgradePayment.status = 'held'`, o log tem "diferença do upgrade paga e não aplicada", e **todo novo pedido de upgrade da conta dá 409 até este acerto**. O acerto é feito **só pelo comando da API** (`apps/api/src/modules/billing/upgrade-settlement.ts`), que usa o mesmo repositório e a mesma trava da conta da API: nada de `curl` nem de SQL à mão.
+
+1. **Preparar as variáveis (uma vez por máquina):** crie `apps/api/.env.settle` (está no `.gitignore`) com `DATABASE_URL` e `DATABASE_CA_CERT` do banco de produção e `MP_ACCESS_TOKEN` de produção, tirados da Vercel (`vercel env pull`), nunca colados no chat.
+2. **Achar a conta:** pelo e-mail no Supabase (`select id from auth.users where email = 'pessoa@exemplo.com';`) ou pelo log "diferença do upgrade paga e não aplicada". Para listar todas as retidas: `select substring(id from 14) as user_id, type, received_at from billing_events where id like 'upgrade-open:%' and type like 'upgrade\_%\_held';` (só leitura).
+3. **Relatório (não grava nada):**
+
+   ```bash
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --apply
+   ```
+
+   O comando lê a tentativa retida, o pagamento (ou a order) **direto no Mercado Pago**, a assinatura, a diferença devida agora e, no cartão, **o preço atual da assinatura no Mercado Pago** comparado com o que o banco diz que a renovação cobra (`price.mismatch`). Imprime um JSON com `verdict` (`ready` ou `blocked`), o motivo e a `fingerprint` (impressão digital do estado). `--dry-run` força o relatório mesmo com `--confirm`.
+   - `ready` no `--apply`: o pagamento está aprovado, o upgrade ainda vale e o valor cobre a diferença. Siga para o passo 4.
+   - `blocked` no `--apply` (valor menor, upgrade que não vale mais, pagamento não aprovado): **estorne** no painel do Mercado Pago (Atividade → o pagamento ou a order → **Devolver**, valor total), espere constar como estornado e vá para o passo 5.
+4. **Aplicar o Pro:** rode de novo com a impressão digital do relatório:
+
+   ```bash
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --apply --confirm <FINGERPRINT>
+   ```
+
+   Tudo roda numa transação só da conta (com até 120 s, o Mercado Pago dentro dela). O comando relê tudo; se a impressão digital mudou (a pessoa trocou de plano, pagou outro Pix, o pagamento ou o preço mudou), **aborta sem gravar** e pede um novo relatório. Senão, no cartão, reajusta a assinatura do Mercado Pago para R$ 199,90 anual **antes** de aplicar o Pro. Saída `"done": true` = aplicado, e a conta está liberada. Se algo falhar **depois** do reajuste, o comando **não desfaz nada sozinho**: sai com `ESTADO INCONSISTENTE: rode --dry-run`. Rode o relatório; ele mostra o descompasso (`price.mismatch`) e o `--apply` fica bloqueado até o passo 6.
+5. **Liberar depois do estorno:**
+
+   ```bash
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --refund-release
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --refund-release --confirm <FINGERPRINT>
+   ```
+
+   O primeiro só relata e fica `blocked` enquanto o pagamento não consta como estornado (ou cancelado/recusado/vencido) no Mercado Pago, ou enquanto o preço da assinatura no Mercado Pago não bate com o banco (`price.mismatch`: rode o passo 6 antes). O segundo marca a tentativa como recusada: a conta volta a ver a oferta (se ainda valer) e pode pagar de novo. Avise a pessoa pelo e-mail de suporte do que foi feito.
+
+6. **Preço da assinatura fora do banco (`price.mismatch: true`):** depois de um `ESTADO INCONSISTENTE`, ou se o relatório mostrar o descompasso por qualquer motivo:
+
+   ```bash
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --fix-price
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --fix-price --confirm <FINGERPRINT>
+   ```
+
+   O comando alinha o preço da assinatura no Mercado Pago ao que o banco diz que a próxima renovação cobra (a troca agendada, `pending_plan`/`pending_cycle`, se houver; senão o plano e o ciclo de agora). Se a pessoa trocar de plano no meio, a impressão digital muda e ele aborta. Depois, volte ao passo 3.
+
+Saída do comando: `0` = pronto (ou feito), `1` = bloqueado (veja `reason`), `2` = erro (argumento, variável faltando, Mercado Pago ou banco fora, ou `ESTADO INCONSISTENTE`).
+
+**Nunca:**
+- acertar à mão com SQL ou `curl` (o comando é o único caminho: ele relê sob a trava e confere a impressão digital);
+- rodar o `--confirm` com uma impressão digital antiga ou copiada de outra conta (rode o relatório de novo);
+- apagar as linhas `upgrade-held:…` ou `upgrade-applied:…` de `billing_events`: elas impedem que um aviso atrasado aplique o mesmo pagamento de novo (ficam como histórico);
+- aplicar o Pro **e** estornar o mesmo pagamento;
+- liberar a conta (`--refund-release --confirm`) antes de o estorno constar no Mercado Pago (o comando também barra);
+- mexer em `current_period_end` (o upgrade não muda o vencimento) ou no preço da assinatura direto no painel: o preço só muda pelo `--apply` ou pelo `--fix-price`, que seguem o banco (com uma troca agendada no meio, o preço certo é o dela);
+- ignorar um `ESTADO INCONSISTENTE`: rode o relatório na hora e resolva com `--fix-price` antes de qualquer outra coisa;
+- versionar o `.env.settle` ou colar o token do Mercado Pago, a URL do banco, o e-mail ou qualquer dado do cartão no chat, em issue ou em log.
 
 ## Sub-projeto 25: pagamento com Mercado Pago (2026-12-02, branch feat/pagamento-mercado-pago)
 
@@ -14,7 +71,7 @@ _Atualizado em 2026-12-02 (sub-projeto 25, pagamento com Mercado Pago)._
 - **Webhook no painel do Mercado Pago:** Webhooks → "Configurar notificações" → **Modo teste**, URL `https://<URL fixa da prévia da API no branch feat/pagamento-mercado-pago>/api/v1/billing/webhook`, eventos Pagamentos, Planos e assinaturas (`subscription_preapproval`, `subscription_authorized_payment`) e Order.
 - **O que a documentação mudou na spec:** o Pix vai pela API de Orders (`/v1/orders`), não por `/v1/payments`, porque só ela aprova Pix de teste; a assinatura no sandbox exige comprador de teste dos dois lados, daí `MP_TEST_PAYER_EMAIL` (substitui o e-mail do pagador só no desenvolvimento e nas prévias); o cancelamento é enviado como `cancelled` e lido nas duas grafias. **Ponto de atenção:** a tolerância de cobrança de 3 dias mantém o acesso enquanto o Mercado Pago tenta de novo; depois disso a conta fica bloqueada, e a carência de 30 dias conta a partir daí.
 - **Pendente:** Task 13 (migration em produção com aprovação do usuário e o ensaio de ponta a ponta no sandbox, critérios 9 e 10) e o fechamento da CSP na prévia — ambos dependem das credenciais de teste.
-- **Para o lançamento:** credenciais de produção na Vercel (produção), URL de produção do webhook no painel, **apagar `MP_TEST_PAYER_EMAIL`** e só então ligar `BILLING_ENFORCED=true`. Até a chave ser ligada, ninguém consegue criar um pagamento, mesmo com as credenciais configuradas; ligada, o acesso passa a ser cobrado e os pagamentos abrem juntos.
+- **Para o lançamento:** credenciais de produção na Vercel (produção), URL de produção do webhook no painel, **apagar `MP_TEST_PAYER_EMAIL`** e só então ligar `BILLING_ENFORCED=true`. Até a chave ser ligada, ninguém consegue criar um pagamento, mesmo com as credenciais configuradas; ligada, o acesso passa a ser cobrado e os pagamentos abrem juntos. **No mesmo deploy (sub-projeto 26):** virar `BILLING_LIVE` para `true` em `apps/web/src/features/site/pricing.ts` (tira do site o aviso "Hoje todos os recursos estão liberados de graça") e trocar as `offers` do JSON-LD no `apps/web/index.html` pelas de `siteOffers(true)` (Essencial e Pro, mensal e anual); o `seo.test.ts` falha até as duas coisas baterem. Revisar também a resposta de "O FinControl é grátis?" no `faq-data.ts` e no `index.html`.
 
 ## Sub-projeto 24: planos e acesso (2026-12-02, branch feat/planos-e-acesso)
 

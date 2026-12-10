@@ -3,7 +3,12 @@ export const FAQ: { question: string; answer: string }[] = [
   {
     question: 'O FinControl é grátis?',
     answer:
-      'Sim. Hoje todos os recursos estão liberados de graça. No futuro, o plano Completo, com o assistente de IA e os relatórios, vai ter uma assinatura barata; o básico do dia a dia continua grátis.',
+      'Sim. Hoje todos os recursos estão liberados de graça. Quando a assinatura começar, os planos serão o Essencial e o Pro, com os preços da seção Planos; o Pro traz o assistente de IA e os relatórios em PDF e Excel.',
+  },
+  {
+    question: 'Se eu mudar do Essencial anual para o Pro anual, pago o ano inteiro de novo?',
+    answer:
+      'Não. Você paga só a diferença entre os dois planos, proporcional aos dias que faltam do seu ano, no Pix ou no cartão. O Pro é liberado assim que o pagamento é aprovado, e o vencimento continua o mesmo.',
   },
   {
     question: 'Preciso instalar alguma coisa?',

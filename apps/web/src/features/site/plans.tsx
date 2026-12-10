@@ -6,12 +6,13 @@ import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/cn';
 import { formatBRL, splitBRL } from '../../lib/format';
 import { useSiteDemo } from './demo-context';
-import { freeMonthsOnYearly, PLANS, PRICES_ARE_PROVISIONAL, yearlyPerMonthCents, type Billing, type Plan } from './pricing';
+import { yearlyPerMonthCents } from '../subscription/app-plans';
+import { BILLING_LIVE, freeMonthsOnYearly, SITE_PLANS, type Billing, type SitePlan } from './pricing';
 import { EASE_OUT, Reveal, RevealItem } from './reveal';
 import { SectionHeading } from './section-heading';
 
-// Os meses de graça do anual vêm do plano pago, para a chave nunca contradizer os preços de `pricing.ts`.
-const YEARLY_FREE_MONTHS = Math.max(...PLANS.map(freeMonthsOnYearly));
+// Os meses de graça do anual vêm dos preços da fonte única, para a chave nunca contradizer os cards.
+const YEARLY_FREE_MONTHS = Math.max(...SITE_PLANS.map(freeMonthsOnYearly));
 
 const BILLING_OPTIONS: { value: Billing; label: string }[] = [
   { value: 'monthly', label: 'Mensal' },
@@ -102,14 +103,12 @@ function Price({ cents, suffix }: { cents: number; suffix: string }) {
   );
 }
 
-function PlanCard({ plan, billing }: { plan: Plan; billing: Billing }) {
+function PlanCard({ plan, billing }: { plan: SitePlan; billing: Billing }) {
   const demo = useSiteDemo();
-  const free = plan.monthlyCents === 0;
-  const cents = free ? 0 : billing === 'monthly' ? plan.monthlyCents : plan.yearlyCents;
-  const suffix = free ? 'para sempre' : billing === 'monthly' ? 'por mês' : 'por ano';
-  const note = free
-    ? ''
-    : billing === 'yearly'
+  const cents = billing === 'monthly' ? plan.monthlyCents : plan.yearlyCents;
+  const suffix = billing === 'monthly' ? 'por mês' : 'por ano';
+  const note =
+    billing === 'yearly'
       ? `Sai por ${formatBRL(yearlyPerMonthCents(plan))} por mês, com ${freeMonthsOnYearly(plan)} meses de graça.`
       : `Ou ${formatBRL(plan.yearlyCents)} por ano.`;
   return (
@@ -145,15 +144,18 @@ function PlanCard({ plan, billing }: { plan: Plan; billing: Billing }) {
           className="w-full"
         >
           {!demo.pending && <Sparkles aria-hidden className="h-4 w-4" strokeWidth={1.75} />}
-          {free ? 'Experimentar sem cadastro' : 'Experimentar o Completo'}
+          {`Experimentar o ${plan.name}`}
         </Button>
       </div>
     </article>
   );
 }
 
-/** Planos (seção 3.8): preços provisórios de `pricing.ts`, com o selo e o aviso de que hoje tudo está liberado. */
-export function Pricing() {
+/**
+ * Planos (seção 3.8; sub-projeto 26): Essencial e Pro com os preços da fonte única. Enquanto a cobrança não está ligada
+ * (`BILLING_LIVE`), avisa que hoje tudo está liberado de graça.
+ */
+export function Pricing({ live = BILLING_LIVE }: { live?: boolean }) {
   const [billing, setBilling] = useState<Billing>('monthly');
   return (
     <section id="planos" aria-labelledby="planos-titulo" className="px-4 py-14 md:px-10 md:py-20">
@@ -169,20 +171,13 @@ export function Pricing() {
               </>
             }
           />
-          {PRICES_ARE_PROVISIONAL && (
-            <div className="mt-6 flex flex-col items-center gap-2">
-              <span className="rounded-full bg-banana-soft px-3.5 py-1.5 text-xs font-semibold text-text ring-1 ring-banana/60">
-                Preços de lançamento, provisórios
-              </span>
-              <p className="text-sm text-muted">Hoje todos os recursos estão liberados de graça.</p>
-            </div>
-          )}
+          {!live && <p className="mt-6 text-sm text-muted">Hoje todos os recursos estão liberados de graça.</p>}
           <div className="mt-8">
             <BillingSwitch value={billing} onChange={setBilling} />
           </div>
         </div>
         <Reveal stagger={0.09} className="mt-12 grid gap-5 md:grid-cols-2 md:gap-6">
-          {PLANS.map((plan) => (
+          {SITE_PLANS.map((plan) => (
             <RevealItem key={plan.id} className="h-full">
               <PlanCard plan={plan} billing={billing} />
             </RevealItem>

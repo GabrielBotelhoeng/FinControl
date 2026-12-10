@@ -1,4 +1,14 @@
-import type { BillingCycle, CardInput, PaidPlan, PixChargeDTO, SubscribeInput, SubscriptionDTO } from '@fincontrol/shared';
+import type {
+  BillingCycle,
+  CardInput,
+  CardUpgradeDTO,
+  PaidPlan,
+  PixChargeDTO,
+  SubscribeInput,
+  SubscriptionDTO,
+  UpgradeInput,
+  UpgradePixDTO,
+} from '@fincontrol/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../lib/api-context';
 import { SUBSCRIPTION_KEY } from './api';
@@ -39,4 +49,31 @@ export function useChangeCard() {
 export function usePix() {
   const api = useApi();
   return useMutation({ mutationFn: (plan: PaidPlan) => api.post<PixChargeDTO>('/billing/pix', { plan }) });
+}
+
+/**
+ * Sub-projeto 26 (U2): QR do Pix da diferença do upgrade Essencial anual → Pro anual. Se o pagamento anterior já tinha
+ * sido pago e o aviso não chegou, a API aplica o Pro na hora e responde `{ status: 'approved' }`, sem QR.
+ */
+export function useUpgradePix() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (_: void) => api.post<UpgradePixDTO | CardUpgradeDTO>('/billing/upgrade', { method: 'pix' }),
+    onSuccess: async (result) => {
+      if ('status' in result) await qc.invalidateQueries({ queryKey: SUBSCRIPTION_KEY });
+    },
+  });
+}
+
+/** Sub-projeto 26 (U2): a diferença no cartão, pagamento avulso. `approved` já é Pro; `pending` vira Pro com o aviso. */
+export function useUpgradeCard() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Extract<UpgradeInput, { method: 'card' }>) => api.post<CardUpgradeDTO>('/billing/upgrade', input),
+    onSuccess: async (result) => {
+      if (result.status === 'approved') await qc.invalidateQueries({ queryKey: SUBSCRIPTION_KEY });
+    },
+  });
 }

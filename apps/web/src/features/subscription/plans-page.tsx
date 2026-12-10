@@ -1,4 +1,4 @@
-import type { BillingCycle, PaidPlan } from '@fincontrol/shared';
+import type { BillingCycle, PaidPlan, YearlyUpgradeDTO } from '@fincontrol/shared';
 import { Check, LogOut } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -12,6 +12,7 @@ import { useSubscription } from './api';
 import { APP_PLANS, yearlyPerMonthCents } from './app-plans';
 import { useChangePlan } from './billing-api';
 import { Checkout, CycleSwitch } from './checkout';
+import { upgradeButtonLabel, upgradeExplanation, YearlyUpgrade } from './yearly-upgrade';
 
 /**
  * Planos e pagamento (sub-projetos 24 e 25). `fullScreen` = conta aguardando pagamento ou bloqueada: sem o menu do
@@ -22,10 +23,17 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
   const { signOut } = useAuth();
   const navigate = useNavigate();
   const change = useChangePlan();
-  const [cycle, setCycle] = useState<BillingCycle>(data?.billingCycle ?? 'monthly');
+  // Só a escolha da pessoa vira estado; antes dela, vale o ciclo do resumo. Assim o seletor abre no ciclo atual assim
+  // que o resumo chega (sem efeito trocando depois) e nunca desfaz um clique quando o resumo é buscado de novo.
+  const [picked, setPicked] = useState<BillingCycle | null>(null);
+  const cycle: BillingCycle = picked ?? data?.billingCycle ?? 'monthly';
   const [chosen, setChosen] = useState<PaidPlan | null>(null);
   const billing = data?.billing;
   const switching = billing?.paymentMethod === 'card' && !billing.canceledAt && (data?.status === 'trial' || data?.status === 'active');
+  const upgrade = billing?.yearlyUpgrade ?? null;
+  // A cotação fica guardada ao abrir o pagamento: quando o Pro é aplicado, o resumo perde o `yearlyUpgrade`, e o fluxo
+  // precisa continuar montado até o aviso de sucesso e o redirecionamento (CodeRabbit PR #50).
+  const [upgrading, setUpgrading] = useState<YearlyUpgradeDTO | null>(null);
 
   function keepCurrent() {
     if (!billing?.paidPlan || !data?.billingCycle) return;
@@ -51,10 +59,11 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
       {
         onSuccess: () => {
           // No teste grátis a API troca na hora (não há período pago para esperar); fora dele, só o upgrade é imediato (M7).
+          // No Essencial anual, o Pro só é imediato pagando a diferença (sub-projeto 26); o Pro mensal fica agendado (U7).
           toast.success(
             data?.status === 'trial'
               ? 'Pronto: o plano já mudou.'
-              : plan === 'pro' && billing?.paidPlan === 'essential'
+              : plan === 'pro' && billing?.paidPlan === 'essential' && data?.billingCycle === 'monthly'
                 ? 'Pronto: o Pro já está liberado.'
                 : 'Pronto: a mudança entra na próxima renovação.',
           );
@@ -77,7 +86,7 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
           Você está no teste do Pro: {data.trialDaysLeft === 1 ? 'falta 1 dia' : `faltam ${data.trialDaysLeft} dias`}.
         </p>
       )}
-      <CycleSwitch value={cycle} onChange={setCycle} />
+      <CycleSwitch value={cycle} onChange={setPicked} />
       <ul className="grid gap-4 md:grid-cols-2">
         {APP_PLANS.map((plan) => (
           <li
@@ -101,7 +110,13 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
                 </li>
               ))}
             </ul>
-            {switching && billing?.paidPlan === plan.id && data?.billingCycle === cycle ? (
+            {upgrade && plan.id === 'pro' && cycle === 'yearly' ? (
+              // Sub-projeto 26 (U8): do Essencial anual para o Pro anual, paga-se só a diferença dos dias que faltam.
+              <div className="mt-auto grid gap-2">
+                <p className="text-sm text-muted">{upgradeExplanation(upgrade)}</p>
+                <Button onClick={() => setUpgrading(upgrade)}>{upgradeButtonLabel(upgrade)}</Button>
+              </div>
+            ) : switching && billing?.paidPlan === plan.id && data?.billingCycle === cycle ? (
               billing.pendingPlan || billing.pendingCycle ? (
                 // Há troca agendada: pedir o plano e o ciclo de hoje desfaz o agendamento na API (M7, CodeRabbit 12).
                 <Button className="mt-auto" variant="secondary" loading={change.isPending} onClick={keepCurrent}>
@@ -121,6 +136,12 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
           </li>
         ))}
       </ul>
+      {upgrading && (
+        <section aria-label="Pagamento da diferença" className="grid gap-4 rounded-[var(--radius-card)] border border-border bg-surface p-6 shadow-panel">
+          <h2 className="font-display text-lg font-bold">Pagamento da diferença para o Pro</h2>
+          <YearlyUpgrade quote={upgrading} onDone={() => navigate('/perfil')} />
+        </section>
+      )}
       {chosen && !switching && (
         <section aria-label="Pagamento" className="grid gap-4 rounded-[var(--radius-card)] border border-border bg-surface p-6 shadow-panel">
           <h2 className="font-display text-lg font-bold">Pagamento do {APP_PLANS.find((p) => p.id === chosen)!.name}</h2>

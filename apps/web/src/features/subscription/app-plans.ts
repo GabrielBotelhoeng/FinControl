@@ -1,9 +1,9 @@
-import { PLAN_PRICES_CENTS, type PaidPlan } from '@fincontrol/shared';
+// Do caminho sem zod: o site (pedaço de entrada) também usa esta lista (sub-projeto 18, E10; sub-projeto 26).
+import { PLAN_PRICES_CENTS, type PaidPlan } from '@fincontrol/shared/prices';
 
 /**
- * Planos e preços dentro do app (sub-projeto 24, P1 e P2), em centavos. O site ainda mostra os planos antigos de
- * `features/site/pricing.ts` e só passa a anunciar estes no sub-projeto do lançamento (Task 12 adiada), que deve juntar
- * as duas listas numa só.
+ * Planos e preços (sub-projeto 24, P1 e P2), em centavos. Lista única: o app (/planos) e o site (sub-projeto 26)
+ * mostram estes nomes, recursos e preços.
  */
 export type AppPlan = { id: PaidPlan; name: string; monthlyCents: number; yearlyCents: number; features: string[] };
 

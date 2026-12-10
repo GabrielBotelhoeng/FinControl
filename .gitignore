@@ -3,6 +3,8 @@ dist/
 coverage/
 .env
 .env.local
+# Sub-projeto 26: variáveis do comando de acerto manual (produção), nunca no git.
+.env.settle
 apps/api/src/generated/
 *.log
 playwright-report/

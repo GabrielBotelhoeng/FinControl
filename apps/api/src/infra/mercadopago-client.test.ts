@@ -165,6 +165,35 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     expect(await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getOrder('ORD1')).toMatchObject({ id: 'ORD1', status: 'action_required' });
   });
 
+  it('pagamento avulso no cartão (sub-projeto 26): valor em reais, 1 parcela, token e bandeira do Brick, idempotência', async () => {
+    const f = fakeFetch(201, { id: 123456789, status: 'approved', status_detail: 'accredited', external_reference: 'upg_u1', transaction_amount: 44.88 });
+    const pay = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).createPayment({
+      amountCents: 4488, cardToken: 'tok', paymentMethodId: 'visa', payerEmail: 'a@b.com', externalReference: 'upg_u1', description: 'FinControl: upgrade para o Pro anual', idempotencyKey: 'k1',
+    });
+    expect(f.calls[0]!.url).toBe('https://api.mercadopago.com/v1/payments');
+    expect(json(f.calls[0]!)).toEqual({
+      transaction_amount: 44.88, token: 'tok', installments: 1, payment_method_id: 'visa', payer: { email: 'a@b.com' },
+      external_reference: 'upg_u1', description: 'FinControl: upgrade para o Pro anual',
+    });
+    expect((f.calls[0]!.init.headers as Record<string, string>)['X-Idempotency-Key']).toBe('k1');
+    expect(pay).toEqual({ id: '123456789', status: 'approved', statusDetail: 'accredited', externalReference: 'upg_u1', amountCents: 4488 });
+  });
+
+  it('lê o pagamento avulso e exige id e status', async () => {
+    const f = fakeFetch(200, { id: 55, status: 'rejected', status_detail: 'cc_rejected_other_reason', external_reference: 'upg_u1', transaction_amount: 7.4 });
+    expect(await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getPayment('55')).toMatchObject({ id: '55', status: 'rejected', amountCents: 740 });
+    expect(f.calls[0]!.url).toBe('https://api.mercadopago.com/v1/payments/55');
+    await expect(createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: fakeFetch(200, {}).fn }).getPayment('55')).rejects.toThrow(/sem os campos/);
+  });
+
+  it('Pix com valor e referência próprios (a diferença do upgrade)', async () => {
+    const f = fakeFetch(201, { id: 'ORD9', status: 'action_required' });
+    await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).createPixOrder({
+      userId: 'u1', plan: 'pro', payerEmail: 'a@b.com', idempotencyKey: 'k', amountCents: 4488, externalReference: 'upg_u1',
+    });
+    expect(json(f.calls[0]!)).toMatchObject({ total_amount: '44.88', external_reference: 'upg_u1', transactions: { payments: [{ amount: '44.88' }] } });
+  });
+
   it('ids com caracteres estranhos não viram caminho na URL', async () => {
     const f = fakeFetch(200, {});
     await expect(createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getOrder('../v1/payments')).rejects.toThrow(/id inválido/);

@@ -13,7 +13,8 @@ export function CardForm({
   submitLabel,
 }: {
   amountCents: number;
-  onToken: (token: string, last4: string | null) => Promise<void>;
+  /** `paymentMethodId` (ex.: 'visa') é o que o pagamento avulso da Payments API exige (sub-projeto 26). */
+  onToken: (token: string, last4: string | null, paymentMethodId: string) => Promise<void>;
   /** Texto do botão do Brick; sem ele, fica o padrão ("Pagar"). Na troca de cartão não há pagamento. */
   submitLabel?: string;
 }) {
@@ -36,7 +37,7 @@ export function CardForm({
   const onSubmit = useCallback<NonNullable<BrickProps['onSubmit']>>(async (formData, additionalData) => {
     setError(null);
     try {
-      await onTokenRef.current(formData.token, additionalData?.lastFourDigits ?? null);
+      await onTokenRef.current(formData.token, additionalData?.lastFourDigits ?? null, formData.payment_method_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível concluir agora. Tente de novo.');
       // Rejeitar devolve o Brick ao estado de edição, para a pessoa corrigir ou trocar o cartão.

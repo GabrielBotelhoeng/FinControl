@@ -4,6 +4,7 @@ import { BILLING_GRACE_DAYS, trialEndFrom, type SubscriptionState } from '../../
 import type { Prisma } from '../../generated/prisma/client';
 import type { Db, DbClient } from '../../infra/prisma';
 import { lockProfile } from '../../infra/profile-lock';
+import { readUpgradeAttempt, type UpgradeAttempt } from '../billing/billing.repository';
 import type { AuthClaims } from '../../infra/token-verifier';
 
 /** P9: o mesmo hash do SQL da migration (sha256 de lower(trim(email)), em hex). */
@@ -143,6 +144,10 @@ export function createSubscriptionsRepository(db: Db) {
         WHERE d."claimed_until" IS NULL OR d."claimed_until" < now()
         ORDER BY d."last_attempt_at" ASC NULLS FIRST, d."deleted_at" ASC LIMIT ${limit}`;
       return rows.map((r) => r.id);
+    },
+    /** Sub-projeto 26: a última tentativa de pagar a diferença do upgrade (para o resumo). */
+    upgradeAttempt(userId: string): Promise<UpgradeAttempt | null> {
+      return readUpgradeAttempt(db, userId);
     },
     /** Manda a conta para o fim da fila da rotina depois de uma falha (CodeRabbit PR #48). */
     async touch(userId: string): Promise<void> {

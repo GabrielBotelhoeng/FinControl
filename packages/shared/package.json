@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./money": "./src/money.ts"
+    "./money": "./src/money.ts",
+    "./prices": "./src/prices.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

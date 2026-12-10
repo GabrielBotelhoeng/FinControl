@@ -1,4 +1,4 @@
-import { PLAN_PRICES_CENTS, todayInSaoPaulo, type SubscriptionDTO } from '@fincontrol/shared';
+import { PLAN_PRICES_CENTS, todayInSaoPaulo, type SubscriptionDTO, type YearlyUpgradeDTO } from '@fincontrol/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
@@ -11,9 +11,19 @@ import { useSubscription } from './api';
 import { useCancelSubscription, useChangeCard } from './billing-api';
 import { formatDayMonth } from './blocked-screen';
 import { CardForm } from './card-form';
+import { upgradeButtonLabel, upgradeExplanation, YearlyUpgrade } from './yearly-upgrade';
 
 const PLAN = { essential: 'Essencial', pro: 'Pro' } as const;
 const CYCLE = { monthly: 'mensal', yearly: 'anual' } as const;
+
+/**
+ * Fim do período no Perfil: com o ano no anual ou quando a data cai em outro ano ("08/06" sozinho, num plano anual,
+ * parece este ano; mesma regra do E-008 no Pix). No mensal do mesmo ano, só o dia e o mês.
+ */
+function periodDate(iso: string, yearly: boolean): string {
+  const day = todayInSaoPaulo(new Date(iso));
+  return yearly || day.slice(0, 4) !== todayInSaoPaulo().slice(0, 4) ? formatDate(day) : formatDayMonth(iso);
+}
 
 function title(sub: SubscriptionDTO): string {
   const paid = sub.billing?.paidPlan;
@@ -29,11 +39,14 @@ export function SubscriptionPanel() {
   const changeCard = useChangeCard();
   const [confirm, setConfirm] = useState(false);
   const [newCard, setNewCard] = useState(false);
+  // A cotação fica guardada ao abrir a janela: quando o Pro é aplicado, o resumo perde o `yearlyUpgrade`, e o fluxo
+  // precisa continuar montado até o aviso de sucesso (CodeRabbit PR #50).
+  const [upgrading, setUpgrading] = useState<YearlyUpgradeDTO | null>(null);
   if (!sub?.enforced || !sub.billing) return null;
   const b = sub.billing;
   // No teste ainda não há período pago: o acesso vai até o fim do teste (E-009).
   const accessEndIso = b.currentPeriodEnd ?? (sub.status === 'trial' ? sub.trialEndsAt : null);
-  const end = accessEndIso ? formatDayMonth(accessEndIso) : null;
+  const end = accessEndIso ? periodDate(accessEndIso, sub.billingCycle === 'yearly') : null;
   const card = b.paymentMethod === 'card';
   const live = card && !b.canceledAt && (sub.status === 'trial' || sub.status === 'active');
 
@@ -58,6 +71,21 @@ export function SubscriptionPanel() {
           <p className="text-sm text-muted">Pago no Pix. Vence em {formatDate(todayInSaoPaulo(new Date(b.currentPeriodEnd)))}.</p>
         )}
       </div>
+      {b.upgradePayment?.status === 'held' && (
+        // Pago mas o Pro não foi aplicado: o aviso aparece mesmo sem cotação (o upgrade fica bloqueado até o acerto).
+        <p role="alert" className="rounded-[var(--radius-control)] bg-banana-soft px-4 py-3 text-sm font-semibold">
+          {b.upgradePayment.detail ?? 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.'}
+        </p>
+      )}
+      {b.yearlyUpgrade && b.upgradePayment?.status !== 'held' && (
+        // Sub-projeto 26 (U8): do Essencial anual para o Pro anual, paga-se só a diferença dos dias que faltam.
+        <div className="grid gap-2">
+          <p className="text-sm text-muted">{upgradeExplanation(b.yearlyUpgrade)}</p>
+          <Button className="justify-self-start" onClick={() => setUpgrading(b.yearlyUpgrade)}>
+            {upgradeButtonLabel(b.yearlyUpgrade)}
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         {/* No Pix, pagar o próximo ano só a 7 dias do fim, junto com a faixa (M4). */}
         {(b.paymentMethod !== 'pix' || b.pixRenewalDue) && (
@@ -76,6 +104,11 @@ export function SubscriptionPanel() {
           </>
         )}
       </div>
+      {upgrading && (
+        <Dialog open onOpenChange={(o) => !o && setUpgrading(null)} title="Mudar para o Pro anual" description="Pague a diferença no cartão ou no Pix.">
+          <YearlyUpgrade quote={upgrading} onDone={() => setUpgrading(null)} />
+        </Dialog>
+      )}
       {confirm && (
         <Dialog
           open
