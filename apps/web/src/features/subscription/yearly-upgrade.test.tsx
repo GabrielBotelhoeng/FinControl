@@ -195,6 +195,25 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
       expect(JSON.stringify(upgrade.mock.calls[0])).toContain('"attemptId":"K7"');
     });
 
+    it('segue acompanhando a tentativa: se ela for aplicada depois, mostra o sucesso; até lá mantém o "Tentar de novo" (4a revisão, d)', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        let applied = false;
+        const getSub = vi.fn(() => (applied ? NOW_PRO : RESUMABLE));
+        const onDone = vi.fn();
+        renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': getSub }) });
+        expect(await screen.findByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument();
+        await vi.advanceTimersByTimeAsync(5_100);
+        expect(screen.getByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument();
+        expect(onDone).not.toHaveBeenCalled();
+        applied = true;
+        await vi.advanceTimersByTimeAsync(5_100);
+        await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('se a tentativa mudou (409 upgrade_attempt_changed), mostra o aviso e busca o resumo de novo', async () => {
       const detail = 'Essa tentativa de pagamento mudou. Recarregue a página e tente de novo.';
       const getSub = vi.fn(() => RESUMABLE);

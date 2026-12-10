@@ -50,12 +50,26 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
   }, [resumed]);
   const watching = attempt ?? resumed;
   const waiting = watching !== null && !held;
-  useEffect(() => setPolling(waiting), [waiting]);
   // Tentativa no cartão que caiu antes de criar o pagamento no Mercado Pago (CodeRabbit PR #50, 3a rodada): "Tentar de
   // novo" pede o cartão outra vez (o token é de uso único) e reenvia com a MESMA tentativa, sem criar outra.
   const resumable = !waiting && payment?.status === 'pending' && payment.method === 'card' && payment.resumable ? payment.attemptId : null;
   const [retrying, setRetrying] = useState(false);
   const [attemptChanged, setAttemptChanged] = useState<string | null>(null);
+  // Enquanto ela não se resolve, o resumo continua sendo consultado; guardada no estado porque, quando o pagamento é
+  // aplicado, o resumo zera o upgradePayment (4a revisão do PR #50).
+  const [followed, setFollowed] = useState<string | null>(null);
+  useEffect(() => {
+    if (resumable) setFollowed(resumable);
+  }, [resumable]);
+  const following = followed !== null && !waiting && !held;
+  useEffect(() => setPolling(waiting || following), [waiting, following]);
+  const appliedLater = following && sub.data?.plan === 'pro';
+  useEffect(() => {
+    if (appliedLater) {
+      toast.success('Pagamento aprovado. O Pro já está liberado.');
+      onDone();
+    }
+  }, [appliedLater, onDone]);
 
   // Cartão em análise (202): a conta vira Pro quando o aviso do Mercado Pago chega.
   const approvedLater = waiting && sub.data?.plan === 'pro';
