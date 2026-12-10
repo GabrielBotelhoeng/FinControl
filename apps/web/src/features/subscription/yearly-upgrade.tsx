@@ -63,6 +63,14 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
   }, [resumable]);
   const following = followed !== null && !waiting && !held;
   useEffect(() => setPolling(waiting || following), [waiting, following]);
+  // Recusada: para de consultar, mostra o motivo e deixa o formulário para tentar de novo.
+  const followedRejected = following && payment?.status === 'rejected' && payment.attemptId === followed;
+  useEffect(() => {
+    if (followedRejected) {
+      setRejected(payment?.detail ?? REJECTED_FALLBACK);
+      setFollowed(null);
+    }
+  }, [followedRejected, payment]);
   const appliedLater = following && sub.data?.plan === 'pro';
   useEffect(() => {
     if (appliedLater) {

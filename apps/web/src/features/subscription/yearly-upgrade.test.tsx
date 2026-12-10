@@ -214,6 +214,30 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
       }
     });
 
+    it('se a tentativa acompanhada for recusada: para a consulta, mostra o motivo e volta o formulário (último ajuste, c)', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const detail = 'Cartão recusado. Confira os dados ou use outro cartão.';
+        let refused = false;
+        const rejected: SubscriptionDTO = {
+          ...ESSENTIAL_YEARLY,
+          billing: { ...ESSENTIAL_YEARLY.billing!, upgradePayment: { method: 'card', status: 'rejected', detail, attemptId: 'K7', resumable: false } },
+        };
+        const getSub = vi.fn(() => (refused ? rejected : RESUMABLE));
+        renderApp(<YearlyUpgrade quote={QUOTE} onDone={vi.fn()} />, { api: fakeApi({ 'GET /me/subscription': getSub }) });
+        expect(await screen.findByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument();
+        refused = true;
+        await vi.advanceTimersByTimeAsync(5_100);
+        expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+        expect(screen.getByRole('button', { name: 'Pagar com o cartão de teste' })).toBeInTheDocument();
+        const calls = getSub.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(getSub.mock.calls.length).toBe(calls);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('se a tentativa mudou (409 upgrade_attempt_changed), mostra o aviso e busca o resumo de novo', async () => {
       const detail = 'Essa tentativa de pagamento mudou. Recarregue a página e tente de novo.';
       const getSub = vi.fn(() => RESUMABLE);
