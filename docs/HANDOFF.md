@@ -9,99 +9,45 @@ _Atualizado em 2026-12-09 (sub-projeto 26, upgrade do anual com desconto proporc
 
 ### Acerto manual de um upgrade RETIDO (`upgrade_held`)
 
-Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta deixou de valer entre o pagamento e o aviso, ou o valor pago ficou abaixo da diferença do dia). A API respondeu 409 `upgrade_held`, o resumo mostra `upgradePayment.status = 'held'`, o log tem "diferença do upgrade paga e não aplicada", e **todo novo pedido de upgrade da conta dá 409 até este acerto**. Rode o SQL no editor do Supabase (projeto de produção), um bloco por vez.
+Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta deixou de valer entre o pagamento e o aviso, ou o valor pago ficou abaixo da diferença do dia). A API respondeu 409 `upgrade_held`, o resumo mostra `upgradePayment.status = 'held'`, o log tem "diferença do upgrade paga e não aplicada", e **todo novo pedido de upgrade da conta dá 409 até este acerto**. O acerto é feito **só pelo comando da API** (`apps/api/src/modules/billing/upgrade-settlement.ts`), que usa o mesmo repositório e a mesma trava da conta da API: nada de `curl` nem de SQL à mão.
 
-1. **Achar as contas retidas** (ou partir do e-mail com `select id from auth.users where email = 'pessoa@exemplo.com';`):
-
-   ```sql
-   select substring(id from 14) as user_id, type, resource_id, received_at
-   from billing_events
-   where id like 'upgrade-open:%' and type like 'upgrade\_%\_held'
-   order by received_at;
-   ```
-
-   Para uma conta: `select type, resource_id, received_at from billing_events where id = 'upgrade-open:<USER_ID>';`. O `<PAGAMENTO>` dos próximos passos é o `resource_id` no Pix (`ORD…`) e, no cartão, o número depois do último `:` de `card:<chave>:<pagamento>`. O registro da retenção: `select * from billing_events where id = 'upgrade-held:<PAGAMENTO>';`.
-
-2. **Conferir o pagamento no painel do Mercado Pago** (Atividade): busque o `<PAGAMENTO>` (número = pagamento no cartão; `ORD…` = order do Pix). Confira que está **aprovado**, o valor e a referência externa (`upg_<USER_ID>` no Pix, `upg_<USER_ID>_<chave>` no cartão). Se não estiver aprovado, não há nada a acertar além de liberar a conta (passo 5, como recusado).
-
-3. **Ver a assinatura de agora:**
-
-   ```sql
-   select status, plan, billing_cycle, current_period_end, payment_method, provider_ref, pending_plan, pending_from, canceled_at
-   from subscriptions where user_id = '<USER_ID>';
-   ```
-
-   Anote também `pending_plan` e `pending_cycle` (podem ser nulos). **Aplicar o Pro** só se ela continua `active`, `essential`, `yearly`, com `current_period_end` no futuro e sem `pending_plan = 'pro'`, e o valor pago cobre a diferença justa (`yearlyUpgradeQuote` no shared, com esse vencimento e a data do pagamento). Senão, **estorne** (passo 4b). **Anote o `current_period_end` exato** que você viu: o passo 4a só aplica se ele não tiver mudado (um Pix de renovação pago no meio estende o vencimento e muda a conta).
-
-4. **a) Aplicar o Pro.** Se `payment_method = 'card'`, primeiro reajuste a assinatura no Mercado Pago (com o token de produção da Vercel, nunca colado no chat nem em arquivo):
+1. **Preparar as variáveis (uma vez por máquina):** crie `apps/api/.env.settle` (está no `.gitignore`) com `DATABASE_URL` e `DATABASE_CA_CERT` do banco de produção e `MP_ACCESS_TOKEN` de produção, tirados da Vercel (`vercel env pull`), nunca colados no chat.
+2. **Achar a conta:** pelo e-mail no Supabase (`select id from auth.users where email = 'pessoa@exemplo.com';`) ou pelo log "diferença do upgrade paga e não aplicada". Para listar todas as retidas: `select substring(id from 14) as user_id, type, received_at from billing_events where id like 'upgrade-open:%' and type like 'upgrade\_%\_held';` (só leitura).
+3. **Relatório (não grava nada):**
 
    ```bash
-   curl -X PUT "https://api.mercadopago.com/preapproval/<PROVIDER_REF>" \
-     -H "Authorization: Bearer $MP_ACCESS_TOKEN" -H "Content-Type: application/json" \
-     -d '{"auto_recurring":{"transaction_amount":199.90,"currency_id":"BRL","frequency":12,"frequency_type":"months"}}'
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --apply
    ```
 
-   Confira na resposta `"transaction_amount": 199.9` e `"frequency": 12`. Depois rode **um bloco só**, com a mesma trava
-   da API. Ele reconfere tudo o que o passo 3 viu (o vencimento anotado, logo o mesmo valor devido; Essencial anual
-   ativo; o plano e o ciclo agendados anotados, sem o Pro) e **aborta sem gravar nada** se algo mudou:
+   O comando lê a tentativa retida, o pagamento (ou a order) **direto no Mercado Pago**, a assinatura e a diferença devida agora, e imprime um JSON com `verdict` (`ready` ou `blocked`), o motivo e a `fingerprint` (impressão digital do estado). `--dry-run` força o relatório mesmo com `--confirm`.
+   - `ready` no `--apply`: o pagamento está aprovado, o upgrade ainda vale e o valor cobre a diferença. Siga para o passo 4.
+   - `blocked` no `--apply` (valor menor, upgrade que não vale mais, pagamento não aprovado): **estorne** no painel do Mercado Pago (Atividade → o pagamento ou a order → **Devolver**, valor total), espere constar como estornado e vá para o passo 5.
+4. **Aplicar o Pro:** rode de novo com a impressão digital do relatório:
 
-   ```sql
-   do $$
-   declare
-     v_user          uuid        := '<USER_ID>';
-     v_payment       text        := '<PAGAMENTO>';
-     v_end           timestamptz := '<CURRENT_PERIOD_END visto no passo 3>';
-     v_pending_plan  text        := <PENDING_PLAN visto no passo 3, entre aspas, ou null>;
-     v_pending_cycle text        := <PENDING_CYCLE visto no passo 3, entre aspas, ou null>;
-     v_rows          int;
-   begin
-     perform pg_advisory_xact_lock(hashtext('profile'), hashtext(v_user::text));
-     update subscriptions
-       set plan = 'pro', billing_cycle = 'yearly', pending_plan = null, pending_cycle = null, pending_from = null, updated_at = now()
-       where user_id = v_user and status = 'active' and plan = 'essential' and billing_cycle = 'yearly'
-         and current_period_end = v_end and current_period_end > now()
-         and pending_plan::text is not distinct from v_pending_plan
-         and pending_cycle::text is not distinct from v_pending_cycle
-         and (pending_plan is null or pending_plan <> 'pro');
-     get diagnostics v_rows = row_count;
-     if v_rows <> 1 then
-       raise exception 'acerto abortado: a assinatura mudou desde o passo 3 (% linhas). Nada foi gravado. Revise antes de qualquer outra coisa.', v_rows;
-     end if;
-     insert into billing_events (id, type, resource_id, received_at, processed_at)
-       values ('upgrade-applied:' || v_payment, 'upgrade_applied', v_payment, now(), now())
-       on conflict (id) do nothing;
-     update billing_events set type = replace(type, '_held', '_applied') where id = 'upgrade-open:' || v_user::text;
-   end $$;
+   ```bash
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --apply --confirm <FINGERPRINT>
    ```
 
-   Saiu `DO` sem erro: aplicado. Saiu `acerto abortado`: **nada foi gravado**. Leia a assinatura de novo (passo 3) e
-   **não restaure preço às cegas**:
-   - se `plan`, `billing_cycle`, `pending_plan` e `pending_cycle` continuam como você anotou (mudou só outra coisa, ex.:
-     o vencimento), volte a assinatura do cartão para R$ 109,90 anual com o mesmo `curl` (`"transaction_amount":109.90`)
-     e recomece do passo 3;
-   - se a troca agendada (ou o plano) mudou no meio, **pare**: a pessoa trocou o plano e o Mercado Pago já pode estar
-     no preço dessa troca. Não mexa na assinatura; revise com a equipe qual preço a renovação deve ter antes de qualquer
-     outro passo.
+   Sob a trava da conta, o comando relê tudo; se a impressão digital mudou (a pessoa trocou de plano, pagou outro Pix, o pagamento mudou), **aborta sem gravar** e pede um novo relatório. Senão, no cartão, reajusta a assinatura do Mercado Pago para R$ 199,90 anual **antes** de aplicar o Pro; se a gravação falhar depois do reajuste, **volta o preço que estava lá** e o erro aparece. Saída `"done": true` = aplicado, e a conta está liberada.
+5. **Liberar depois do estorno:**
 
-   **b) Estornar.** No painel do Mercado Pago, abra o pagamento (ou o pagamento da order do Pix) e use **Devolver** pelo valor total. Espere o estorno aparecer como concluído.
-
-5. **Liberar a conta** (depois do estorno, ou se o pagamento não estava aprovado; depois de aplicar, o passo 4a já liberou):
-
-   ```sql
-   update billing_events set type = replace(type, '_held', '_rejected') where id = 'upgrade-open:<USER_ID>' and type like 'upgrade\_%\_held';
+   ```bash
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --refund-release
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --refund-release --confirm <FINGERPRINT>
    ```
 
-   A conta volta a ver a oferta (se ainda valer) e pode pagar de novo. Avise a pessoa pelo e-mail de suporte do que foi feito.
+   O primeiro só relata e fica `blocked` enquanto o pagamento não consta como estornado (ou cancelado/recusado/vencido) no Mercado Pago. O segundo marca a tentativa como recusada: a conta volta a ver a oferta (se ainda valer) e pode pagar de novo. Avise a pessoa pelo e-mail de suporte do que foi feito.
+
+Saída do comando: `0` = pronto (ou feito), `1` = bloqueado (veja `reason`), `2` = erro (argumento, variável faltando, Mercado Pago ou banco fora).
 
 **Nunca:**
-- apagar as linhas `upgrade-held:…` ou `upgrade-applied:…`: elas impedem que um aviso atrasado aplique o mesmo pagamento de novo (ficam como histórico);
+- acertar à mão com SQL ou `curl` (o comando é o único caminho: ele relê sob a trava e confere a impressão digital);
+- rodar o `--confirm` com uma impressão digital antiga ou copiada de outra conta (rode o relatório de novo);
+- apagar as linhas `upgrade-held:…` ou `upgrade-applied:…` de `billing_events`: elas impedem que um aviso atrasado aplique o mesmo pagamento de novo (ficam como histórico);
 - aplicar o Pro **e** estornar o mesmo pagamento;
-- aplicar o Pro de uma conta no cartão sem antes reajustar a assinatura para R$ 199,90 anual (a renovação cobraria o Essencial);
-- mexer em `current_period_end` (o upgrade não muda o vencimento);
-- rodar o acerto fora do bloco `do $$ … $$` (com o `pg_advisory_xact_lock` e o `raise exception`), ou tirar do `WHERE` qualquer uma das condições (o `user_id`, o vencimento e a troca agendada anotados no passo 3, principalmente);
-- restaurar o preço da assinatura no Mercado Pago depois de um acerto abortado sem antes reler a assinatura: com uma troca agendada no meio, o preço certo é o dela;
-- liberar a conta (passo 5) antes de o estorno estar concluído no painel;
-- colar o token do Mercado Pago, o e-mail ou qualquer dado do cartão no chat, em issue ou em log.
+- liberar a conta (`--refund-release --confirm`) antes de o estorno constar no Mercado Pago (o comando também barra);
+- mexer em `current_period_end` (o upgrade não muda o vencimento) ou no preço da assinatura direto no painel depois de um acerto abortado: rode o relatório e decida por ele; com uma troca agendada no meio, o preço certo é o dela;
+- versionar o `.env.settle` ou colar o token do Mercado Pago, a URL do banco, o e-mail ou qualquer dado do cartão no chat, em issue ou em log.
 
 ## Sub-projeto 25: pagamento com Mercado Pago (2026-12-02, branch feat/pagamento-mercado-pago)
 

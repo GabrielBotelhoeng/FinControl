@@ -9,6 +9,7 @@
     "test": "vitest run",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
+    "billing:settle-upgrade": "tsx --env-file=.env.settle src/scripts/settle-upgrade.ts",
     "postinstall": "prisma generate"
   },
   "devDependencies": {
