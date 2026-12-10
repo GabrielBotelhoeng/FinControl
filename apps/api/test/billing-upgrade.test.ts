@@ -385,4 +385,18 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
     const orderId = (await request(app).post('/api/v1/billing/upgrade').set(pixUser.auth).send({ method: 'pix' }).expect(200)).body.orderId as string;
     expect((await request(app).get('/api/v1/me/subscription').set(pixUser.auth).expect(200)).body.billing.upgradePayment).toMatchObject({ attemptId: orderId });
   });
+
+  it('PR #50 3a (1): a mesma chave retomada nunca rebaixa retida ou aplicada para pendente; o estado só avança', async () => {
+    const { app } = setup();
+    const repo = createBillingRepository(testDb);
+    for (const [email, final] of [['avancaheld@fincontrol.dev', 'held'], ['avancaapplied@fincontrol.dev', 'applied']] as const) {
+      const user = await essentialYearly(app, email, 'card');
+      await repo.withAccount(user.id, (ops) => ops.startCardAttempt('chave-k', FIXED_NOW));
+      expect(await repo.withAccount(user.id, (ops) => ops.settleCardAttempt('chave-k', 'pending', 'P1', FIXED_NOW))).toBe(true);
+      await repo.withAccount(user.id, (ops) => (final === 'held' ? ops.holdUpgrade('P1', FIXED_NOW, 'chave-k') : ops.applyUpgrade('P1', FIXED_NOW, 'chave-k')));
+      expect(await repo.withAccount(user.id, (ops) => ops.settleCardAttempt('chave-k', 'pending', 'P1', FIXED_NOW))).toBe(false);
+      expect(await repo.withAccount(user.id, (ops) => ops.settleCardAttempt('chave-k', 'rejected', 'P1', FIXED_NOW))).toBe(false);
+      expect(await repo.withAccount(user.id, (ops) => ops.openUpgrade())).toMatchObject({ status: final, attemptId: 'chave-k', paymentId: 'P1' });
+    }
+  });
 });

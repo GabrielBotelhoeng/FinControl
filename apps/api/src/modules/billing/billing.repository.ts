@@ -206,6 +206,9 @@ export function createBillingRepository(db: Db) {
             settleCardAttempt: async (key, status, paymentId, now) => {
               const attempt = await readUpgradeAttempt(tx, userId);
               if (!attempt || attempt.method !== 'card' || attempt.attemptId !== key) return false;
+              // O estado só avança: retida ou aplicada (pelo aviso, no meio) nunca volta a pendente nem vira recusada
+              // (CodeRabbit PR #50).
+              if (attempt.status === 'held' || attempt.status === 'applied') return false;
               await tx.billingEvent.update({
                 where: { id: `upgrade-open:${userId}` },
                 data: { type: `upgrade_card_${status}`, resourceId: paymentId ? `card:${key}:${paymentId}` : `card:${key}`, receivedAt: now },
