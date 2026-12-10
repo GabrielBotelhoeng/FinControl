@@ -19,7 +19,7 @@ Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta dei
    npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --apply
    ```
 
-   O comando lê a tentativa retida, o pagamento (ou a order) **direto no Mercado Pago**, a assinatura e a diferença devida agora, e imprime um JSON com `verdict` (`ready` ou `blocked`), o motivo e a `fingerprint` (impressão digital do estado). `--dry-run` força o relatório mesmo com `--confirm`.
+   O comando lê a tentativa retida, o pagamento (ou a order) **direto no Mercado Pago**, a assinatura, a diferença devida agora e, no cartão, **o preço atual da assinatura no Mercado Pago** comparado com o que o banco diz que a renovação cobra (`price.mismatch`). Imprime um JSON com `verdict` (`ready` ou `blocked`), o motivo e a `fingerprint` (impressão digital do estado). `--dry-run` força o relatório mesmo com `--confirm`.
    - `ready` no `--apply`: o pagamento está aprovado, o upgrade ainda vale e o valor cobre a diferença. Siga para o passo 4.
    - `blocked` no `--apply` (valor menor, upgrade que não vale mais, pagamento não aprovado): **estorne** no painel do Mercado Pago (Atividade → o pagamento ou a order → **Devolver**, valor total), espere constar como estornado e vá para o passo 5.
 4. **Aplicar o Pro:** rode de novo com a impressão digital do relatório:
@@ -28,7 +28,7 @@ Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta dei
    npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --apply --confirm <FINGERPRINT>
    ```
 
-   Sob a trava da conta, o comando relê tudo; se a impressão digital mudou (a pessoa trocou de plano, pagou outro Pix, o pagamento mudou), **aborta sem gravar** e pede um novo relatório. Senão, no cartão, reajusta a assinatura do Mercado Pago para R$ 199,90 anual **antes** de aplicar o Pro; se a gravação falhar depois do reajuste, **volta o preço que estava lá** e o erro aparece. Saída `"done": true` = aplicado, e a conta está liberada.
+   Tudo roda numa transação só da conta (com até 120 s, o Mercado Pago dentro dela). O comando relê tudo; se a impressão digital mudou (a pessoa trocou de plano, pagou outro Pix, o pagamento ou o preço mudou), **aborta sem gravar** e pede um novo relatório. Senão, no cartão, reajusta a assinatura do Mercado Pago para R$ 199,90 anual **antes** de aplicar o Pro. Saída `"done": true` = aplicado, e a conta está liberada. Se algo falhar **depois** do reajuste, o comando **não desfaz nada sozinho**: sai com `ESTADO INCONSISTENTE: rode --dry-run`. Rode o relatório; ele mostra o descompasso (`price.mismatch`) e o `--apply` fica bloqueado até o passo 6.
 5. **Liberar depois do estorno:**
 
    ```bash
@@ -38,7 +38,16 @@ Retido = a pessoa pagou a diferença, mas a API não aplicou o Pro (a oferta dei
 
    O primeiro só relata e fica `blocked` enquanto o pagamento não consta como estornado (ou cancelado/recusado/vencido) no Mercado Pago. O segundo marca a tentativa como recusada: a conta volta a ver a oferta (se ainda valer) e pode pagar de novo. Avise a pessoa pelo e-mail de suporte do que foi feito.
 
-Saída do comando: `0` = pronto (ou feito), `1` = bloqueado (veja `reason`), `2` = erro (argumento, variável faltando, Mercado Pago ou banco fora).
+6. **Preço da assinatura fora do banco (`price.mismatch: true`):** depois de um `ESTADO INCONSISTENTE`, ou se o relatório mostrar o descompasso por qualquer motivo:
+
+   ```bash
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --fix-price
+   npm run billing:settle-upgrade -w @fincontrol/api -- --user <USER_ID> --fix-price --confirm <FINGERPRINT>
+   ```
+
+   O comando alinha o preço da assinatura no Mercado Pago ao que o banco diz que a próxima renovação cobra (a troca agendada, `pending_plan`/`pending_cycle`, se houver; senão o plano e o ciclo de agora). Se a pessoa trocar de plano no meio, a impressão digital muda e ele aborta. Depois, volte ao passo 3.
+
+Saída do comando: `0` = pronto (ou feito), `1` = bloqueado (veja `reason`), `2` = erro (argumento, variável faltando, Mercado Pago ou banco fora, ou `ESTADO INCONSISTENTE`).
 
 **Nunca:**
 - acertar à mão com SQL ou `curl` (o comando é o único caminho: ele relê sob a trava e confere a impressão digital);
@@ -46,7 +55,8 @@ Saída do comando: `0` = pronto (ou feito), `1` = bloqueado (veja `reason`), `2`
 - apagar as linhas `upgrade-held:…` ou `upgrade-applied:…` de `billing_events`: elas impedem que um aviso atrasado aplique o mesmo pagamento de novo (ficam como histórico);
 - aplicar o Pro **e** estornar o mesmo pagamento;
 - liberar a conta (`--refund-release --confirm`) antes de o estorno constar no Mercado Pago (o comando também barra);
-- mexer em `current_period_end` (o upgrade não muda o vencimento) ou no preço da assinatura direto no painel depois de um acerto abortado: rode o relatório e decida por ele; com uma troca agendada no meio, o preço certo é o dela;
+- mexer em `current_period_end` (o upgrade não muda o vencimento) ou no preço da assinatura direto no painel: o preço só muda pelo `--apply` ou pelo `--fix-price`, que seguem o banco (com uma troca agendada no meio, o preço certo é o dela);
+- ignorar um `ESTADO INCONSISTENTE`: rode o relatório na hora e resolva com `--fix-price` antes de qualquer outra coisa;
 - versionar o `.env.settle` ou colar o token do Mercado Pago, a URL do banco, o e-mail ou qualquer dado do cartão no chat, em issue ou em log.
 
 ## Sub-projeto 25: pagamento com Mercado Pago (2026-12-02, branch feat/pagamento-mercado-pago)

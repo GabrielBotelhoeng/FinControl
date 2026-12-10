@@ -139,7 +139,7 @@ export function createBillingRepository(db: Db) {
      * mesma ordem. Se algo lançar, a transação desfaz o que foi gravado (inclusive a reserva do teste). Nulo = a conta
      * já foi apagada (ou está sendo).
      */
-    withAccount<T>(userId: string, fn: (ops: AccountOps) => Promise<T>): Promise<T | null> {
+    withAccount<T>(userId: string, fn: (ops: AccountOps) => Promise<T>, opts: { timeoutMs?: number } = {}): Promise<T | null> {
       return db.$transaction(
         async (tx) => {
           await lockProfile(tx, userId);
@@ -281,7 +281,7 @@ export function createBillingRepository(db: Db) {
             },
           });
         },
-        { maxWait: 10_000, timeout: 30_000 },
+        { maxWait: 10_000, timeout: opts.timeoutMs ?? 30_000 },
       );
     },
     /** M9: registra o aviso. Falso se ele já foi processado; um que falhou antes é processado de novo. */

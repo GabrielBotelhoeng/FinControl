@@ -44,7 +44,7 @@ describe('acerto manual de upgrade retido pelo comando (sub-projeto 26, CodeRabb
     const report = await settlement.run({ userId: user.id, action: 'apply' });
     expect(report).toMatchObject({ done: false, verdict: 'ready', reason: null, quoteCents: QUOTE, payment: { id: paymentId, status: 'approved' } });
     expect(report.fingerprint).toMatch(/^[0-9a-f]{16}$/);
-    expect(mp.calls.slice(before).map((c) => c.op)).toEqual(['getPayment']);
+    expect(mp.calls.slice(before).map((c) => c.op)).toEqual(['getPreapproval', 'getPayment']);
     expect(await row(user.id)).toMatchObject({ plan: 'essential' });
   });
 
@@ -78,20 +78,43 @@ describe('acerto manual de upgrade retido pelo comando (sub-projeto 26, CodeRabb
     expect(report).toMatchObject({ verdict: 'blocked', reason: expect.stringMatching(/menor que a diferença/) });
   });
 
-  it('a gravação falha depois do reajuste: o preço anterior volta no Mercado Pago e o erro sobe', async () => {
+  it('falha depois do reajuste: NÃO restaura o preço, sai com ESTADO INCONSISTENTE, e o relatório seguinte mostra o descompasso', async () => {
     const { mp, user, paymentId } = await heldCard();
     mp.payments.get(paymentId)!.amountCents = QUOTE;
     const real = createBillingRepository(testDb);
-    const repo = {
+    const broken = {
       ...real,
-      withAccount: <T>(userId: string, fn: Parameters<typeof real.withAccount<T>>[1]) =>
-        real.withAccount(userId, (ops) => fn({ ...ops, applyUpgrade: async () => { throw new Error('banco caiu'); } })),
+      withAccount: <T>(userId: string, fn: Parameters<typeof real.withAccount<T>>[1], opts?: { timeoutMs?: number }) =>
+        real.withAccount(userId, (ops) => fn({ ...ops, applyUpgrade: async () => { throw new Error('banco caiu'); } }), opts),
     };
-    const settlement = createUpgradeSettlement({ repo, mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent') });
+    const settlement = createUpgradeSettlement({ repo: broken, mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent') });
     const { fingerprint } = await settlement.run({ userId: user.id, action: 'apply' });
-    await expect(settlement.run({ userId: user.id, action: 'apply', confirm: fingerprint })).rejects.toThrow('banco caiu');
-    expect(mp.preapprovals.get('pre_1')).toMatchObject({ amountCents: 10990, frequencyMonths: 12 });
+    await expect(settlement.run({ userId: user.id, action: 'apply', confirm: fingerprint })).rejects.toThrow(/ESTADO INCONSISTENTE: rode --dry-run/);
+    expect(mp.preapprovals.get('pre_1')).toMatchObject({ amountCents: 19990, frequencyMonths: 12 });
     expect(await row(user.id)).toMatchObject({ plan: 'essential' });
+
+    const ok = createUpgradeSettlement({ repo: real, mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent') });
+    const dry = await ok.run({ userId: user.id, action: 'apply' });
+    expect(dry).toMatchObject({
+      verdict: 'blocked', reason: expect.stringMatching(/--fix-price/),
+      price: { mercadoPago: { amountCents: 19990, frequencyMonths: 12 }, expected: { amountCents: 10990, frequencyMonths: 12 }, mismatch: true },
+    });
+    // --fix-price alinha o Mercado Pago ao banco (Essencial anual) e o --apply volta a ficar pronto.
+    const fix = await ok.run({ userId: user.id, action: 'fix-price' });
+    expect(fix).toMatchObject({ verdict: 'ready' });
+    expect(await ok.run({ userId: user.id, action: 'fix-price', confirm: fix.fingerprint })).toMatchObject({ done: true });
+    expect(mp.preapprovals.get('pre_1')).toMatchObject({ amountCents: 10990, frequencyMonths: 12 });
+    expect(await ok.run({ userId: user.id, action: 'apply' })).toMatchObject({ verdict: 'ready', price: { mismatch: false } });
+  });
+
+  it('--fix-price respeita a troca agendada e aborta pela impressão se ela muda no meio', async () => {
+    const { mp, user, settlement } = await heldCard();
+    await testDb.subscription.update({ where: { userId: user.id }, data: { pendingPlan: 'pro', pendingCycle: 'monthly' } });
+    const fix = await settlement.run({ userId: user.id, action: 'fix-price' });
+    expect(fix).toMatchObject({ verdict: 'ready', price: { expected: { amountCents: 1999, frequencyMonths: 1 }, mismatch: true } });
+    await testDb.subscription.update({ where: { userId: user.id }, data: { pendingPlan: null, pendingCycle: null } });
+    expect(await settlement.run({ userId: user.id, action: 'fix-price', confirm: fix.fingerprint })).toMatchObject({ done: false, reason: expect.stringMatching(/estado mudou/) });
+    expect(mp.preapprovals.get('pre_1')).toMatchObject({ amountCents: 10990 });
   });
 
   it('--refund-release só depois do estorno no Mercado Pago; libera a conta para tentar de novo', async () => {
@@ -111,13 +134,14 @@ describe('acerto manual de upgrade retido pelo comando (sub-projeto 26, CodeRabb
     expect(await settlement.run({ userId: other.id, action: 'apply' })).toMatchObject({ verdict: 'blocked', reason: 'a conta não tem upgrade retido' });
   });
 
-  it('argumentos: --user e um só de --apply/--refund-release; --dry-run ignora o --confirm', () => {
+  it('argumentos: --user e um só de --apply/--refund-release/--fix-price; --dry-run ignora o --confirm', () => {
     const id = '0b6f2c1e-9d3a-4c1b-8e2f-123456789abc';
     expect(parseSettleArgs(['--user', id, '--apply'])).toEqual({ userId: id, action: 'apply', confirm: null });
     expect(parseSettleArgs(['--user', id, '--refund-release', '--confirm', 'abc'])).toEqual({ userId: id, action: 'refund-release', confirm: 'abc' });
     expect(parseSettleArgs(['--user', id, '--apply', '--confirm', 'abc', '--dry-run'])).toMatchObject({ confirm: null });
     expect(() => parseSettleArgs(['--apply'])).toThrow(/--user/);
-    expect(() => parseSettleArgs(['--user', id])).toThrow(/--apply ou --refund-release/);
-    expect(() => parseSettleArgs(['--user', id, '--apply', '--refund-release'])).toThrow(/--apply ou --refund-release/);
+    expect(parseSettleArgs(['--user', id, '--fix-price'])).toMatchObject({ action: 'fix-price', confirm: null });
+    expect(() => parseSettleArgs(['--user', id])).toThrow(/escolha um/);
+    expect(() => parseSettleArgs(['--user', id, '--apply', '--refund-release'])).toThrow(/escolha um/);
   });
 });

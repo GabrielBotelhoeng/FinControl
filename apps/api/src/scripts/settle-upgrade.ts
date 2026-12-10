@@ -1,7 +1,8 @@
 /**
  * Acerto manual de um upgrade RETIDO (sub-projeto 26). Uso (veja o HANDOFF):
- *   npm run billing:settle-upgrade -w @fincontrol/api -- --user <id> --apply|--refund-release [--confirm <impressão>]
+ *   npm run billing:settle-upgrade -w @fincontrol/api -- --user <id> --apply|--refund-release|--fix-price [--confirm <impressão>]
  * Sem `--confirm` (ou com `--dry-run`), só imprime o relatório e a impressão digital do estado; nada é gravado.
+ * Se algo falhar depois de mexer no Mercado Pago, sai com "ESTADO INCONSISTENTE: rode --dry-run" (nada é desfeito sozinho).
  * Lê DATABASE_URL, DATABASE_CA_CERT e MP_ACCESS_TOKEN do `apps/api/.env.settle` (fora do git).
  */
 import { createLogger } from '../infra/logger';
