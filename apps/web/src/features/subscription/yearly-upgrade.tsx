@@ -1,4 +1,4 @@
-import { todayInSaoPaulo, UPGRADE_ATTEMPT_CHANGED, UPGRADE_HELD, UPGRADE_IN_PROGRESS, type YearlyUpgradeDTO } from '@fincontrol/shared';
+import { todayInSaoPaulo, UPGRADE_ATTEMPT_CHANGED, UPGRADE_HELD, UPGRADE_IN_PROGRESS, type SubscriptionDTO, type YearlyUpgradeDTO } from '@fincontrol/shared';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
@@ -25,7 +25,19 @@ export const upgradeButtonLabel = (quote: YearlyUpgradeDTO) => `Mudar para o Pro
  * Sub-projeto 26 (U2, U8): pagar a diferença do upgrade do Essencial anual para o Pro anual, no cartão (pagamento avulso
  * pelo Brick) ou no Pix. A conta só vira Pro com o pagamento aprovado; `onDone` é chamado nessa hora.
  */
-const HELD_FALLBACK = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
+/**
+ * A cada 5 s enquanto há uma tentativa de cartão aberta: a acompanhada (`watched`) ou a pendente que veio no resumo.
+ * Para quando a conta vira Pro, ou quando essa mesma tentativa é recusada ou retida.
+ */
+function upgradePollMs(data: SubscriptionDTO | undefined, watched: string | null): number | false {
+  const p = data?.billing?.upgradePayment;
+  const target = watched ?? (p?.status === 'pending' && p.method === 'card' ? p.attemptId : null);
+  if (!target || data?.plan === 'pro') return false;
+  if (p && p.attemptId === target && (p.status === 'rejected' || p.status === 'held')) return false;
+  return 5_000;
+}
+
+const HELD_FALLBACK ='Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
 const REJECTED_FALLBACK = 'Cartão recusado. Confira os dados ou use outro cartão.';
 
 export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDone: () => void }) {
@@ -35,8 +47,11 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
   const [heldByApi, setHeldByApi] = useState<string | null>(null);
   const [rejected, setRejected] = useState<string | null>(null);
   const card = useUpgradeCard();
-  const [polling, setPolling] = useState(false);
-  const sub = useSubscription({ refetchInterval: polling ? 5_000 : false });
+  // Enquanto a tentativa retomável não se resolve, o resumo continua sendo consultado; guardada no estado porque, quando o
+  // pagamento é aplicado, o resumo zera o upgradePayment (4a revisão do PR #50).
+  const [followed, setFollowed] = useState<string | null>(null);
+  // Avaliada a cada resposta, com o dado novo: começa e para na hora certa, sem esperar um efeito (CI do PR #50).
+  const sub = useSubscription({ refetchInterval: (query) => upgradePollMs(query.state.data, attempt ?? followed) });
   const available = sub.data?.billing?.available === true && ensureMercadoPago();
   const payment = sub.data?.billing?.upgradePayment ?? null;
   // Pago mas não aplicado: vale também ao abrir a tela; o upgrade fica bloqueado até o acerto manual.
@@ -55,14 +70,10 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
   const resumable = !waiting && payment?.status === 'pending' && payment.method === 'card' && payment.resumable ? payment.attemptId : null;
   const [retrying, setRetrying] = useState(false);
   const [attemptChanged, setAttemptChanged] = useState<string | null>(null);
-  // Enquanto ela não se resolve, o resumo continua sendo consultado; guardada no estado porque, quando o pagamento é
-  // aplicado, o resumo zera o upgradePayment (4a revisão do PR #50).
-  const [followed, setFollowed] = useState<string | null>(null);
   useEffect(() => {
     if (resumable) setFollowed(resumable);
   }, [resumable]);
   const following = followed !== null && !waiting && !held;
-  useEffect(() => setPolling(waiting || following), [waiting, following]);
   // Recusada: para de consultar, mostra o motivo e deixa o formulário para tentar de novo.
   const followedRejected = following && payment?.status === 'rejected' && payment.attemptId === followed;
   useEffect(() => {

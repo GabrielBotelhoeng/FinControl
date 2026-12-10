@@ -1,5 +1,5 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type Query } from '@tanstack/react-query';
 import { useApi } from '../../lib/api-context';
 
 export const SUBSCRIPTION_KEY = ['subscription'] as const;
@@ -8,7 +8,8 @@ export const SUBSCRIPTION_KEY = ['subscription'] as const;
 export type ProFeature = 'assistant' | 'netWorth' | 'debts' | 'loans' | 'exports';
 
 /** Estado da assinatura (sub-projeto 24). A API é quem barra; isto só desenha. */
-export function useSubscription(opts: { refetchInterval?: number | false } = {}) {
+// `refetchInterval` como função é avaliada a cada resposta: liga e desliga a consulta na hora, sem esperar um render.
+export function useSubscription(opts: { refetchInterval?: number | false | ((query: Query<SubscriptionDTO>) => number | false) } = {}) {
   const api = useApi();
   return useQuery({
     queryKey: SUBSCRIPTION_KEY,
