@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config/env';
 import { DAY_MS } from '../src/domain/plans';
 import { MercadoPagoError } from '../src/infra/mercadopago-client';
+import { createLogger } from '../src/infra/logger';
 import { createBillingRepository } from '../src/modules/billing/billing.repository';
+import { createBillingService } from '../src/modules/billing/billing.service';
 import { buildTestApp, FIXED_NOW } from './helpers/app';
 import { newUser } from './helpers/auth';
 import { resetDb, testDb } from './helpers/db';
@@ -446,6 +448,36 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
       if (final === 'held') expect(res.body.code).toBe('upgrade_held');
       else expect(res.body).toEqual({ status: 'approved', attemptId: expect.any(String) });
       expect(mp.calls.filter((c) => c.op === 'updatePreapproval')).toHaveLength(0);
+    }
+  });
+
+  it('PR #50 reaberta (A2): o estado muda ENTRE as fases A e B (oferta some): retida -> 409 upgrade_held; aplicada -> approved', async () => {
+    const { app, mp } = setup();
+    for (const [email, final] of [['entreheld@fincontrol.dev', 'held'], ['entreapplied@fincontrol.dev', 'applied']] as const) {
+      const user = await essentialYearly(app, email, 'card');
+      const real = createBillingRepository(testDb);
+      let calls = 0;
+      const repo = {
+        ...real,
+        withAccount: async <T>(userId: string, fn: Parameters<typeof real.withAccount<T>>[1]) => {
+          calls += 1;
+          if (calls === 2) {
+            // Entre as fases: o aviso resolveu a tentativa desta chave e a oferta sumiu (já é Pro ou o Pro foi agendado).
+            const open = await testDb.billingEvent.findUnique({ where: { id: `upgrade-open:${userId}` } });
+            await testDb.billingEvent.update({ where: { id: `upgrade-open:${userId}` }, data: { type: `upgrade_card_${final}`, resourceId: `${open!.resourceId}:P9` } });
+            await testDb.subscription.update({ where: { userId }, data: final === 'applied' ? { plan: 'pro' } : { pendingPlan: 'pro', pendingCycle: 'monthly' } });
+          }
+          return real.withAccount(userId, fn);
+        },
+      };
+      const service = createBillingService({
+        repo, mp: mp.client, clock: () => FIXED_NOW, logger: createLogger('silent'), webOrigin: 'https://app', testPayerEmail: null, webhookSecret: WEBHOOK_SECRET, enforced: true,
+      });
+      const claims = { userId: user.id, isAnonymous: false, email, name: null };
+      const out = service.upgrade(claims, { method: 'card', cardToken: 'tok', paymentMethodId: 'visa', cardLast4: '4242' });
+      if (final === 'held') await expect(out).rejects.toMatchObject({ status: 409, extensions: { code: 'upgrade_held' } });
+      else expect(await out).toEqual({ kind: 'card', result: { status: 'approved', attemptId: expect.any(String) } });
+      expect(mp.calls.filter((c) => c.op === 'createPayment')).toHaveLength(0);
     }
   });
 });

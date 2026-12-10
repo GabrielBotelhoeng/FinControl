@@ -534,7 +534,12 @@ export function createBillingService(deps: BillingServiceDeps) {
         const now = deps.clock();
         const offer = yearlyUpgradeOffer(await ops.read(), now);
         if (!offer) {
-          await ops.settleCardAttempt(key, 'rejected', null, now);
+          // A oferta sumiu entre as fases. Se o aviso já resolveu esta tentativa, a resposta segue o que ele decidiu
+          // (CodeRabbit PR #50).
+          if (!(await ops.settleCardAttempt(key, 'rejected', null, now))) {
+            const resolved = await settledElsewhere(ops, key);
+            if (resolved) return resolved;
+          }
           return { kind: 'unavailable' as const };
         }
         let payment;
