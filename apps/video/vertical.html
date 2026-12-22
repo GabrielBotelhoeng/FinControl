@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>FinControl: corte vertical 9:16</title>
+    <link rel="stylesheet" href="estilo.css" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script>
+    <style>
+      /* Área livre dos botões do TikTok, Reels e Shorts: x de 120 a 888 e y de 288 a 1248. */
+      #palco { width: 1080px; height: 1920px; }
+      .t { left: 120px; top: 310px; font-size: 104px; opacity: 0; z-index: 12; }
+      .linha-plano { position: absolute; left: 120px; width: 768px; border-radius: 36px; padding: 34px 40px; z-index: 13; opacity: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="palco" data-composition-id="main" data-start="0" data-duration="29" data-width="1080" data-height="1920">
+      <div class="mundo" id="m-uva" style="background: #e7e2ff; opacity: 0"></div>
+      <div class="mundo" id="m-tangerina" style="background: #ffe6d5; opacity: 0"></div>
+      <div class="mundo" id="m-ceu" style="background: #d9f2fe; opacity: 0"></div>
+      <div class="mundo" id="m-claro" style="background: #f5f6f0; opacity: 0"></div>
+
+      <h1 class="t" id="t1" style="top: 320px; font-size: 168px; line-height: 1.04; opacity: 1"><span class="l">Cadê o</span><br /><span class="l" data-forte="1">dinheiro</span><br /><span class="l" data-forte="1">do mês?</span></h1>
+      <h2 class="t" id="t3"><span class="l">Seu dinheiro,</span><br /><span class="m"><span class="l" data-forte="1">sob controle.</span></span></h2>
+      <h2 class="t" id="t4"><span class="l">Anote o gasto</span><br /><span class="l" data-forte="1">em segundos.</span></h2>
+      <h2 class="t" id="t6" style="font-size: 94px"><span class="l">Dívida com</span><br /><span class="l" data-forte="1">data para acabar.</span></h2>
+      <h2 class="t" id="t7"><span class="l">Limites e metas</span><br /><span class="l" data-forte="1">que avisam.</span></h2>
+      <h2 class="t" id="t9"><span class="l">Escolha o seu,</span><br /><span class="l" data-forte="1">sem aperto.</span></h2>
+
+      <div class="fone" id="fone" style="z-index: 10; opacity: 0"><div class="tela" id="tela"></div></div>
+
+      <div class="linha-plano" id="p-ess" style="top: 590px; background: #fff; border: 2px solid #e2e5d8">
+        <p style="font-family: 'Outfit Site'; font-size: 44px; font-weight: 700">Essencial</p>
+        <p style="font-family: 'Outfit Site'; font-size: 96px; font-weight: 200; letter-spacing: -0.03em; line-height: 1.15">R$ <b style="font-weight: 800">10</b>,99<span style="font-size: 34px; letter-spacing: 0"> /mês</span></p>
+        <p style="font-size: 32px; font-weight: 700; color: #5f6657">ou R$ 109,90 por ano</p>
+      </div>
+      <div class="linha-plano" id="p-pro" style="top: 852px; background: #c8f24b; border: 2px solid #c8f24b">
+        <p style="font-family: 'Outfit Site'; font-size: 44px; font-weight: 700">Pro</p>
+        <p style="font-family: 'Outfit Site'; font-size: 96px; font-weight: 200; letter-spacing: -0.03em; line-height: 1.15">R$ <b style="font-weight: 800">19</b>,99<span style="font-size: 34px; letter-spacing: 0"> /mês</span></p>
+        <p style="font-size: 32px; font-weight: 700">ou R$ 199,90 por ano</p>
+      </div>
+      <div class="selo" id="selo" style="left: 590px; top: 828px; font-size: 38px; padding: 14px 30px; z-index: 14; opacity: 0">7 dias grátis</div>
+      <p class="sub" id="miudo" style="left: 120px; width: 768px; text-align: center; top: 1262px; font-size: 28px; z-index: 13; opacity: 0">Teste grátis ao cadastrar o cartão. A primeira cobrança é no 8º dia; cancele quando quiser.</p>
+
+      <div class="mundo" id="limao" style="background: #c8f24b; z-index: 40; opacity: 0"></div>
+      <div class="marca" id="marca" style="left: 120px; width: 768px; justify-content: center; top: 660px; gap: 26px; font-size: 118px; z-index: 41; opacity: 0">
+        <img src="assets/logo.svg" alt="" style="width: 146px; height: 146px" /><span id="marca-nome">FinControl</span>
+      </div>
+      <h2 class="t" id="t10" style="left: 120px; width: 768px; text-align: center; top: 700px; font-size: 110px; z-index: 41"><span class="l">Comece agora,</span><br /><span class="l" data-forte="1">sem cadastro.</span></h2>
+      <div class="botao" id="botao" style="left: 154px; top: 1000px; width: 700px; height: 124px; font-size: 44px; z-index: 41; opacity: 0">fincontrol-gb.vercel.app</div>
+      <p class="sub" id="credito" style="left: 120px; width: 768px; text-align: center; top: 1262px; font-size: 22px; color: #14170f; z-index: 41; opacity: 0">Imagens da demonstração, com dados de exemplo.<br />Música: “Inspired”, Kevin MacLeod (incompetech.com), CC BY 4.0</p>
+      <div class="dedo" id="dedo2" style="z-index: 45; opacity: 0"></div>
+
+      <audio id="trilha" src="assets/audio/trilha-9x16.mp3" data-start="0" data-duration="29" data-track-index="10" data-volume="1"></audio>
+      <audio id="som-0" src="assets/audio/pop.mp3" data-start="0.5" data-duration="0.72" data-track-index="11" data-volume="0.4"></audio>
+      <audio id="som-1" src="assets/audio/pop.mp3" data-start="1" data-duration="0.72" data-track-index="12" data-volume="0.32"></audio>
+      <audio id="som-2" src="assets/audio/pop.mp3" data-start="1.5" data-duration="0.72" data-track-index="11" data-volume="0.4"></audio>
+      <audio id="som-3" src="assets/audio/whoosh-short.mp3" data-start="2.6" data-duration="0.57" data-track-index="11" data-volume="0.4"></audio>
+      <audio id="som-4" src="assets/audio/impact-bass-1.mp3" data-start="3.15" data-duration="2.12" data-track-index="12" data-volume="0.45"></audio>
+      <audio id="som-7" src="assets/audio/click-soft.mp3" data-start="8" data-duration="0.37" data-track-index="11" data-volume="0.7"></audio>
+      <audio id="som-8" src="assets/audio/key-press.mp3" data-start="8.75" data-duration="0.4" data-track-index="11" data-volume="0.4"></audio>
+      <audio id="som-9" src="assets/audio/key-press.mp3" data-start="8.9" data-duration="0.4" data-track-index="12" data-volume="0.4"></audio>
+      <audio id="som-10" src="assets/audio/key-press.mp3" data-start="9.05" data-duration="0.4" data-track-index="13" data-volume="0.4"></audio>
+      <audio id="som-11" src="assets/audio/key-press.mp3" data-start="9.2" data-duration="0.4" data-track-index="11" data-volume="0.4"></audio>
+      <audio id="som-12" src="assets/audio/key-press.mp3" data-start="9.6" data-duration="0.4" data-track-index="11" data-volume="0.4"></audio>
+      <audio id="som-13" src="assets/audio/key-press.mp3" data-start="9.75" data-duration="0.4" data-track-index="12" data-volume="0.4"></audio>
+      <audio id="som-14" src="assets/audio/key-press.mp3" data-start="9.9" data-duration="0.4" data-track-index="13" data-volume="0.4"></audio>
+      <audio id="som-15" src="assets/audio/click-soft.mp3" data-start="10.5" data-duration="0.37" data-track-index="11" data-volume="0.7"></audio>
+      <audio id="som-16" src="assets/audio/pop.mp3" data-start="11.1" data-duration="0.72" data-track-index="11" data-volume="0.35"></audio>
+      <audio id="som-17" src="assets/audio/whoosh-short.mp3" data-start="13" data-duration="0.57" data-track-index="11" data-volume="0.35"></audio>
+      <audio id="som-18" src="assets/audio/pop.mp3" data-start="15" data-duration="0.72" data-track-index="11" data-volume="0.35"></audio>
+      <audio id="som-19" src="assets/audio/whoosh-short.mp3" data-start="17.5" data-duration="0.57" data-track-index="11" data-volume="0.35"></audio>
+      <audio id="som-20" src="assets/audio/pop.mp3" data-start="18.2" data-duration="0.72" data-track-index="11" data-volume="0.32"></audio>
+      <audio id="som-21" src="assets/audio/pop.mp3" data-start="19.2" data-duration="0.72" data-track-index="11" data-volume="0.38"></audio>
+      <audio id="som-22" src="assets/audio/whoosh-short.mp3" data-start="21.5" data-duration="0.57" data-track-index="11" data-volume="0.35"></audio>
+      <audio id="som-23" src="assets/audio/pop.mp3" data-start="22.4" data-duration="0.72" data-track-index="11" data-volume="0.35"></audio>
+      <audio id="som-24" src="assets/audio/whoosh-short.mp3" data-start="25" data-duration="0.57" data-track-index="11" data-volume="0.35"></audio>
+      <audio id="som-25" src="assets/audio/impact-bass-1.mp3" data-start="25.3" data-duration="2.12" data-track-index="12" data-volume="0.4"></audio>
+      <audio id="som-26" src="assets/audio/click-soft.mp3" data-start="27" data-duration="0.37" data-track-index="11" data-volume="0.7"></audio>
+    </div>
+
+    <script src="comum.js"></script>
+    <script>
+      const { recorte, pagina, palavras, linha, $ } = window.Video;
+      palavras('.t');
+      const tela = $('#tela');
+      pagina(tela, 'pg-painel', 'painel', 'nav-painel');
+      pagina(tela, 'pg-form', 'lanc-0');
+      pagina(tela, 'pg-lanc', 'lancamentos', 'nav-lancamentos');
+      pagina(tela, 'pg-quit', 'quitacao', 'nav-mais');
+      pagina(tela, 'pg-plan', 'planejamento', 'nav-mais');
+      const dedo = document.createElement('div');
+      dedo.className = 'dedo'; dedo.id = 'dedo'; dedo.style.opacity = 0;
+      tela.append(dedo);
+      gsap.set(['#pg-form', '#pg-lanc', '#pg-quit', '#pg-plan'], { opacity: 0 });
+
+      const LINHA = (y) => [20, y, 350, 64];
+      const soltos = [['g0', 895, 130, 860, -3], ['g1', 715, 190, 1005, 2], ['g2', 1253, 130, 1300, -2]];
+      for (const [id, y] of soltos) recorte(id, 'lancamentos', LINHA(y), 1.95, { raio: 16 }).style.zIndex = 6;
+      recorte('lupa', ['lanc-0', 'lanc-1', 'lanc-2', 'lanc-3', 'lanc-4', 'lanc-5', 'lanc-6', 'lanc-7'], [8, 216, 374, 196], 2.05, { raio: 18 }).style.zIndex = 13;
+      recorte('novo', 'lancamentos', LINHA(829), 2.19, { raio: 16 }).style.zIndex = 14;
+      recorte('grafico', 'quitacao-grafico', [0, 0, 350, 282], 1.95, { largura: 350, dentro: '<div class="branco" id="cortina" style="left:96px;top:101px;width:536px;height:408px"></div>' }).style.zIndex = 13;
+      recorte('avalanche', 'quitacao-avalanche', [0, 0, 350, 158], 1.3, { largura: 350 }).style.zIndex = 14;
+      const barra = (id, s) => `<div style="position:absolute;left:${21 * s}px;top:${66 * s}px;width:${308 * s}px;height:${11 * s}px;overflow:hidden"><div class="branco" id="${id}-b" style="inset:0;background:#eef0e7"></div></div>`;
+      recorte('orc1', 'orc-alimentacao', [0, 0, 350, 158], 2.1, { largura: 350, dentro: barra('orc1', 2.1) }).style.zIndex = 14;
+      recorte('meta', 'meta-reserva', [0, 0, 350, 150], 1.8, { largura: 350, dentro: barra('meta', 1.8) }).style.zIndex = 13;
+
+      const v = linha();
+      const { tl } = v;
+      const F = (cy) => ({ x: 504 - 207, y: cy - 434, scale: 1.75 }); // 725 px de largura; a base sai do quadro
+
+      // 1. Gancho (0 a 3)
+      soltos.forEach(([id, , x, y, r], i) => v.chega(`#${id}`, 0.5 + i * 0.5, { x, y: y - 160, rotation: r * 3, scale: 1.1 }, { x, y, rotation: r, scale: 1 }, 0.5, 'back.out(1.3)'));
+      soltos.forEach(([id]) => { tl.to(`#${id}`, { x: 163, y: 740, rotation: 0, scale: 0.12, duration: 0.45, ease: 'power3.in' }, 2.5); tl.set(`#${id}`, { opacity: 0 }, 3.02); });
+      v.some('#t1', 2.6, 0.25);
+      tl.set('#limao', { opacity: 1 }, 2.82);
+      tl.fromTo('#limao', { clipPath: 'inset(780px 480px 1100px 480px round 50px)' }, { clipPath: 'inset(0px 0px 0px 0px round 0px)', duration: 0.45, ease: 'power3.inOut' }, 2.82);
+      // 2. Marca e painel (3 a 7,5)
+      v.chega('#marca', 3.15, { scale: 0.7 }, { scale: 1 }, 0.5, 'back.out(1.5)');
+      tl.fromTo('#marca-nome', { clipPath: 'inset(-20% 100% -20% 0%)' }, { clipPath: 'inset(-20% 0% -20% 0%)', duration: 0.45, ease: 'power3.inOut' }, 3.25);
+      v.some('#marca', 4.3, 0.18);
+      tl.set('#fone', { opacity: 1, ...F(1330) }, 4.4);
+      tl.to('#limao', { clipPath: 'inset(711px 270px 813px 198px round 49px)', duration: 0.6, ease: 'expo.inOut' }, 4.4);
+      tl.set('#limao', { opacity: 0 }, 5.02);
+      tl.set('#pg-painel .corpo', { y: -110 }, 0);
+      v.titulo('#t3', 4.75, 0.1);
+      // 3. Lançamento (7,5 a 13)
+      v.some('#t3', 7.2);
+      tl.to('#pg-painel .corpo', { y: 0, duration: 0.6, ease: 'power3.inOut' }, 7.2);
+      tl.to('#fone', { ...F(810), duration: 0.6, ease: 'power3.inOut' }, 7.2);
+      v.toque('#dedo', 8, 195, 797);
+      tl.set('#pg-form', { opacity: 1 }, 8.02);
+      tl.fromTo('#pg-form', { y: 844 }, { y: 0, duration: 0.4, ease: 'expo.out' }, 8.02);
+      tl.to('#fone', { ...F(1330), duration: 0.6, ease: 'power3.inOut' }, 8.1);
+      v.titulo('#t4', 8.45, 0.07);
+      v.chega('#lupa', 8.35, { x: 120, y: 740, scale: 0.9 }, { x: 120, y: 680, scale: 1 });
+      tl.set('#lupa img:not(.q0)', { opacity: 0 }, 0);
+      [8.75, 8.9, 9.05, 9.2, 9.6, 9.75, 9.9].forEach((t, i) => tl.set(`#lupa .q${i + 1}`, { opacity: 1 }, t));
+      tl.to('#lupa', { y: 560, opacity: 0, duration: 0.25, ease: 'power2.in' }, 10.5);
+      tl.set('#pg-lanc', { opacity: 1 }, 10.55);
+      tl.fromTo('#pg-lanc', { x: 390 }, { x: 0, duration: 0.4, ease: 'expo.out' }, 10.55);
+      tl.set('#pg-lanc .corpo', { y: -560 }, 0);
+      v.chega('#novo', 11.1, { x: 120, y: 1010, scale: 0.8 }, { x: 120, y: 800, scale: 1 }, 0.6, 'expo.inOut');
+      // 4. Dívidas (13 a 17,5)
+      for (const s of ['#t4', '#novo']) v.some(s, 12.75);
+      v.abre('#m-tangerina', 13, 504, 1330);
+      tl.set('#pg-quit', { opacity: 1 }, 13);
+      tl.fromTo('#pg-quit', { x: 390 }, { x: 0, duration: 0.4, ease: 'expo.out' }, 13);
+      tl.set('#pg-quit .corpo', { y: -640 }, 0);
+      v.titulo('#t6', 13.3, 0.08);
+      v.chega('#grafico', 13.6, { x: 120, y: 700 }, { x: 120, y: 600 });
+      tl.fromTo('#cortina', { scaleX: 1, transformOrigin: '100% 50%' }, { scaleX: 0, duration: 1.3, ease: 'power1.inOut' }, 13.9);
+      v.chega('#avalanche', 15, { x: 432, y: 730, scale: 0.85 }, { x: 432, y: 688, scale: 1 }, 0.55, 'back.out(1.3)');
+      // 5. Limites e metas (17,5 a 21,5)
+      for (const s of ['#t6', '#grafico', '#avalanche']) v.some(s, 17.25);
+      v.abre('#m-ceu', 17.5, 504, 1330);
+      tl.set('#pg-plan', { opacity: 1 }, 17.5);
+      tl.fromTo('#pg-plan', { x: 390 }, { x: 0, duration: 0.4, ease: 'expo.out' }, 17.5);
+      tl.set('#pg-plan .corpo', { y: -330 }, 0);
+      v.titulo('#t7', 17.8, 0.08);
+      v.chega('#meta', 18.2, { x: 120, y: 950, rotation: -5 }, { x: 130, y: 888, rotation: -1.5 });
+      tl.fromTo('#meta-b', { xPercent: 0 }, { xPercent: 35, duration: 0.7, ease: 'power2.out' }, 18.3);
+      v.chega('#orc1', 19.2, { x: 140, y: 660, rotation: 5 }, { x: 140, y: 562, rotation: 1 });
+      tl.fromTo('#orc1-b', { xPercent: 0 }, { xPercent: 91, duration: 0.9, ease: 'power2.inOut' }, 19.3);
+      // 6. Preços (21,5 a 25)
+      for (const s of ['#t7', '#meta', '#orc1']) v.some(s, 21.2);
+      tl.to('#fone', { y: 2500, duration: 0.4, ease: 'power3.in' }, 21.2);
+      v.abre('#m-claro', 21.4, 504, 1920, 0.6);
+      v.titulo('#t9', 21.7, 0.08);
+      v.chega('#p-ess', 21.8, { y: 400 }, { y: 0 }, 0.6);
+      v.chega('#p-pro', 21.95, { y: 400 }, { y: 0 }, 0.6);
+      v.chega('#selo', 22.4, { scale: 0.4, rotation: 10 }, { scale: 1, rotation: 4 }, 0.45, 'back.out(1.8)');
+      tl.fromTo('#miudo', { opacity: 0 }, { opacity: 1, duration: 0.3, ease: 'none' }, 22.6);
+      // 7. Final (25 a 29)
+      tl.set('#limao', { opacity: 1 }, 24.9);
+      tl.fromTo('#limao', { clipPath: 'inset(852px 192px 785px 120px round 36px)' }, { clipPath: 'inset(0px 0px 0px 0px round 0px)', duration: 0.5, ease: 'power3.inOut', immediateRender: false }, 24.9);
+      tl.set('#marca', { filter: 'blur(0px)', y: -270 }, 25.2);
+      tl.fromTo('#marca', { opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1, duration: 0.45, ease: 'back.out(1.4)', immediateRender: false }, 25.3);
+      tl.set(['#t9', '#p-ess', '#p-pro', '#selo', '#miudo'], { opacity: 0 }, 25.45);
+      v.titulo('#t10', 25.6, 0.1);
+      v.chega('#botao', 26, { y: 60, scale: 0.9 }, { y: 0, scale: 1 }, 0.5);
+      tl.fromTo('#credito', { opacity: 0 }, { opacity: 0.8, duration: 0.3, ease: 'none' }, 26.2);
+      v.toque('#dedo2', 27, 780, 1080);
+      tl.to('#botao', { scale: 0.96, duration: 0.08, ease: 'power2.in' }, 26.94);
+      tl.to('#botao', { scale: 1, duration: 0.3, ease: 'back.out(2)' }, 27.02);
+
+      v.legendas([
+        { inicio: 0.4, duracao: 2.1, legendas: ['O salário já sumiu?'] },
+        { inicio: 5, duracao: 2, legendas: ['Tudo num lugar só'] },
+        { inicio: 8.5, duracao: 3.6, legendas: ['Digite o valor e salve', 'Já entra na conta certa'] },
+        { inicio: 13.7, duracao: 3, legendas: ['Veja quando a dívida acaba'] },
+        { inicio: 18.1, duracao: 3, legendas: ['O app avisa perto do limite'] },
+        { inicio: 22.2, duracao: 2, legendas: ['7 dias grátis do Pro'] },
+      ], { top: 1166, fonte: 44, recuo: '12px 30px', fim: 28.8 });
+      for (const el of document.querySelectorAll('.legenda')) Object.assign(el.style, { left: '120px', width: '768px' });
+      tl.set({}, {}, 29);
+      window.__timelines = window.__timelines || {};
+      window.__timelines['main'] = tl;
+    </script>
+  </body>
+</html>
