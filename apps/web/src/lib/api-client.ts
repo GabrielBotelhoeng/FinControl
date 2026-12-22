@@ -34,7 +34,7 @@ type Options = {
   baseUrl: string;
   getToken: () => Promise<string | null>;
   /** 401 com o token da sessão atual. O de um pedido antigo (outra conta, token já renovado) não conta. */
-  onUnauthorized: () => void;
+  onUnauthorized: (refusedToken: string | null) => void;
   /** 402 (sub-projeto 24): a assinatura mudou; quem usa o cliente busca o estado de novo. */
   onPaymentRequired?: () => void;
   fetchFn?: typeof fetch;
@@ -93,7 +93,7 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, onPaymentRe
       throw new ApiError(0, 'Sem conexão', NETWORK_MESSAGE);
     }
 
-    if (res.status === 401 && (await isCurrent(token))) onUnauthorized();
+    if (res.status === 401 && (await isCurrent(token))) onUnauthorized(token);
     if (res.status === 402) onPaymentRequired?.();
     if (!res.ok) throw await toApiError(res);
     return res;

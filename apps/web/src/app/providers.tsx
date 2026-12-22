@@ -18,11 +18,9 @@ function ApiFromAuth({ baseUrl, queryClient, children }: { baseUrl: string; quer
       createApiClient({
         baseUrl,
         getToken,
-        // Sessão expirada: sai uma vez e deixa o RequireAuth levar para /entrar.
-        onUnauthorized: () => {
-          queryClient.clear();
-          void signOut();
-        },
+        // Sessão expirada: sai e deixa o RequireAuth levar para /entrar. O cache é limpo pelo ClearCacheOnUserChange, só se a
+        // saída acontecer: limpar aqui esvaziaria as telas de uma sessão que continuou.
+        onUnauthorized: (refusedToken) => void signOut(refusedToken),
         // Sub-projeto 24: venceu o teste ou o plano com a aba aberta; o AppShell redesenha com o estado novo.
         onPaymentRequired: () => void queryClient.invalidateQueries({ queryKey: ['subscription'] }),
       }),

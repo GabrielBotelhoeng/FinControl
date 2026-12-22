@@ -63,6 +63,7 @@ describe('createApiClient', () => {
     const { api, onUnauthorized } = setup(jsonResponse(401, { title: 'Não autenticado', status: 401, detail: 'Faça login.' }, 'application/problem+json'));
     await expect(api.get('/me')).rejects.toMatchObject({ status: 401 });
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(onUnauthorized).toHaveBeenCalledWith('tok');
   });
 
   it.each([
