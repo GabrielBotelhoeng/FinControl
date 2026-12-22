@@ -71,10 +71,22 @@ Commit: só `apps/video` (sem MP3, MP4 e HTML gerado), mensagem em português, s
 - `tempos.json` e `sons.json` agora só têm o reel A com esta voz. Ganchos b e c: gerar no AI Studio só a frase do gancho (gb1+gb2, gc1+gc2), mesma voz e estilo, e repetir voz_nativa, cenas, gerar, render e mixar.
 - Falta: aval do usuário sobre a voz (sotaque não é mensurável).
 
+## Em andamento: ganchos B e C com o acabamento do A (pedido de 2026-12-22)
+
+- **Decisão do usuário:** reel A v3 aprovado; a trilha final é a THUNDER (`ressaca-a-v3-thunder.mp4`). Mixar B e C com `--trilha-mixkit`.
+- **Pedido:** em B e C, clipes por IA onde fizer sentido, efeitos presos às palavras, plano herói, −14 LUFS com a voz 14 dB acima. Entregar um por vez,
+  com final e prévia abaixo de 25 MB, e mandar os caminhos com `maestri ask "Orquestrador"`. Sem push; depois dos dois, o DevOps faz o PR só do código.
+- **Voz:** as falas do corpo já existem em `assets/audio/reels/takes/gemini-aoede/`; faltam só as do gancho B e do C, no AI Studio (voz Aoede, mesmo estilo
+  do README). Depois: `voz_nativa.py`, `pausa.py <reel> Restaurante, 1.6`, `gerar.mjs`, `cenas.py`, `quadros.mjs` do loop, render, `mixar.py`, prévia com `-c:a copy`.
+- **Cuidados:** o corpo de `planos.json` é o mesmo nos três ganchos, então clipes por IA, plano herói e contador já valem para B e C. `efeitos/roteiro.json` só tem
+  `ressaca-a`: copiar as entradas do corpo e criar as do gancho. Conferir os quadros no MP4 renderizado, não só no `quadros.mjs`.
+- **Pastas de trabalho:** python com opencv em `C:/Users/botel/AppData/Local/Temp/claude/s/956548005700/scratchpad/voz/Scripts/python`; renders mudos no scratchpad da sessão.
+- **Colab:** aba 174832122, com Z-Image e Wan em `/content` se o ambiente ainda estiver vivo (cerca de 22 min por clipe em 720x1280).
+
 ## Reel A v3 entregue (2026-12-22)
 
 - `docs/equipe/video/v2/ressaca-a-v3.mp4` (28,07 s, 1080x1920) e `ressaca-a-v3-previa.mp4` (6 MB): três clipes por IA, efeitos, plano herói e trilha própria a 139 BPM.
-- `ressaca-a-v3-thunder*.mp4`: o mesmo vídeo com a trilha "Thunder", já aprovada antes. Falta o usuário escolher a trilha.
+- `ressaca-a-v3-thunder*.mp4`: o mesmo vídeo com a trilha "Thunder", já aprovada antes. O usuário escolheu esta como final.
 - Os 4 itens do CodeRabbit estão corrigidos. Prévia: copiar o áudio (`-c:a copy`); recomprimir estourou o pico.
 - Clipes de IA em `docs/equipe/video/v2/fontes/ia-*.mp4`, fora do git: sem eles o reel A não monta.
 - Post: a legenda precisa do crédito "Emojis animados: Google Noto Emoji, CC BY 4.0".
