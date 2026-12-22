@@ -1,5 +1,6 @@
 import type { AccountDTO, AccountType } from '@fincontrol/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ApiClient } from '../../lib/api-client';
 import { useApi } from '../../lib/api-context';
 
 export const ACCOUNT_TYPES: { value: AccountType; label: string }[] = [
@@ -12,12 +13,13 @@ export const ACCOUNT_TYPES: { value: AccountType; label: string }[] = [
 
 export const accountTypeLabel = (t: AccountType) => ACCOUNT_TYPES.find((x) => x.value === t)?.label ?? t;
 
+export const accountsQuery = (api: ApiClient, includeArchived: boolean) => ({
+  queryKey: ['accounts', { includeArchived }],
+  queryFn: () => api.get<AccountDTO[]>('/accounts', { includeArchived }),
+});
+
 export function useAccounts(includeArchived = false) {
-  const api = useApi();
-  return useQuery({
-    queryKey: ['accounts', { includeArchived }],
-    queryFn: () => api.get<AccountDTO[]>('/accounts', { includeArchived }),
-  });
+  return useQuery(accountsQuery(useApi(), includeArchived));
 }
 
 // 'cards': faturas (Tarefa 11) — limite, totais e lançamentos de uma fatura também dependem de saldo/lançamentos.

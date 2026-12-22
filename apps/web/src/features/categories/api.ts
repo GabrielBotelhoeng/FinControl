@@ -1,11 +1,13 @@
 import type { CategoryDTO, CategoryType } from '@fincontrol/shared';
 import { useQuery } from '@tanstack/react-query';
+import type { ApiClient } from '../../lib/api-client';
 import { useApi } from '../../lib/api-context';
 import { useFinanceMutation } from '../accounts/api';
 
+export const categoriesQuery = (api: ApiClient) => ({ queryKey: ['categories'], queryFn: () => api.get<CategoryDTO[]>('/categories'), staleTime: 5 * 60_000 });
+
 export function useCategories() {
-  const api = useApi();
-  return useQuery({ queryKey: ['categories'], queryFn: () => api.get<CategoryDTO[]>('/categories'), staleTime: 5 * 60_000 });
+  return useQuery(categoriesQuery(useApi()));
 }
 
 export type CategoryInput = { name: string; type: CategoryType; icon: string; color: string };

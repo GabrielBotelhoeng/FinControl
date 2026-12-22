@@ -7,8 +7,7 @@ import { Button } from '../../components/ui/button';
 import { Panel } from '../../components/ui/panel';
 import { useApi } from '../../lib/api-context';
 import { useAuth } from '../auth/auth-context';
-
-const STORAGE_KEY = 'fincontrol:primeiros-passos-ocultos';
+import { onboardingHiddenKey, onboardingQuery, readHidden } from './onboarding-query';
 
 type Step = { key: keyof OnboardingDTO; title: string; detail: string; actions: { to: string; label: string }[] };
 
@@ -32,15 +31,6 @@ const STEPS: Step[] = [
   },
 ];
 
-// G3: ocultar é só uma conveniência deste navegador; sem armazenamento, o quadro volta na próxima visita.
-function readHidden(key: string): boolean {
-  try {
-    return localStorage.getItem(key) === '1';
-  } catch {
-    return false;
-  }
-}
-
 function writeHidden(key: string) {
   try {
     localStorage.setItem(key, '1');
@@ -53,11 +43,11 @@ function writeHidden(key: string) {
 export function OnboardingCard() {
   const api = useApi();
   const { user } = useAuth();
-  const storageKey = `${STORAGE_KEY}:${user?.id ?? 'sem-sessao'}`;
+  const storageKey = onboardingHiddenKey(user?.id);
   const [hiddenNow, setHiddenNow] = useState(false);
   const hidden = hiddenNow || (user !== null && readHidden(storageKey));
   const enabled = user !== null && !user.isAnonymous && !hidden;
-  const onboarding = useQuery({ queryKey: ['onboarding'], queryFn: () => api.get<OnboardingDTO>('/onboarding'), enabled });
+  const onboarding = useQuery({ ...onboardingQuery(api), enabled });
 
   // G6: sem os passos (carregando ou com erro, mesmo com dados anteriores guardados), o painel segue sem o quadro.
   if (!enabled || !onboarding.data || onboarding.isError) return null;

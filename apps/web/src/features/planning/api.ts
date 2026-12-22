@@ -2,17 +2,20 @@ import type {
   BudgetMonthDTO, ContributionInput, CreateGoalInput, ForecastMonthDTO, GoalContributionDTO, GoalDetailDTO, GoalDTO, UpdateGoalInput, YearMonth,
 } from '@fincontrol/shared';
 import { useQuery } from '@tanstack/react-query';
+import type { ApiClient } from '../../lib/api-client';
 import { useApi } from '../../lib/api-context';
 import { useFinanceMutation } from '../accounts/api';
 
+export const budgetMonthQuery = (api: ApiClient, month: YearMonth) => ({ queryKey: ['budgets', month], queryFn: () => api.get<BudgetMonthDTO>('/budgets', { month }) });
+
 export function useBudgetMonth(month: YearMonth) {
-  const api = useApi();
-  return useQuery({ queryKey: ['budgets', month], queryFn: () => api.get<BudgetMonthDTO>('/budgets', { month }) });
+  return useQuery(budgetMonthQuery(useApi(), month));
 }
 
+export const forecastQuery = (api: ApiClient) => ({ queryKey: ['planning', 'forecast'], queryFn: () => api.get<ForecastMonthDTO[]>('/planning/forecast', { months: 3 }) });
+
 export function useForecast() {
-  const api = useApi();
-  return useQuery({ queryKey: ['planning', 'forecast'], queryFn: () => api.get<ForecastMonthDTO[]>('/planning/forecast', { months: 3 }) });
+  return useQuery(forecastQuery(useApi()));
 }
 
 export function useSetBudget() {
@@ -25,9 +28,10 @@ export function useRemoveBudget() {
   return useFinanceMutation((categoryId: string) => api.del(`/budgets/${categoryId}`));
 }
 
+export const goalsQuery = (api: ApiClient) => ({ queryKey: ['goals'], queryFn: () => api.get<GoalDTO[]>('/goals') });
+
 export function useGoals() {
-  const api = useApi();
-  return useQuery({ queryKey: ['goals'], queryFn: () => api.get<GoalDTO[]>('/goals') });
+  return useQuery(goalsQuery(useApi()));
 }
 
 export function useGoal(id: string) {

@@ -1,15 +1,8 @@
-import type { RepeatedSpending } from '@fincontrol/shared';
-import { useQuery } from '@tanstack/react-query';
 import { Repeat } from 'lucide-react';
 import { Panel } from '../../components/ui/panel';
 import { ErrorState } from '../../components/ui/states';
-import { useApi } from '../../lib/api-context';
 import { formatBRL, formatDate } from '../../lib/format';
-
-export function useRepeated() {
-  const api = useApi();
-  return useQuery({ queryKey: ['repeated'], queryFn: () => api.get<RepeatedSpending[]>('/repeated') });
-}
+import { useRepeated } from './api';
 
 /** Gastos que se repetem (sub-projeto 10, S4): o que sai todo mês, com o custo do ano, para a pessoa revisar. */
 export function RepeatedSpendingPanel() {

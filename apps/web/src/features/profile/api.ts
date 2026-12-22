@@ -1,11 +1,13 @@
 import type { NotificationPrefs, ProfileDTO, UpdateProfileInput } from '@fincontrol/shared';
 import { toast } from 'sonner';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ApiClient } from '../../lib/api-client';
 import { useApi } from '../../lib/api-context';
 
+export const profileQuery = (api: ApiClient) => ({ queryKey: ['me'], queryFn: () => api.get<ProfileDTO>('/me') });
+
 export function useProfile() {
-  const api = useApi();
-  return useQuery({ queryKey: ['me'], queryFn: () => api.get<ProfileDTO>('/me') });
+  return useQuery(profileQuery(useApi()));
 }
 
 export function useUpdateProfile() {

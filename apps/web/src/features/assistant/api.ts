@@ -1,13 +1,15 @@
 import { ASSISTANT_MAX_CHARS, ASSISTANT_MAX_MESSAGES, type AssistantConfigDTO, type AssistantMessage, type AssistantReplyDTO } from '@fincontrol/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ApiError } from '../../lib/api-client';
+import { ApiError, type ApiClient } from '../../lib/api-client';
 import { useApi } from '../../lib/api-context';
 import { useSubscription } from '../subscription/api';
 
 export { validConversation } from './storage';
 
 const KEY = ['assistant', 'config'];
+
+export const assistantConfigQuery = (api: ApiClient) => ({ queryKey: KEY, queryFn: () => api.get<AssistantConfigDTO>('/assistant/config') });
 
 /**
  * O assistente é do Pro (sub-projeto 24, E-004): a configuração só é buscada depois de saber o plano, e nunca no
@@ -20,11 +22,7 @@ export function useAssistantConfig() {
   const subscription = useSubscription();
   const plan = subscription.data?.plan;
   const allowed = !subscription.isPending && plan !== 'essential' && plan !== 'blocked';
-  const query = useQuery({
-    queryKey: KEY,
-    queryFn: () => api.get<AssistantConfigDTO>('/assistant/config'),
-    enabled: allowed,
-  });
+  const query = useQuery({ ...assistantConfigQuery(api), enabled: allowed });
   return allowed ? query : { ...query, data: undefined };
 }
 

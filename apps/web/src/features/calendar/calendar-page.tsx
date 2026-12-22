@@ -1,7 +1,6 @@
 import {
-  addMonthsToYm, daysInMonth, monthOf, todayInSaoPaulo, type CalendarDTO, type CalendarItemDTO, type YearMonth,
+  daysInMonth, monthOf, todayInSaoPaulo, type CalendarItemDTO, type YearMonth,
 } from '@fincontrol/shared';
-import { useQuery } from '@tanstack/react-query';
 import { CalendarDays, CheckCircle2, CircleAlert, CreditCard } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -11,17 +10,12 @@ import { MonthPicker } from '../../components/ui/month-picker';
 import { PageHeader } from '../../components/ui/page-header';
 import { Panel } from '../../components/ui/panel';
 import { ErrorState, ListSkeleton } from '../../components/ui/states';
-import { useApi } from '../../lib/api-context';
 import { cn } from '../../lib/cn';
 import { formatBRL, formatDate } from '../../lib/format';
 import { usePayToggle } from '../transactions/api';
+import { calendarMonth, lastCalendarMonth, useCalendar } from './api';
 
 const WEEKDAYS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
-
-export function useCalendar(month: YearMonth) {
-  const api = useApi();
-  return useQuery({ queryKey: ['calendar', month], queryFn: () => api.get<CalendarDTO>('/calendar', { month }) });
-}
 
 /** Situação do dia para o ponto colorido (K4): vencida > a pagar > a receber > tudo em dia. */
 function dayTone(items: CalendarItemDTO[]): 'overdue' | 'pending' | 'receive' | 'done' | null {
@@ -95,16 +89,14 @@ function ItemRow({ item }: { item: CalendarItemDTO }) {
 
 /** `?mes=AAAA-MM` abre no mês do painel; uma mudança na URL recria a tela com o mês novo (CodeRabbit). */
 export default function CalendarPage() {
-  const asked = useSearchParams()[0].get('mes');
-  return <Calendar key={asked ?? ''} asked={asked} />;
+  const [params] = useSearchParams();
+  return <Calendar key={params.get('mes') ?? ''} initial={calendarMonth(params, todayInSaoPaulo())} />;
 }
 
-function Calendar({ asked }: { asked: string | null }) {
+function Calendar({ initial }: { initial: YearMonth }) {
   const today = todayInSaoPaulo();
-  // O mesmo limite da API (CALENDAR_MAX_MONTHS_AHEAD): as recorrências só existem até hoje + 366 dias.
-  const max = addMonthsToYm(monthOf(today), 11);
-  const valid = asked && /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) && asked <= max ? asked : null;
-  const [month, setMonth] = useState<YearMonth>(valid ?? monthOf(today));
+  const max = lastCalendarMonth(today);
+  const [month, setMonth] = useState<YearMonth>(initial);
   const [picked, setPicked] = useState<string | null>(null);
   const calendar = useCalendar(month);
   const data = calendar.data;

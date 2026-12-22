@@ -10,6 +10,7 @@ import { Panel } from '../../components/ui/panel';
 import { Segmented } from '../../components/ui/segmented';
 import { EmptyState, ErrorState, ListSkeleton } from '../../components/ui/states';
 import { cn } from '../../lib/cn';
+import { monthParam } from '../../lib/month-param';
 import { useAccounts } from '../accounts/api';
 import { useCategories } from '../categories/api';
 import { categoryOf } from '../categories/tree';
@@ -25,8 +26,7 @@ export default function TransactionsPage() {
   const today = todayInSaoPaulo();
   // `?mes=AAAA-MM` abre no mês pedido (o "Pagar" das notificações leva ao mês do vencimento).
   const [params, setParams] = useSearchParams();
-  const requested = params.get('mes');
-  const [month, setMonth] = useState<YearMonth>(requested && /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) ? requested : monthOf(today));
+  const [month, setMonth] = useState<YearMonth>(monthParam(params, monthOf(today)));
   const [type, setType] = useState<TypeFilter>('all');
   const [status, setStatus] = useState<'' | 'pending' | 'paid'>('');
   const [accountId, setAccountId] = useState('');

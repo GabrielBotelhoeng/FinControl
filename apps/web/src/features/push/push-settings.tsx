@@ -1,10 +1,11 @@
-import type { PushConfigDTO, PushTestDTO } from '@fincontrol/shared';
+import type { PushTestDTO } from '@fincontrol/shared';
 import { useQuery } from '@tanstack/react-query';
 import { BellRing, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { useApi } from '../../lib/api-context';
+import { pushConfigQuery } from './api';
 import { browserPushClient, type PushClient } from './push-client';
 
 type State = 'loading' | 'off' | 'on';
@@ -15,7 +16,7 @@ type State = 'loading' | 'off' | 'on';
  */
 export function PushSettings({ isDemo, client = browserPushClient }: { isDemo: boolean; client?: PushClient }) {
   const api = useApi();
-  const config = useQuery({ queryKey: ['push', 'config'], queryFn: () => api.get<PushConfigDTO>('/push/config'), staleTime: Infinity });
+  const config = useQuery(pushConfigQuery(api));
   const support = client.support();
   const [state, setState] = useState<State>('loading');
   const [busy, setBusy] = useState(false);
