@@ -4,6 +4,7 @@
   "trilha": "318",
   "ganchos": {
    "a": {
+    "bpm": 139,
     "pov": [
      "POV: segunda, 7h",
      "da manhã"
@@ -123,7 +124,8 @@
     "tela": "app-relatorios",
     "ss": 5.4,
     "tom": "limao",
-    "virada": true
+    "virada": true,
+    "mais": 0.1
    },
    {
     "de": "virada",

@@ -18,12 +18,22 @@ const U = 1.9; // px do vídeo por px do app na tela do celular
 // Ângulos de câmera do celular 3D: [x, y, rotX, rotY, rotZ, escala].
 const ANG = [[0, 0, 10, -26, 5, 1], [70, 40, 8, 24, -5, 1.04], [-60, 10, 14, -18, 3, 1.1], [30, 60, 6, 21, -3, 1.02]];
 
+// Pontos da trilha própria (reels/trilha.mjs).
+const marcos = (ps, ini) => {
+  const h = ps.findIndex((p) => p.tipo === 'heroi');
+  const l = ps.findIndex((p) => p.de === 'lazer');
+  return { heroi: ini[h], volta: ini[h + 1], alerta: ini[l], fimAlerta: ini[ps.findIndex((p) => p.de === 'sobrou')], fim: ini.at(-1) };
+};
+
 const sons = {};
 for (const [nome, t] of Object.entries(T)) {
   const [reel, g] = nome.split(/-(?=[^-]+$)/);
   const G = P[reel].ganchos[g];
   const ps = [...G.planos, ...P[reel].corpo];
-  const ini = ps.map((p, i) => (i ? q(t.falas[p.de] + (p.mais ?? 0) - 0.066) : 0));
+  // Com `bpm` (trilha própria), o corte a até 55 ms de uma meia batida cai exatamente nela.
+  const meia = G.bpm ? 30 / G.bpm : 0;
+  const naBatida = (x) => { const g = Math.round(x / meia) * meia; return meia && Math.abs(g - x) <= 0.055 ? g : x; };
+  const ini = ps.map((p, i) => (i ? q(naBatida(t.falas[p.de] + (p.mais ?? 0) - 0.066)) : 0));
   const fim = q(t.fala + 0.75);
   const html = [];
   const js = [];
@@ -165,7 +175,7 @@ tl.set({}, {}, ${n3(fim)});
 window.__timelines = window.__timelines || {}; window.__timelines.main = tl;
 </script></body></html>
 `);
-  sons[nome] = { duracao: n3(fim), virada: ini[ps.findIndex((p) => p.virada)], trilha: P[reel].trilha, sons: som.map(([s, a]) => [s, n3(a)]).sort((x, y) => x[1] - y[1]) };
+  sons[nome] = { duracao: n3(fim), virada: ini[ps.findIndex((p) => p.virada)], trilha: P[reel].trilha, ...(G.bpm && { bpm: G.bpm, marcos: marcos(ps, ini) }), sons: som.map(([s, a]) => [s, n3(a)]).sort((x, y) => x[1] - y[1]) };
   console.log(nome, `${fim.toFixed(2)}s`, `${ps.length} planos`, `corte médio ${(fim / ps.length).toFixed(2)}s`);
 }
 writeFileSync(new URL('sons.json', import.meta.url), `${JSON.stringify(sons, null, 1)}\n`);

@@ -15,6 +15,7 @@ neste computador e sem custo; só a voz do Gemini (Google AI Studio) e os clipes
 | `efeitos/` | Biblioteca de efeitos: `efeitos.mjs` (código), `efeitos.css` e `roteiro.json` (qual efeito entra em qual palavra) |
 | `heroi.html` | Plano herói 3D (Three.js), renderizado à parte em `assets/clipes/heroi.mp4` |
 | `pausa.py` | Abre silêncio entre duas palavras da narração pronta e desloca `tempos.json` |
+| `trilha.mjs` | Trilha própria, sintetizada no BPM do reel, com golpes nos cortes de `sons.json` |
 | `quadros.mjs` | Folha de quadros sem renderizar |
 | `mixar.py` | Voz a −14 LUFS, trilha 14 dB abaixo com ducking de 10 a 12 dB, efeitos nos cortes, final −14 LUFS e −1 dBTP; `--so-legendas` faz também a versão sem voz |
 
@@ -26,10 +27,10 @@ python reels/voz.py     # ou, com a voz do Gemini: python reels/voz_nativa.py re
 python reels/pausa.py ressaca-a Restaurante, 1.6     # respiro do plano herói; uma vez só depois de voz_nativa.py
 python reels/cenas.py <pasta com os clipes: número do Mixkit ou ia-cama, ia-bar, ia-carteira>
 cp reels/heroi.html ressaca-heroi.html && HYPERFRAMES_NO_TELEMETRY=1 npx hyperframes@0.10.62 render -c ressaca-heroi.html --quality delivery --fps 30 -o assets/clipes/heroi.mp4
-node reels/gerar.mjs
+node reels/gerar.mjs && node reels/trilha.mjs ressaca-a
 node reels/quadros.mjs ressaca-a.html assets/clipes/loop-ressaca-a.jpg 0 1     # 1o quadro, usado no loop (idem b e c)
 HYPERFRAMES_NO_TELEMETRY=1 npx hyperframes@0.10.62 render -c ressaca-a.html --fps 30 -o <mudos>/ressaca-a.mp4
-python reels/mixar.py <mudos> [sufixo] [--so-legendas]
+python reels/mixar.py <mudos> [sufixo] [--so-legendas] [--trilha-mixkit]     # a última usa a "Thunder" no lugar da trilha própria
 ```
 
 ## Voz do Gemini (reel A, 2026-12-22)
@@ -76,6 +77,13 @@ fundo quase preto; só tiras de luz verde-limão no ambiente (o recorte vem do r
 foco no alvo (`BokehPass`); varredura de luz no vidro; moedas e poeira devagar; bloom baixo; logo grande ao fundo em tom sobre tom; grão do próprio reel.
 A tela é a captura real da demo. A fala e a música respiram 1,6 s nesse plano. O navegador baixa o Three.js do jsDelivr no render.
 
+## Trilha própria e corte na batida (reel A)
+
+139 BPM, escolhido por busca: é o andamento em que as falas aprovadas mais coincidem com a grade de meia batida. Em `planos.json`, `bpm` liga o encaixe:
+corte a até 55 ms de uma meia batida vai para ela. A música tem quatro partes: ressaca (menor, com relógio), virada e plano herói (abre e respira),
+app (groove, que para no "Estourou") e chamada. O sintetizador é o da skill `motion-reel`, instalada em `~/.claude/skills`; ele não está neste repositório
+porque não traz licença. A semente é fixa: a mesma entrada gera sempre a mesma trilha.
+
 ## Clipes por IA (gancho A)
 
 Imagem-chave no Z-Image Turbo (720x1280, 9 passos, guidance 0, semente 1) e animação no Wan 2.2 I2V 14B Q4_K_M com LoRA Lightx2v (6 passos, 16 quadros/s,
@@ -95,7 +103,8 @@ Final de todos os prompts de imagem: "Candid documentary photograph, vertical fr
 | Item | Origem | Licença |
 |---|---|---|
 | Clipes 51602 (monitor), 24839, 8703, 48510, 42133, 8711, 28883, 41638 | `https://assets.mixkit.co/videos/<n>/<n>-1080.mp4` (24839 e 48510 só em 720) | [Mixkit Stock Video Free](https://mixkit.co/license/#videoFree): comercial e anúncios, sem crédito obrigatório |
-| Trilha "Thunder" (318) | `https://assets.mixkit.co/music/318/318.mp3` | [Mixkit Stock Music Free](https://mixkit.co/license/#musicFree): redes sociais e anúncios on-line; não vale para TV e rádio |
+| Trilha do reel A | `trilha.mjs`, sintetizada por código, sem samples | Própria |
+| Trilha "Thunder" (318), ganchos B e C e versão alternativa do A | `https://assets.mixkit.co/music/318/318.mp3` | [Mixkit Stock Music Free](https://mixkit.co/license/#musicFree): redes sociais e anúncios on-line; não vale para TV e rádio |
 | Efeitos 166, 1491, 1490, 2299, 1143, 1492, 2358, 2364, 1489, 2356, 948, 1993, 1003, 2354, 1992, 2868, 2376, 1939 | `https://assets.mixkit.co/active_storage/sfx/<n>/<n>-preview.mp3` | [Mixkit Sound Effects Free](https://mixkit.co/license/#sfxFree): comercial; não redistribuir avulso |
 | Voz (reel A atual) | Gemini TTS, voz Aoede (seção acima) | Gemini API Additional Terms |
 | Voz (versões anteriores) | [Chatterbox Multilingual pt-br](https://huggingface.co/ResembleAI/Chatterbox-Multilingual-pt-br), local; marca d'água Perth inaudível | MIT |

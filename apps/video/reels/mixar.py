@@ -93,9 +93,14 @@ def reel(nome, d, mudos, sufixo, so_legendas):
     ativo = np.zeros(n, bool)
     ativo[:len(e) * h] = np.repeat(e, h)
 
-    m = ler(SONS / f"m{d['trilha']}.mp3")
-    ini = int((drop(m) - d['virada']) * SR)
-    m = np.pad(m, ((max(0, -ini), n), (0, 0)))[max(0, ini):][:n]
+    if d.get('bpm') and '--trilha-mixkit' not in sys.argv:
+        # Trilha própria (reels/trilha.mjs): já nasce com os golpes nos cortes, sem alinhar.
+        m = ler(SONS / f'trilha-{nome}.wav')
+        m = np.pad(m, ((0, n), (0, 0)))[:n]
+    else:
+        m = ler(SONS / f"m{d['trilha']}.mp3")
+        ini = int((drop(m) - d['virada']) * SR)
+        m = np.pad(m, ((max(0, -ini), n), (0, 0)))[max(0, ini):][:n]
     v0 = int(d['virada'] * SR)
     # O drop abre 2 dB acima da introdução.
     m[:v0] *= db(-22 - rms(m[:v0]))
@@ -148,7 +153,7 @@ def reel(nome, d, mudos, sufixo, so_legendas):
 
 
 if __name__ == '__main__':
-    args = [a for a in sys.argv[1:] if a != '--so-legendas']
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
     for nome, d in json.loads((AQUI / 'sons.json').read_text('utf8')).items():
         if Path(args[0], f'{nome}.mp4').exists():
             print(nome, json.dumps(reel(nome, d, args[0], args[1] if len(args) > 1 else '', '--so-legendas' in sys.argv), ensure_ascii=False, indent=1))
