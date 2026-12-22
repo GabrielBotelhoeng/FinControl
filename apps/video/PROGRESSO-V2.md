@@ -73,15 +73,34 @@ Commit: só `apps/video` (sem MP3, MP4 e HTML gerado), mensagem em português, s
 
 ## Em andamento: ganchos B e C com o acabamento do A (pedido de 2026-12-22)
 
-- **Decisão do usuário:** reel A v3 aprovado; a trilha final é a THUNDER (`ressaca-a-v3-thunder.mp4`). Mixar B e C com `--trilha-mixkit`.
-- **Pedido:** em B e C, clipes por IA onde fizer sentido, efeitos presos às palavras, plano herói, −14 LUFS com a voz 14 dB acima. Entregar um por vez,
-  com final e prévia abaixo de 25 MB, e mandar os caminhos com `maestri ask "Orquestrador"`. Sem push; depois dos dois, o DevOps faz o PR só do código.
-- **Voz:** as falas do corpo já existem em `assets/audio/reels/takes/gemini-aoede/`; faltam só as do gancho B e do C, no AI Studio (voz Aoede, mesmo estilo
-  do README). Depois: `voz_nativa.py`, `pausa.py <reel> Restaurante, 1.6`, `gerar.mjs`, `cenas.py`, `quadros.mjs` do loop, render, `mixar.py`, prévia com `-c:a copy`.
-- **Cuidados:** o corpo de `planos.json` é o mesmo nos três ganchos, então clipes por IA, plano herói e contador já valem para B e C. `efeitos/roteiro.json` só tem
-  `ressaca-a`: copiar as entradas do corpo e criar as do gancho. Conferir os quadros no MP4 renderizado, não só no `quadros.mjs`.
-- **Pastas de trabalho:** python com opencv em `C:/Users/botel/AppData/Local/Temp/claude/s/956548005700/scratchpad/voz/Scripts/python`; renders mudos no scratchpad da sessão.
-- **Colab:** aba 174832122, com Z-Image e Wan em `/content` se o ambiente ainda estiver vivo (cerca de 22 min por clipe em 720x1280).
+**Decidido:** reel A v3 aprovado pelo usuário com a trilha THUNDER; o final é `docs/equipe/video/v2/ressaca-a-v3-thunder.mp4`.
+**Pedido:** B e C com o mesmo acabamento (clipes por IA onde fizer sentido, efeitos presos às palavras, plano herói, −14 LUFS, voz 14 dB acima, Thunder).
+Entregar um por vez, final e prévia abaixo de 25 MB, e mandar os caminhos com `maestri ask "Orquestrador"`. Sem push; depois dos dois, o DevOps faz o PR só do código.
+
+**Plano dos ganchos** (corpo de `planos.json` é comum aos três, então clipes do corpo, herói e contador já valem)
+- B, "Acordou de ressaca... / e a conta acordou pior?": gb1 = `ia-cama` (já existe; usar `zoom` 1.2 e `chipTopo` 488), gb2 = clipe novo `ia-beirada`.
+- C, "Quanto você gastou no fim de semana? / Pois é. Nem você sabe.": gc1 = clipe novo `ia-cozinha`; gc2 = `ia-cozinha` em outro trecho ou o 41638 atual.
+- `efeitos/roteiro.json` só tem `ressaca-a`: copiar as entradas do corpo para `ressaca-b` e `ressaca-c` e criar as do gancho.
+- B e C não têm `bpm` (ele liga a trilha própria e o encaixe na batida). Sem `bpm`, `mixar.py` já usa a Thunder.
+
+**Estado das ferramentas ao parar**
+- Colab, aba 174832122 (T4): célula em execução gera `beirada-1/2` e `cozinha-1/2` em `/content/chaves` (Z-Image) e depois prepara o Wan. Nenhuma imagem vista ainda.
+  Quando aparecer "PREPARO OK": escolher as sementes na folha, colar `reels/colab_clipes.py` (`colab.global.notebook.cells[0].setText(...)`, Ctrl+F9). Cerca de 22 min por clipe.
+  O Colab cai por inatividade depois de terminar: baixar logo. O download vira `.tmp` em `~/Downloads`, mas é o zip completo. A célula de preparo fica salva no `Untitled1.ipynb`.
+- AI Studio, aba 174832128 (`/generate-speech`): voz Aoede e estilo já preenchidos. A 1ª tentativa deu "Failed to generate content: permission denied"; nenhuma fala nova saiu.
+  O texto ficou com um "a" sobrando no começo ("aAcordou"): apagar tudo e redigitar. Se o erro continuar, avisar o Orquestrador; não usar chave paga.
+- Falas que faltam: "Acordou de ressaca... e a conta acordou pior?" e "Quanto você gastou no fim de semana? Pois é. Nem você sabe."
+
+**Passos por gancho (exemplo B)**
+1. Montar `assets/audio/reels/takes/gemini-aoede-b/` com `1-gb1+gb2.wav` e cópias de `2-` a `8-` de `gemini-aoede/`; rodar `python reels/voz_nativa.py ressaca-b assets/audio/reels/takes/gemini-aoede-b 1.08`
+   (conferir se `ressaca-a` continua em `tempos.json`) e `python reels/pausa.py ressaca-b Restaurante, 1.6`.
+2. `node reels/gerar.mjs`; `$PY reels/cenas.py ../../docs/equipe/video/v2/fontes <rótulos novos>`; `node reels/quadros.mjs ressaca-b.html assets/clipes/loop-ressaca-b.jpg 0 1`; folha de quadros.
+3. `HYPERFRAMES_NO_TELEMETRY=1 npx hyperframes@0.10.62 render -c ressaca-b.html --quality delivery --fps 30 --workers 4 -o <mudos>/ressaca-b.mp4`; `$PY reels/mixar.py <mudos> -v3`.
+4. Prévia: `ffmpeg -i X.mp4 -vf scale=720:-2:flags=lanczos -c:v libx264 -crf 25 -pix_fmt yuv420p -c:a copy -movflags +faststart X-previa.mp4` (recomprimir o áudio estoura o pico).
+5. Conferir no MP4: quadros, −14 LUFS, transcrição (passar o áudio como numpy ao faster-whisper; abrir o MP4 direto dá erro do PyAV). README, commit, reportar.
+
+- `$PY` = `C:/Users/botel/AppData/Local/Temp/claude/s/956548005700/scratchpad/voz/Scripts/python`. `<mudos>`: pasta no scratchpad da sessão com só o reel da vez.
+- Clipes de origem (fora do git): `docs/equipe/video/v2/fontes/ia-*.mp4`. Plano herói pronto em `assets/clipes/heroi.mp4`.
 
 ## Reel A v3 entregue (2026-12-22)
 
