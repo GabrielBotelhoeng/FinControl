@@ -3,7 +3,7 @@ import { act, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { useRoutes } from 'react-router';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { rememberPlan } from '../features/subscription/plan-memory';
+import { rememberedPlan, rememberPlan } from '../features/subscription/plan-memory';
 import { fakeApi, fakeGateway, PRO_SUBSCRIPTION, signedIn } from '../test/fakes';
 import { renderApp } from '../test/render';
 import { APP_PAGES, CalendarPage } from './pages';
@@ -21,10 +21,10 @@ async function openApp(route: string) {
   let answer: (s: SubscriptionDTO) => void = () => {};
   const subscription = new Promise<SubscriptionDTO>((resolve) => (answer = resolve));
   const api = fakeApi({ 'GET /me/subscription': () => subscription, 'GET /': never });
-  renderApp(<AppRoutes />, { api, route, gateway: fakeGateway(signedIn()).gateway });
+  const { queryClient } = renderApp(<AppRoutes />, { api, route, gateway: fakeGateway(signedIn()).gateway });
   const asked = () => api.get.mock.calls.map(([path, query]) => `${path} ${JSON.stringify(query ?? {})}`).sort();
   await waitFor(() => expect(asked()).toContain('/me/subscription {}'), { timeout: 5000 });
-  return { api, asked, answer: (s: SubscriptionDTO) => act(async () => answer(s)) };
+  return { api, asked, queryClient, answer: (s: SubscriptionDTO) => act(async () => answer(s)) };
 }
 
 const ONLY_SUBSCRIPTION = ['/me/subscription {}'];
@@ -42,7 +42,7 @@ describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () =>
     '/dividas/d1', '/patrimonio', '/calendario', '/calendario?mes=2026-10', '/planejamento', '/planejamento?aba=metas', '/relatorios', '/resumo',
     '/notificacoes', '/assistente', '/categorias', '/perfil',
   ])('%s: os pedidos da página saem antes de a assinatura responder, e a página não repete nenhum', async (route) => {
-    rememberPlan('u1', PRO_SUBSCRIPTION);
+    rememberPlan('u1', PRO_SUBSCRIPTION, 1);
     const app = await openApp(route);
     const ahead = app.asked();
     // A tela de notificações só usa a lista do sino, que nunca é adiantada.
@@ -57,7 +57,7 @@ describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () =>
   }, 15_000);
 
   it('sem lembrança desta conta (primeira visita ou outra pessoa no aparelho), só a assinatura é pedida', async () => {
-    rememberPlan('outra-pessoa', PRO_SUBSCRIPTION);
+    rememberPlan('outra-pessoa', PRO_SUBSCRIPTION, 1);
     const app = await openApp('/calendario');
     expect(app.asked()).toEqual(ONLY_SUBSCRIPTION);
     await app.answer(PRO_SUBSCRIPTION);
@@ -65,7 +65,7 @@ describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () =>
   }, 15_000);
 
   it('bloqueada desde a última visita: a tela de bloqueio aparece, a página não monta e a próxima visita não adianta nada', async () => {
-    rememberPlan('u1', PRO_SUBSCRIPTION);
+    rememberPlan('u1', PRO_SUBSCRIPTION, 1);
     const app = await openApp('/calendario');
     await app.answer(BLOCKED);
     expect(await screen.findByRole('heading', { name: 'Sua assinatura terminou' })).toBeInTheDocument();
@@ -76,14 +76,29 @@ describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () =>
   }, 15_000);
 
   it.each([['bloqueada', BLOCKED], ['aguardando pagamento', INCOMPLETE]])('conta %s nunca é lembrada como liberada', async (_name, state) => {
-    rememberPlan('u1', PRO_SUBSCRIPTION);
-    rememberPlan('u1', state);
+    rememberPlan('u1', PRO_SUBSCRIPTION, 1);
+    rememberPlan('u1', state, 2);
     const app = await openApp('/calendario');
     expect(app.asked()).toEqual(ONLY_SUBSCRIPTION);
   }, 15_000);
 
+  it('duas abas: a resposta lenta, pedida antes do bloqueio visto na outra aba, não traz a lembrança de volta; a seguinte traz', async () => {
+    rememberPlan('u1', PRO_SUBSCRIPTION, 1);
+    const app = await openApp('/calendario');
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 10));
+    await pause();
+    rememberPlan('u1', BLOCKED, Date.now()); // a outra aba
+    await pause();
+    await app.answer(PRO_SUBSCRIPTION);
+    expect(await screen.findByRole('navigation', { name: 'Principal' })).toBeInTheDocument();
+    expect(rememberedPlan('u1')).toBeNull();
+    // Uma resposta nova, mesmo com o conteúdo igual ao de antes, volta a valer.
+    await act(() => app.queryClient.invalidateQueries({ queryKey: ['subscription'] }));
+    await waitFor(() => expect(rememberedPlan('u1')).toBe('pro'));
+  }, 15_000);
+
   it('no Essencial, os dados das telas do Pro não são pedidos (a API responderia 402)', async () => {
-    rememberPlan('u1', ESSENTIAL);
+    rememberPlan('u1', ESSENTIAL, 1);
     const app = await openApp('/patrimonio');
     expect(app.asked()).toEqual(ONLY_SUBSCRIPTION);
   }, 15_000);

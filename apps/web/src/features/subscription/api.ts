@@ -1,5 +1,5 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
-import { useQuery, type Query } from '@tanstack/react-query';
+import { useQuery, type Query, type QueryClient } from '@tanstack/react-query';
 import { useApi } from '../../lib/api-context';
 
 export const SUBSCRIPTION_KEY = ['subscription'] as const;
@@ -7,13 +7,23 @@ export const SUBSCRIPTION_KEY = ['subscription'] as const;
 /** Recursos do Pro (P2) que aparecem com cadeado no Essencial (P7). */
 export type ProFeature = 'assistant' | 'netWorth' | 'debts' | 'loans' | 'exports';
 
+const askedAt = new WeakMap<QueryClient, number>();
+
+/** Quando foi pedida a última resposta da assinatura (plan-memory.ts). A hora da chegada não serve: a lenta parece nova. */
+export const subscriptionAskedAt = (client: QueryClient): number => askedAt.get(client) ?? 0;
+
 /** Estado da assinatura (sub-projeto 24). A API é quem barra; isto só desenha. */
 // `refetchInterval` como função é avaliada a cada resposta: liga e desliga a consulta na hora, sem esperar um render.
 export function useSubscription(opts: { refetchInterval?: number | false | ((query: Query<SubscriptionDTO>) => number | false) } = {}) {
   const api = useApi();
   return useQuery({
     queryKey: SUBSCRIPTION_KEY,
-    queryFn: () => api.get<SubscriptionDTO>('/me/subscription'),
+    queryFn: async ({ client }) => {
+      const now = Date.now();
+      const subscription = await api.get<SubscriptionDTO>('/me/subscription');
+      askedAt.set(client, now);
+      return subscription;
+    },
     staleTime: 60_000,
     refetchInterval: opts.refetchInterval,
   });

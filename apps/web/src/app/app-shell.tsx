@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { LayoutGrid, Lock, Plus, Sparkles } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
@@ -9,7 +10,7 @@ import { ListSkeleton } from '../components/ui/states';
 import { useAuth } from '../features/auth/auth-context';
 import { cn } from '../lib/cn';
 import { NotificationBell } from '../features/notifications/bell';
-import { useProLocked, useSubscription } from '../features/subscription/api';
+import { subscriptionAskedAt, useProLocked, useSubscription } from '../features/subscription/api';
 import { BlockedScreen } from '../features/subscription/blocked-screen';
 import { rememberPlan } from '../features/subscription/plan-memory';
 import { PixRenewalBanner } from '../features/subscription/pix-renewal-banner';
@@ -103,9 +104,12 @@ export function AppShell() {
 
   const subscriptionQuery = useSubscription();
   const subscription = subscriptionQuery.data;
+  const queryClient = useQueryClient();
+  // `dataUpdatedAt`: uma resposta nova conta mesmo com o conteúdo igual, porque o React Query mantém o mesmo objeto.
+  const { dataUpdatedAt } = subscriptionQuery;
   useEffect(() => {
-    if (userId && subscription) rememberPlan(userId, subscription);
-  }, [userId, subscription]);
+    if (userId && subscription) rememberPlan(userId, subscription, subscriptionAskedAt(queryClient));
+  }, [userId, subscription, dataUpdatedAt, queryClient]);
   // Sub-projeto 28: os dados da tela saem junto com a assinatura, se a conta estava liberada na última visita.
   usePageDataAhead();
   // E-004: nada do app monta antes de saber se a conta está bloqueada. Com erro, segue: a API continua barrando.
