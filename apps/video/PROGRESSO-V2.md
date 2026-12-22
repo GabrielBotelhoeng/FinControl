@@ -13,7 +13,7 @@ Detalhes e licenças: `reels/README.md`. Atalhos usados abaixo:
 - [x] Composição, legendas, celular 3D, contadores e loop (`reels/gerar.mjs`, `reels/estilo.css`), conferidos em quadros no gancho a. Ganchos b e c: quadros gerados, ainda NÃO olhados.
 - [x] Cenas em `assets/clipes/` (fora do git). Originais do Mixkit em `docs/equipe/video/v2/fontes/<n>.mp4`.
 - [x] Efeitos e trilha 318 em `assets/audio/reels/`. Efeito de moeda: 1993.
-- [ ] Voz final (abaixo). Hoje `tempos.json` é do rascunho em edge-tts (não publicar).
+- [x] Voz: reel A com Gemini TTS (ver o fim deste arquivo); a do Chatterbox foi reprovada.
 - [ ] Regerar cenas com os tempos finais, renderizar, mixar (`reels/mixar.py` nunca foi executado), medir, conferir, commit, reportar.
 - [ ] Depois do aval do usuário: nichos "endividado para agradar" e "salário que some".
 
@@ -63,3 +63,10 @@ Commit: só `apps/video` (sem MP3, MP4 e HTML gerado), mensagem em português, s
 - Voz `padrao` COMPLETA (acerto 0,985, confiança 0,855, marca certa). Qwen: ref-qwen.wav pronta; takes interrompidos por falta de RAM (retomar sozinho, com o mesmo comando). Reel sendo montado com VOZ=padrao.
 - Render e mixagem do gancho a TESTADOS e ok (24,4 s; -14 LUFS). Correções feitas (cartão 3D cortado, bitrate, pico). Re-renderizando a, b, c (`--workers 3`), log em S/render.log; depois `reels/mixar.py S/mudos`. README já corrigido (voz padrão, MIT).
 - PRONTOS em docs/equipe/video/v2/: ressaca-{a,b,c}.mp4 e ressaca-{a,b,c}-so-legendas.mp4 (conferidos). Falta: aval do usuário (ouvir a voz: sotaque não é mensurável), versão com voz qwen se pedirem, outros 2 nichos.
+
+## Reel A com voz do Gemini (2026-12-22, noite)
+- Usuário achou a voz do Chatterbox baixa e "portunhol" e escolheu o Gemini TTS. Voz Aoede, 8 frases em `assets/audio/reels/takes/gemini-aoede/` (fora do git), montadas por `reels/voz_nativa.py` a 1.08. Detalhes e termos no `reels/README.md`.
+- Mixagem nova em `reels/mixar.py`: voz -14,2 LUFS, trilha -28,0 sob a fala (14,1 dB de diferença), ducking 11,1 dB, final -14,1 LUFS e -1,5 dBTP.
+- PRONTO: `docs/equipe/video/v2/ressaca-a-gemini.mp4` (26,2 s) e `ressaca-a-gemini-previa.mp4` (720p, 4,5 MB).
+- `tempos.json` e `sons.json` agora só têm o reel A com esta voz. Ganchos b e c: gerar no AI Studio só a frase do gancho (gb1+gb2, gc1+gc2), mesma voz e estilo, e repetir voz_nativa, cenas, gerar, render e mixar.
+- Falta: aval do usuário sobre a voz (sotaque não é mensurável).
