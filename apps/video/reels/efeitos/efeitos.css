@@ -1,0 +1,35 @@
+/* Camada de efeitos: por cima das cenas, por baixo da legenda. */
+#mundo, #efeitos { position: absolute; inset: 0; }
+#efeitos { z-index: 65; pointer-events: none; }
+.ef { position: absolute; opacity: 0; }
+.emoji { filter: drop-shadow(0 16px 22px rgba(0, 0, 0, 0.5)); z-index: 12; }
+.pix { left: 90px; top: 300px; width: 820px; height: 156px; display: flex; align-items: center; gap: 26px; padding: 0 34px 0 26px; border-radius: 44px; background: rgba(246, 248, 240, 0.96); color: #0b0e06; box-shadow: 0 26px 60px rgba(0, 0, 0, 0.55); }
+.pix img { width: 106px; }
+.pix div { flex: 1; }
+.pix b { display: block; font-size: 46px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
+.pix span { font-size: 40px; font-weight: 600; color: #3c4433; }
+.pix em { align-self: flex-start; margin-top: 28px; font: 600 30px 'Manrope Site', sans-serif; color: #5a6350; }
+.rabisco { overflow: visible; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.6)); opacity: 1; }
+.rabisco path, .circulo path { fill: none; stroke: #c8f24b; stroke-width: 15; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; opacity: 0; }
+.circulo { position: absolute; overflow: visible; }
+.circulo path { stroke: #ff2b4a; stroke-width: 9; vector-effect: non-scaling-stroke; }
+.lupa { border-radius: 50%; border: 12px solid #fff; overflow: hidden; background: #fff; box-shadow: 0 0 0 6px #c8f24b, 0 30px 60px rgba(0, 0, 0, 0.6); z-index: 8; }
+.lupa img { position: absolute; }
+.barra { width: 820px; height: 64px; }
+.barra div { position: absolute; inset: 0; border-radius: 32px; overflow: hidden; background: rgba(6, 9, 12, 0.88); box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.9), 0 18px 40px rgba(0, 0, 0, 0.6); }
+.barra u { position: absolute; inset: 0; background: #c8f24b; transform-origin: 0 50%; }
+.barra i { position: absolute; left: 76.9%; top: -16px; width: 8px; height: 96px; background: #fff; border-radius: 4px; }
+.barra span { position: absolute; left: 76.9%; top: -62px; transform: translateX(-50%); font-size: 36px; font-weight: 800; text-shadow: 0 3px 10px #000; }
+.faixa { width: 840px; padding: 14px 0 22px; text-align: center; background: #e8112f; color: #fff; font-size: 90px; font-weight: 900; letter-spacing: -0.03em; line-height: 1; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); z-index: 9; }
+.perigo { inset: 0; box-shadow: inset 0 0 190px 60px rgba(255, 20, 50, 0.85); }
+.dividida { inset: 0; overflow: hidden; background: #15181b; }
+.dividida b { position: absolute; top: 300px; padding: 6px 34px 14px; border-radius: 22px; font-size: 84px; font-weight: 900; line-height: 1.1; z-index: 2; }
+.sem b { left: 110px; background: #4a5056; color: #fff; }
+.sem p { position: absolute; left: 84px; width: 396px; top: 640px; text-align: center; font-size: 88px; line-height: 1.02; font-weight: 900; letter-spacing: -0.04em; color: #a9b0b6; }
+.com { position: absolute; inset: 0; background: #f5f6f0; }
+.com img { position: absolute; left: 0; width: 1080px; }
+.com b { left: 640px; background: #c8f24b; color: #0b0e06; }
+.dividida i { position: absolute; left: 497px; top: 0; width: 14px; height: 1920px; margin-left: -7px; background: #c8f24b; box-shadow: 0 0 40px rgba(200, 242, 75, 0.9); }
+.btn { position: relative; }
+.toque { position: absolute; right: 26px; bottom: -92px; width: 150px; opacity: 0; filter: drop-shadow(0 12px 16px rgba(0, 0, 0, 0.55)); }
+.onda { position: absolute; right: 60px; top: 24px; width: 90px; height: 90px; border-radius: 50%; border: 8px solid #fff; opacity: 0; }

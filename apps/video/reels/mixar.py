@@ -14,7 +14,8 @@ DESTINO = AQUI.parents[2] / 'docs' / 'equipe' / 'video' / 'v2'
 SR = 48000
 # nome: ([arquivos em rodízio], ganho dB, começa no pico?) ; o pico do efeito cai no corte
 FX = {'corte': (['s166', 's1491', 's1490'], -13), 'grave': (['s2299'], -9), 'impacto': (['s1143'], -5), 'subida': (['s1492'], -11), 'pop': (['s2358', 's2364'], -16),
-      'cartao': (['s1489'], -17), 'clique': (['s2356'], -14), 'erro': (['s948'], -17), 'moeda': (['s1993'], -15), 'alarme': (['s1003'], -17)}
+      'cartao': (['s1489'], -17), 'clique': (['s2356'], -14), 'erro': (['s948'], -17), 'moeda': (['s1993'], -15), 'alarme': (['s1003'], -17),
+      'plim': (['s2354'], -12), 'caixa': (['s1992'], -14), 'alerta': (['s2868'], -15), 'risco': (['s2376'], -15), 'chuva': (['s1939'], -16)}
 
 # Voz: tira o grave e o abafado, dá presença e comprime em dois estágios, para as sílabas fracas não sumirem no celular.
 VOZ = ('highpass=f=80,equalizer=f=200:t=q:w=1:g=-2,equalizer=f=4000:t=q:w=1:g=3,acompressor=threshold=-24dB:ratio=3:attack=5:release=80,'

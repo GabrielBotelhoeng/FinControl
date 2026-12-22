@@ -1,12 +1,14 @@
 /**
  * Escreve <reel>-<gancho>.html (composição do HyperFrames, 1080x1920) a partir de planos.json e tempos.json, e reels/sons.json
- * (efeitos sonoros no tempo dos cortes, lidos por mixar.py). Uso, em apps/video: node reels/gerar.mjs
+ * (efeitos sonoros no tempo dos cortes, lidos por mixar.py). Os efeitos vêm de efeitos/roteiro.json. Uso, em apps/video: node reels/gerar.mjs
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { montar } from './efeitos/efeitos.mjs';
 
 const ler = (f) => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf8'));
 const P = ler('planos.json');
 const T = ler('tempos.json');
+const EF = ler('efeitos/roteiro.json');
 const CAP = ler('../assets/capturas/capturas.json');
 const FPS = 30;
 const q = (t) => Math.round(t * FPS) / FPS;
@@ -34,8 +36,9 @@ for (const [nome, t] of Object.entries(T)) {
     const d = n3(b - a);
     const id = `p${i}`;
     let dentro = '';
-    if (p.tipo === 'video' || p.tipo === 'monitor') {
-      const src = p.tipo === 'monitor' ? `mon-${p.tela}` : `v${p.src}-${Math.trunc(p.ss * 10)}`;
+    // 'heroi' é o clipe 3D de reels/heroi.html, renderizado à parte em assets/clipes/heroi.mp4.
+    if (['video', 'monitor', 'heroi'].includes(p.tipo)) {
+      const src = p.tipo === 'heroi' ? 'heroi' : p.tipo === 'monitor' ? `mon-${p.tela}` : `v${p.src}-${Math.trunc(p.ss * 10)}`;
       dentro = `<video id="${id}-v" class="clip" src="assets/clipes/${src}.mp4" muted playsinline data-start="${n3(a)}" data-duration="${d}" data-track-index="0"></video>`;
       if (p.chip) {
         dentro += `<div class="selo-g ${p.ruim ? 'ruim' : ''}" id="${id}-c"><b style="font-size:${p.chip.length > 7 ? 130 : p.chip.length > 5 ? 170 : 210}px">${p.chip}</b><span>${p.sub ?? ''}${p.emoji ? ` <i>${p.emoji}</i>` : ''}</span></div>`;
@@ -54,7 +57,7 @@ for (const [nome, t] of Object.entries(T)) {
         const [cx, cy, cw, ch] = c.rect;
         const k = c.larg / cw;
         const folha = CAP[c.src];
-        const anel = c.anel ? `<div class="anel ${c.ruim ? 'ruim' : ''}" id="${id}-a" style="left:${n3(c.anel[0] * k)}px;top:${n3(c.anel[1] * k)}px;width:${n3(c.anel[2] * k)}px;height:${n3(c.anel[3] * k)}px"></div>` : '';
+        const anel = c.rabisco ? `<svg class="circulo" id="${id}-a" viewBox="0 0 300 100" preserveAspectRatio="none" style="left:${n3(c.anel[0] * k - 14)}px;top:${n3(c.anel[1] * k - 14)}px;width:${n3(c.anel[2] * k + 28)}px;height:${n3(c.anel[3] * k + 28)}px"><path pathLength="1" d="M40 18C110 -4 262 -2 288 40C308 84 190 104 96 96C18 90 -10 52 26 24C48 8 96 4 150 6"/></svg>` : c.anel ? `<div class="anel ${c.ruim ? 'ruim' : ''}" id="${id}-a" style="left:${n3(c.anel[0] * k)}px;top:${n3(c.anel[1] * k)}px;width:${n3(c.anel[2] * k)}px;height:${n3(c.anel[3] * k)}px"></div>` : '';
         dentro += `<div class="card3" id="${id}-k" style="left:${504 - c.larg / 2}px;top:${c.top}px;width:${c.larg}px;height:${n3(ch * k)}px"><img src="assets/capturas/${c.src}.webp" style="width:${n3(folha.w * k)}px;left:${n3(-cx * k)}px;top:${n3(-cy * k)}px"/>${anel}</div>`;
         const lado = p.angulo % 2 ? -1 : 1;
         js.push(`tl.fromTo('#${id}-k',{z:240,y:180,rotationY:${40 * lado},rotationX:-14,opacity:0,scale:.7},{z:240,y:0,rotationY:${9 * lado},rotationX:3,opacity:1,scale:.82,duration:.42,ease:'back.out(1.5)'},${n3(a + 0.12)});`);
@@ -62,26 +65,32 @@ for (const [nome, t] of Object.entries(T)) {
         som.push(['cartao', a + 0.2]);
         if (c.anel) {
           const em = Math.min(c.anelEm, d - 0.3);
-          js.push(`tl.fromTo('#${id}-a',{scale:1.35,opacity:0},{scale:1,opacity:1,duration:.22,ease:'back.out(2.2)'},${n3(a + em)});`);
-          som.push([c.ruim ? 'erro' : 'clique', a + em]);
+          if (c.rabisco) js.push(`tl.set('#${id}-a path',{opacity:1},${n3(a + em)});tl.fromTo('#${id}-a path',{strokeDashoffset:1},{strokeDashoffset:0,duration:.36,ease:'power2.inOut'},${n3(a + em)});`);
+          else js.push(`tl.fromTo('#${id}-a',{scale:1.35,opacity:0},{scale:1,opacity:1,duration:.22,ease:'back.out(2.2)'},${n3(a + em)});`);
+          som.push([c.rabisco ? 'risco' : c.ruim ? 'erro' : 'clique', a + em]);
         }
       }
       dentro += '</div>';
       if (p.conta) {
         const c = p.conta;
         dentro += `<div class="conta ${c.ruim ? 'ruim' : ''}" id="${id}-n"><b>${c.pre ?? ''}<u id="${id}-u">${c.ate}</u>${c.pos ?? ''}</b><span>${c.sub}</span></div>`;
-        js.push(`tl.fromTo('#${id}-n',{y:-70,opacity:0,scale:.8},{y:0,opacity:1,scale:1,duration:.25,ease:'back.out(1.8)'},${n3(a + 0.1)});`);
-        js.push(`conta('#${id}-u',${c.ate},${n3(a + 0.15)},.7);`);
-        som.push(['moeda', a + 0.75]);
+        // Preso a uma palavra, o contador só aparece quando ela é falada, para não ficar parado no zero.
+        const w = c.palavra && t.palavras.find((x) => x.t === c.palavra);
+        const [ci, cd] = w ? [w.a, Math.min(1.2, w.b - w.a)] : [a + 0.15, 0.7];
+        js.push(`tl.fromTo('#${id}-n',{y:-70,opacity:0,scale:.8},{y:0,opacity:1,scale:1,duration:.25,ease:'back.out(1.8)'},${n3(w ? ci - 0.05 : a + 0.1)});`);
+        js.push(`conta('#${id}-u',${c.ate},${n3(ci)},${n3(cd)});`);
+        som.push([w ? 'caixa' : 'moeda', ci + cd - 0.1]);
       }
     } else {
       dentro = `<div class="luz forte"></div><div class="palco3d"><div class="fone3" id="${id}-f" style="opacity:.55"><div class="tela3"><img src="assets/capturas/painel.webp" style="width:${390 * U}px"/><div class="vidro"></div></div></div></div>
-<div class="fim"><div class="marca3" id="${id}-m"><img src="assets/logo.svg"/>Fin<b>Control</b></div><h2 id="${id}-h">${p.frase.map((x, k) => `<span class="${k ? 'lima' : ''}">${x}</span>`).join('<br/>')}</h2><div class="btn" id="${id}-b">Testa grátis</div><div class="url" id="${id}-l">fincontrol-gb.vercel.app</div></div><div class="nota">Telas reais da demo aberta, com dados de exemplo</div>`;
+<div class="fim"><div class="marca3" id="${id}-m"><img src="assets/logo.svg"/>Fin<b>Control</b></div><h2 id="${id}-h">${p.frase.map((x, k) => `<span class="${k ? 'lima' : ''}">${x}</span>`).join('<br/>')}</h2><div class="btn" id="${id}-b">Testa grátis<i class="onda" id="${id}-o"></i><img class="toque" id="${id}-t" src="assets/emoji/dedo.png"/></div><div class="url" id="${id}-l">fincontrol-gb.vercel.app</div></div><div class="nota">Telas reais da demo aberta, com dados de exemplo</div>`;
       js.push(`tl.fromTo('#${id}-f',{y:900,rotationX:30,rotationY:-30,rotationZ:6,scale:.95},{y:560,rotationX:12,rotationY:-16,rotationZ:4,scale:1.05,duration:.6,ease:'expo.out'},${n3(a)});`);
       js.push(`tl.to('#${id}-f',{rotationY:10,duration:${n3(d - 0.6)},ease:'none'},${n3(a + 0.6)});`);
       [['m', 0.02], ['h', 0.14], ['b', 0.34], ['l', 0.75]].forEach(([k, o]) => js.push(`tl.fromTo('#${id}-${k}',{y:90,scale:.7,opacity:0},{y:0,scale:1,opacity:1,duration:.28,ease:'back.out(1.9)'},${n3(a + o)});`));
       js.push(`tl.to('#${id}-b',{scale:1.09,duration:.16,yoyo:true,repeat:${Math.max(1, Math.floor((d - 1.2) / 0.32) * 2 - 1)},ease:'power1.inOut'},${n3(a + 1)});`);
-      som.push(['pop', a + 0.36], ['clique', a + 1]);
+      const toque = t.palavras.find((x) => x.t.startsWith('grátis'))?.a ?? a + 1;
+      js.push(`tl.fromTo('#${id}-t',{y:120,opacity:0},{y:30,opacity:1,duration:.2,ease:'power2.out'},${n3(toque - 0.1)});tl.to('#${id}-t',{y:-6,duration:.12,yoyo:true,repeat:5,ease:'power1.inOut'},${n3(toque + 0.12)});tl.fromTo('#${id}-o',{scale:.2,opacity:1},{scale:3,opacity:0,duration:.5,ease:'power2.out'},${n3(toque + 0.24)});`);
+      som.push(['pop', a + 0.36], ['clique', toque + 0.24]);
     }
     html.push(`<div class="plano${i < nGancho ? ' gancho' : ''}" id="${id}" style="z-index:${i + 1};${i ? 'opacity:0' : ''}"><div class="cam" id="${id}-z">${dentro}</div></div>`);
     if (i) js.push(`tl.set('#${id}',{opacity:1},${n3(a)});`);
@@ -93,7 +102,7 @@ for (const [nome, t] of Object.entries(T)) {
     if (forte) js.push(`treme('#${id}-z',${n3(a)},${p.treme ? Math.round(d * 30) : 8});`);
     if (i) som.push([p.virada ? 'impacto' : forte ? 'grave' : 'corte', a, i]);
     if (p.virada || p.tipo === 'fim') js.push(`tl.fromTo('#flash',{opacity:.9},{opacity:0,duration:.13,ease:'power2.out',immediateRender:false},${n3(a)});`);
-    if (p.virada) som.push(['subida', a]);
+    if (p.virada || p.tipo === 'heroi') som.push(['subida', a]);
     if (p.ruim && p.tipo === 'video') js.push(`tl.set('#rgb',{opacity:.55},${n3(a)});tl.set('#rgb',{opacity:0},${n3(a + 0.1)});`);
   });
   som.push(['impacto', 0]);
@@ -128,12 +137,18 @@ for (const [nome, t] of Object.entries(T)) {
   });
   html.push('</div>');
 
+  const ef = montar(EF[nome] ?? [], t.palavras, fim, CAP);
+  js.push(ef.js);
+  som.push(...ef.sons);
+  const dados = Object.fromEntries([...ef.lottie].map((u) => [u, ler(`../assets/emoji/noto-${u}.json`)]));
+
   writeFileSync(new URL(`../${nome}.html`, import.meta.url), `<!doctype html>
 <!-- Gerado por reels/gerar.mjs: não editar à mão. -->
 <html lang="pt-BR"><head><meta charset="utf-8"/><title>FinControl: ${nome}</title>
-<link rel="stylesheet" href="reels/estilo.css"/><script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script></head>
+<link rel="stylesheet" href="reels/estilo.css"/><link rel="stylesheet" href="reels/efeitos/efeitos.css"/><script src="assets/lottie.min.js"></script><script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script></head>
 <body><div id="palco" data-composition-id="main" data-start="0" data-duration="${n3(fim)}" data-width="1080" data-height="1920">
-${html.join('\n')}
+<div id="mundo">${html.join('\n')}
+<div id="efeitos">${ef.html}</div></div>
 <div id="rgb"></div><div id="vinheta"></div><div id="grao"></div><div id="flash"></div><img id="loop" src="assets/clipes/loop-${nome}.jpg"/>
 </div><script>
 const tl = gsap.timeline({ paused: true });
@@ -141,6 +156,8 @@ const conta = (s, ate, em, d) => { const o = { v: 0 }, e = document.querySelecto
 const rnd = (n) => { const x = Math.sin(n * 127.1) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; };
 const treme = (s, em, n) => { for (let i = 0; i < n; i++) { const k = n > 8 ? 0.6 : 1 - i / n; tl.set(s, { x: rnd(i + em) * 9 * k, y: rnd(i + em + 50) * 9 * k, rotation: rnd(i + em + 90) * 0.5 * k }, em + i / 30); } tl.set(s, { x: 0, y: 0, rotation: 0 }, em + n / 30); };
 for (let f = 0; f < ${Math.round(fim * FPS)}; f++) tl.set('#grao', { backgroundPosition: Math.round(rnd(f) * 256) + 'px ' + Math.round(rnd(f + 0.5) * 256) + 'px' }, f / 30);
+const LOTTIE = ${JSON.stringify(dados)};
+const lottieNaTimeline = (s, u, em, d, ini) => { const an = lottie.loadAnimation({ container: document.querySelector(s), renderer: 'svg', loop: false, autoplay: false, animationData: LOTTIE[u] }); const o = { f: 0 }, n = an.totalFrames - 1; an.goToAndStop(ini * an.frameRate, true); tl.fromTo(o, { f: ini * an.frameRate }, { f: (ini + d) * an.frameRate, duration: d, ease: 'none', onUpdate: () => an.goToAndStop(o.f % n, true) }, em); };
 ${js.join('\n')}
 // Loop: os 5 últimos quadros emendam no primeiro.
 tl.fromTo('#loop', { opacity: 0, scale: 1.12 }, { opacity: 1, scale: 1, duration: 0.16, ease: 'power2.in' }, ${n3(fim - 0.2)});

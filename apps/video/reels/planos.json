@@ -1,5 +1,5 @@
 {
- "_formato": "Cada plano começa na fala `de` (+ `mais` s). tipo: monitor (cena real, tela trocada pelos 4 cantos), video (clipe real), fone (celular 3D com captura da demo), fim. src = número do clipe no Mixkit.",
+ "_formato": "Cada plano começa na fala `de` (+ `mais` s). tipo: monitor (cena real, tela trocada pelos 4 cantos), video (clipe real), fone (celular 3D com captura da demo), fim. src = número do clipe no Mixkit, ou ia-<nome> para os gerados com IA (Wan 2.2).",
  "ressaca": {
   "trilha": "318",
   "ganchos": {
@@ -16,16 +16,17 @@
       "ss": 2.1,
       "foco": 0.45,
       "chip": "SEXTA",
-      "sub": "só uma",
-      "emoji": "🍺"
+      "sub": "só uma"
      },
      {
       "de": "ga2",
-      "tipo": "monitor",
-      "tela": "saldo",
-      "ss": 0.4,
-      "tom": "roxo",
-      "flip": true
+      "tipo": "video",
+      "src": "ia-cama",
+      "ss": 0.2,
+      "foco": 0.5,
+      "chip": "R$ 12,40",
+      "sub": "sobrou do fim de semana",
+      "ruim": true
      }
     ]
    },
@@ -87,40 +88,31 @@
    {
     "de": "bar",
     "tipo": "video",
-    "src": 8703,
-    "ss": 0.7,
-    "foco": 0.5,
-    "chip": "− Pix",
-    "sub": "bar",
-    "emoji": "🍻"
+    "src": "ia-bar",
+    "ss": 0.2,
+    "foco": 0.5
    },
    {
     "de": "balada",
     "tipo": "video",
     "src": 48510,
     "ss": 1.6,
-    "foco": 0.62,
-    "chip": "− Pix",
-    "sub": "balada",
-    "emoji": "🪩"
+    "foco": 0.62
    },
    {
     "de": "delivery",
     "tipo": "video",
     "src": 42133,
     "ss": 1.0,
-    "foco": 0.5,
-    "chip": "02:14",
-    "sub": "delivery",
-    "emoji": "🍔"
+    "foco": 0.5
    },
    {
     "de": "delivery",
     "mais": 1.05,
     "tipo": "video",
-    "src": 8711,
-    "ss": 1.0,
-    "foco": 0.55,
+    "src": "ia-carteira",
+    "ss": 0.2,
+    "foco": 0.5,
     "chip": "R$ ???",
     "sub": "somou quanto?",
     "ruim": true
@@ -132,6 +124,11 @@
     "ss": 5.4,
     "tom": "limao",
     "virada": true
+   },
+   {
+    "de": "virada",
+    "mais": 0.95,
+    "tipo": "heroi"
    },
    {
     "de": "categorias",
@@ -192,7 +189,8 @@
     "conta": {
      "ate": 567,
      "pre": "R$ ",
-     "sub": "#passeios"
+     "sub": "#passeios",
+     "palavra": "R$ 567."
     },
     "card": {
      "src": "relatorios",
@@ -246,7 +244,8 @@
       36
      ],
      "anelEm": 0.6,
-     "ruim": true
+     "ruim": true,
+     "rabisco": true
     }
    },
    {

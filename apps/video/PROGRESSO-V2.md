@@ -70,3 +70,10 @@ Commit: só `apps/video` (sem MP3, MP4 e HTML gerado), mensagem em português, s
 - PRONTO: `docs/equipe/video/v2/ressaca-a-gemini.mp4` (26,5 s) e `ressaca-a-gemini-previa.mp4` (720p, 4,6 MB).
 - `tempos.json` e `sons.json` agora só têm o reel A com esta voz. Ganchos b e c: gerar no AI Studio só a frase do gancho (gb1+gb2, gc1+gc2), mesma voz e estilo, e repetir voz_nativa, cenas, gerar, render e mixar.
 - Falta: aval do usuário sobre a voz (sotaque não é mensurável).
+
+## Em andamento: clipes por IA e efeitos no reel A (2026-12-22, noite; voz Aoede e mixagem APROVADAS)
+1. Colab (Chrome, `Untitled1.ipynb`, drive/1Us7PacIwC9TJmCmSM5yfJvPJD-iczH_y, T4): célula 1 gera imagens-chave Z-Image Turbo em `/content/chaves/{cama,bar,carteira}-{1,2}.png`. Depois: reiniciar a sessão, rodar as células 1 e 3 do `wan22_Lightx2v.ipynb` do Isi-dev (já lido, sem token; não montar o Drive antes de rodar código de terceiros), 49 quadros, 480x854 no teste e 720x1280 no final.
+2. `reels/planos.json` JÁ aponta para `ia-cama` (ga2), `ia-bar` (bar) e `ia-carteira` (delivery+1.05): salvar os clipes como `docs/equipe/video/v2/fontes/ia-<nome>.mp4`; sem eles o reel A não monta.
+3. Efeitos em `reels/efeitos/`, presos às palavras do `tempos.json`, conforme `docs/equipe/video/REFERENCIAS-DESIGN.md` (checkout principal): 1 a 2 por segundo, até 3 juntos, 8 a 12 emojis, área y 300 a 1450 e x 80 a 900. Fluent 3D (MIT) e Noto Lottie (CC BY 4.0).
+4. Corrigir os 4 itens do CodeRabbit listados acima (nenhum feito ainda).
+5. Montar: gerar.mjs, cenas.py (S/voz), render `hyperframes@0.10.62 --workers 3`, `mixar.py <mudos> -gemini`, prévia 720p crf 26; conferir transcrição, LUFS e quadros; README com prompts e licenças; commit sem push; avisar o Orquestrador.
