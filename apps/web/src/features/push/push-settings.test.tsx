@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeApi } from '../../test/fakes';
 import { renderApp } from '../../test/render';
-import type { BrowserSubscription, PushClient } from './push-client';
+import { forgetThisDevice, pushOwner, type BrowserSubscription, type PushClient } from './push-client';
 import { PushSettings } from './push-settings';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -90,7 +90,6 @@ describe('PushSettings (W4)', () => {
   });
 
   it('sair da conta cancela a assinatura deste navegador (forgetThisDevice), sem travar se falhar', async () => {
-    const { forgetThisDevice } = await import('./push-client');
     const ok = client();
     await forgetThisDevice(ok);
     expect(ok.unsubscribe).toHaveBeenCalled();
@@ -102,7 +101,6 @@ describe('PushSettings (W4)', () => {
   });
 
   it('os avisos deste aparelho foram limpos com a tela aberta (outra conta entrou): ela passa a mostrar desligado', async () => {
-    const { forgetThisDevice } = await import('./push-client');
     const c = client({ permission: () => 'granted', current: async () => SUB });
     renderApp(<PushSettings isDemo={false} client={c} />, { api: api() });
     expect(await screen.findByText('Ligado neste aparelho')).toBeInTheDocument();
@@ -112,7 +110,6 @@ describe('PushSettings (W4)', () => {
 
   it.each([['ao abrir a tela', true], ['ao clicar em ligar', false]])(
     'avisos limpos com o POST da assinatura no ar (%s): a resposta atrasada não volta a mostrar ligado (CodeRabbit, PR #53)', async (_name, alreadyOn) => {
-      const { forgetThisDevice } = await import('./push-client');
       let answer = () => {};
       const c = client({ permission: () => 'granted', current: async () => (alreadyOn ? SUB : null) });
       const a = fakeApi({
@@ -130,6 +127,26 @@ describe('PushSettings (W4)', () => {
       expect(toast.success).not.toHaveBeenCalled();
     },
   );
+
+  it('a inscrição fica marcada como desta sessão antes de ir para o servidor', async () => {
+    let owner: string | null = null;
+    const c = client({ permission: () => 'granted', current: async () => SUB });
+    const a = fakeApi({ 'GET /push/config': { enabled: true, publicKey: 'BKey' }, 'POST /push/subscriptions': () => void (owner = pushOwner()) });
+    renderApp(<PushSettings isDemo={false} client={c} />, { api: a });
+    expect(await screen.findByText('Ligado neste aparelho')).toBeInTheDocument();
+    expect(owner).toBe('u1');
+  });
+
+  it('avisos limpos enquanto o navegador ainda inscrevia: a inscrição não é ligada à conta no servidor', async () => {
+    let subscribed = () => {};
+    const c = client({ subscribe: vi.fn(() => new Promise<BrowserSubscription>((resolve) => (subscribed = () => resolve(SUB)))) });
+    const a = api();
+    renderApp(<PushSettings isDemo={false} client={c} />, { api: a });
+    await userEvent.click(await screen.findByRole('button', { name: 'Receber no celular e no navegador' }));
+    await act(() => forgetThisDevice(c));
+    await act(async () => subscribed());
+    expect(a.post).not.toHaveBeenCalledWith('/push/subscriptions', SUB);
+  });
 
   it('desligar no navegador mostra desligado mesmo se o servidor falhar', async () => {
     const c = client({ permission: () => 'granted', current: async () => SUB });

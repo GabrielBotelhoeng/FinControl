@@ -1,12 +1,12 @@
 import { act, render, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeGateway, signedIn } from '../../test/fakes';
 import { AuthProvider, useAuth } from './auth-context';
 import type { AuthSession } from './gateway';
-import { browserPushClient } from '../push/push-client';
+import { browserPushClient, rememberPushOwner } from '../push/push-client';
 
 // Espiões, e não vi.mock: o test/setup.ts já carregou o auth-context, com o push-client de verdade.
-const unsubscribe = vi.spyOn(browserPushClient, 'unsubscribe');
+let unsubscribe = vi.spyOn(browserPushClient, 'unsubscribe');
 
 let auth: ReturnType<typeof useAuth>;
 function Probe() {
@@ -17,10 +17,13 @@ function Probe() {
 const OTHER: AuthSession = { accessToken: 'tok-b', user: { id: 'u9', email: 'bia@exemplo.com', isAnonymous: false } };
 const RENEWED: AuthSession = { ...signedIn(), accessToken: 'tok-novo' };
 
-const start = async () => {
+/** Um token como o do Supabase: a renovação mantém o `session_id`, e um login novo troca. */
+const session = (id: string, version: number): AuthSession => ({ ...signedIn(), accessToken: `cabecalho.${btoa(JSON.stringify({ session_id: id }))}.${version}` });
+
+const start = async (initial: AuthSession = signedIn()) => {
   vi.spyOn(browserPushClient, 'support').mockReturnValue('supported');
   unsubscribe.mockReset().mockResolvedValue(null);
-  const fake = fakeGateway(signedIn());
+  const fake = fakeGateway(initial);
   render(<AuthProvider gateway={fake.gateway}><Probe /></AuthProvider>);
   await waitFor(() => expect(auth.status).toBe('signed-in'));
   return fake;
@@ -71,24 +74,81 @@ describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', (
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 
-  it.each([['outra conta entrou: ela fica', OTHER, 'signed-in'], ['só o token foi renovado: sai', RENEWED, 'signed-out']])(
-    'com o logout do provedor no ar, %s', async (_name, next, status) => {
-      const { gateway, emit } = await start();
-      let finish = () => {};
-      gateway.signOut.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
-      await act(async () => {
-        const leaving = auth.signOut();
-        // A limpeza dos avisos não espera o provedor.
-        expect(unsubscribe).toHaveBeenCalledTimes(1);
-        emit(next);
-        finish();
-        await leaving;
+  it('a pessoa só aparece como deslogada depois de os avisos saírem do aparelho, e o logout só começa aí', async () => {
+    const { gateway } = await start();
+    let cleaned = () => {};
+    unsubscribe.mockImplementationOnce(() => new Promise((resolve) => (cleaned = () => resolve(null))));
+    let leaving = Promise.resolve();
+    await act(async () => {
+      leaving = auth.signOut();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(auth.status).toBe('signed-in');
+    expect(gateway.signOut).not.toHaveBeenCalled();
+    await act(async () => {
+      cleaned();
+      await leaving;
+    });
+    expect(gateway.signOut).toHaveBeenCalledTimes(1);
+    expect(auth.status).toBe('signed-out');
+  });
+
+  const moments = ['durante a limpeza dos avisos', 'com o logout do provedor no ar'] as const;
+  const changes = [
+    ['outra conta entrou', OTHER, true],
+    ['a mesma conta entrou de novo (sessão nova)', session('s2', 1), true],
+    ['só o token foi renovado', session('s1', 2), false],
+  ] as const;
+  it.each(moments.flatMap((moment) => changes.map((change) => [moment, ...change] as const)))('%s, %s', async (moment, _name, next, stays) => {
+    const { gateway, emit } = await start(session('s1', 1));
+    const change = async () => emit(next);
+    if (moment === moments[0]) unsubscribe.mockImplementationOnce(async () => change().then(() => null));
+    else gateway.signOut.mockImplementationOnce(change);
+    await act(() => auth.signOut());
+    expect(auth.status).toBe(stays ? 'signed-in' : 'signed-out');
+    expect(auth.currentUserId()).toBe(stays ? next.user.id : undefined);
+    if (moment === moments[0]) expect(gateway.signOut).toHaveBeenCalledTimes(stays ? 0 : 1);
+  });
+
+  describe('a inscrição de avisos do navegador', () => {
+    afterEach(() => Reflect.deleteProperty(navigator, 'serviceWorker'));
+
+    /** O navegador de verdade por baixo do push-client; `whileReading` acontece enquanto ele procura a inscrição. */
+    async function leave(owner: string | null, whileReading: (emit: (s: AuthSession | null) => void) => void) {
+      const { emit } = await start(session('s1', 1));
+      unsubscribe.mockRestore();
+      if (owner) rememberPushOwner(owner);
+      const cancel = vi.fn(async () => true);
+      const getSubscription = async () => {
+        whileReading(emit);
+        return { endpoint: 'https://push/abc', unsubscribe: cancel };
+      };
+      Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription } }) } });
+      await act(() => auth.signOut());
+      unsubscribe = vi.spyOn(browserPushClient, 'unsubscribe');
+      return cancel;
+    }
+
+    it('já é da sessão que acabou de entrar: não é cancelada', async () => {
+      const cancel = await leave('s1', (emit) => {
+        emit(session('s2', 1));
+        rememberPushOwner('s2');
       });
-      expect(auth.status).toBe(status);
-      expect(auth.user?.id).toBe(status === 'signed-in' ? 'u9' : undefined);
-      expect(auth.currentUserId()).toBe(status === 'signed-in' ? 'u9' : undefined);
-    },
-  );
+      expect(cancel).not.toHaveBeenCalled();
+      expect(auth.status).toBe('signed-in');
+    });
+
+    it('outra sessão entrou, mas a inscrição ainda é da que sai: é cancelada', async () => {
+      const cancel = await leave('s1', (emit) => emit(session('s2', 1)));
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([['desta sessão', 's1'], ['de uma sessão antiga', 's0'], ['de dono desconhecido (antes desta versão)', null]])('%s: é cancelada ao sair', async (_name, owner) => {
+      const cancel = await leave(owner, () => {});
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(auth.status).toBe('signed-out');
+    });
+  });
 });
 
 describe('AuthProvider', () => {

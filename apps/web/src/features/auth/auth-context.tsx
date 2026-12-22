@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { forgetConversations } from '../assistant/storage';
-import { forgetThisDevice } from '../push/push-client';
-import type { AuthGateway, AuthSession, AuthUser } from './gateway';
+import { forgetThisDevice, pushOwner } from '../push/push-client';
+import { sessionKey, type AuthGateway, type AuthSession, type AuthUser } from './gateway';
 
 type Status = 'loading' | 'signed-in' | 'signed-out';
 
@@ -13,9 +13,11 @@ type AuthContextValue = {
   getToken: () => Promise<string | null>;
   /** A conta de agora, e não a do último render: para uma resposta atrasada conferir se ainda é da mesma conta. */
   currentUserId: () => string | undefined;
+  /** A identidade da sessão de agora (`sessionKey`): muda num login novo, mesmo na mesma conta, e não numa renovação. */
+  currentSession: () => string | undefined;
   /**
-   * Sai da conta. `refusedToken`: a saída veio de um 401 com esse token. Se a sessão mudar enquanto a saída acontece
-   * (outra conta entrou; ou, no 401, o token foi renovado), a nova fica.
+   * Sai da conta; termina com os avisos do aparelho limpos. `refusedToken`: a saída veio de um 401 com esse token, e é
+   * cancelada se ele já foi renovado. Uma sessão nova que entre enquanto a saída acontece fica.
    */
   signOut: (refusedToken?: string | null) => Promise<void>;
 };
@@ -43,36 +45,46 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
 
   const getToken = useCallback(async () => (await gateway.getSession())?.accessToken ?? null, [gateway]);
   const currentUserId = useCallback(() => latest.current?.user.id, []);
+  const currentSession = useCallback(() => (latest.current ? sessionKey(latest.current) : undefined), []);
   const signOut = useCallback(async (refusedToken?: string | null) => {
-    const leaving = latest.current?.user.id;
+    const leaving = latest.current;
+    if (!leaving) return;
+    const leavingKey = sessionKey(leaving);
+    // Outra sessão entrou (em outra aba, por exemplo). Token renovado é a mesma sessão.
+    const replaced = () => latest.current !== null && sessionKey(latest.current) !== leavingKey;
+    // Web Push (sub-projeto 5, Parte B): os avisos desta conta não ficam neste aparelho para a próxima pessoa. Só não cancela
+    // a inscrição que a sessão nova já tomou para ela.
+    const forgetPush = () => forgetThisDevice(undefined, () => replaced() && pushOwner() === currentSession());
+
+    // 1. Decide, antes de desfazer qualquer coisa. Num 401, só sai se o token recusado ainda for o da sessão.
     if (refusedToken !== undefined) {
-      // Sessão ilegível (`undefined`): ninguém sai por engano (como no api-client.ts).
       const now = await gateway.getSession().catch(() => undefined);
+      // Sessão ilegível: ninguém sai por engano (como no api-client.ts).
       if (now === undefined) return;
       if ((now?.accessToken ?? null) !== refusedToken) {
-        // A saída foi cancelada. Com o token só renovado, os avisos deste aparelho continuam; com outra conta, saem.
-        if (now && now.user.id !== leaving) await forgetThisDevice();
+        // Com o token só renovado, tudo continua, inclusive os avisos. Com outra conta, os da anterior saem do aparelho.
+        if (now && now.user.id !== leaving.user.id) await forgetPush();
         return;
       }
     }
-    // Decidida a saída, nada mais espera entre a conferência e o logout.
-    // Web Push (sub-projeto 5, Parte B): os avisos desta conta não ficam neste aparelho para a próxima pessoa.
-    const forgotten = forgetThisDevice();
     // Assistente (A6): a conversa desta conta não fica na aba para a próxima pessoa.
     forgetConversations();
+    // 2. Limpa os avisos antes do logout: a pessoa (e as outras abas) só vê "deslogado" num aparelho já limpo.
+    await forgetPush();
+    // 3. Confere de novo: daqui em diante só uma sessão diferente interrompe a saída.
+    if (replaced()) return;
     try {
       await gateway.signOut();
     } catch {
       // Token já inválido: o provedor recusa o logout remoto, mas a sessão local precisa sair mesmo assim.
     } finally {
-      // Outra conta entrou com o logout no ar: a sessão dela fica.
-      if (!latest.current || latest.current.user.id === leaving) {
+      // 4. A sessão que entrou com o logout no ar fica.
+      if (!replaced()) {
         latest.current = null;
         setSession(null);
       }
     }
-    await forgotten;
-  }, [gateway]);
+  }, [gateway, currentSession]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -82,9 +94,10 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
       gateway,
       getToken,
       currentUserId,
+      currentSession,
       signOut,
     }),
-    [session, gateway, getToken, currentUserId, signOut],
+    [session, gateway, getToken, currentUserId, currentSession, signOut],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -3,6 +3,21 @@ import type { GoTrueClient, Session } from '@supabase/auth-js';
 export type AuthUser = { id: string; email: string | null; isAnonymous: boolean };
 export type AuthSession = { user: AuthUser; accessToken: string };
 
+/**
+ * Identidade da sessão: o `session_id` do token do Supabase, que a renovação mantém e um login novo troca, mesmo na mesma
+ * conta. Só para comparar sessões neste navegador (quem confere o token é a API). Sem ele, a conta.
+ */
+export function sessionKey(s: AuthSession): string {
+  try {
+    const payload = (s.accessToken.split('.')[1] ?? '').replace(/-/g, '+').replace(/_/g, '/');
+    const { session_id: id } = JSON.parse(atob(payload)) as { session_id?: unknown };
+    if (typeof id === 'string' && id) return id;
+  } catch {
+    // Token fora do formato.
+  }
+  return s.user.id;
+}
+
 /** Fronteira com o provedor de identidade. O app só conhece esta interface; os testes usam um fake. */
 export interface AuthGateway {
   getSession(): Promise<AuthSession | null>;
