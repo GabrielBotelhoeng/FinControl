@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { createAccountsRepository } from '../src/modules/accounts/accounts.repository';
 import { createRecurrencesRepository, type RecurrencesRepository } from '../src/modules/recurrences/recurrences.repository';
 import { createRecurrencesService } from '../src/modules/recurrences/recurrences.service';
 import { createTransactionsRepository, type TransactionsRepository } from '../src/modules/transactions/transactions.repository';
@@ -55,10 +56,11 @@ async function settledOrBlocked(op: Promise<unknown>): Promise<void> {
 const dates = async (recurrenceId: string) =>
   (await testDb.transaction.findMany({ where: { recurrenceId }, orderBy: { dueDate: 'asc' } })).map((t) => t.dueDate.toISOString().slice(0, 10));
 
-describe('materialização de recorrências ao mesmo tempo que uma exclusão (CodeRabbit PR #53)', () => {
+describe('materialização de recorrências ao mesmo tempo que uma exclusão ou um arquivamento (CodeRabbit PR #53)', () => {
   let user: TestUser;
   let recurrenceId: string;
   let octId: string;
+  let accountId: string;
 
   const materializeByRead = (to: string) => request(app).get(`/api/v1/transactions?from=2026-09-01&to=${to}`).set(user.auth);
   const remove = (scope: string) => request(app).delete(`/api/v1/transactions/${octId}${scope}`).set(user.auth).then((r) => r.status);
@@ -67,6 +69,7 @@ describe('materialização de recorrências ao mesmo tempo que uma exclusão (Co
     await resetDb();
     user = await newUser();
     const acc = await createAccount(app, user, { name: 'Corrente' });
+    accountId = acc.id;
     const cat = await categoryId(app, user, 'Contas', 'expense');
     const first = await createTransaction(app, user, {
       type: 'expense', amount: 5000, description: 'Internet', accountId: acc.id, categoryId: cat, nature: 'fixed',
@@ -125,6 +128,38 @@ describe('materialização de recorrências ao mesmo tempo que uma exclusão (Co
     await pausedService({}).removeSingle(user.id, stale!);
     expect((await materializeByRead('2026-12-31')).status).toBe(200);
     expect(await dates(moved.recurrenceId!)).toEqual(['2026-11-12', '2026-12-12']);
+  });
+
+  const archivedAt = async () => (await testDb.account.findUniqueOrThrow({ where: { id: accountId } })).archivedAt;
+
+  it('arquivar a conta no meio da materialização espera a gravação: nada é criado em conta já arquivada', async () => {
+    const g = gate();
+    const reading = pausedService({ beforeInsert: g.pass }).materialize(user.id, '2026-12-31');
+    await g.reached;
+    const archiving = request(app).post(`/api/v1/accounts/${accountId}/archive`).set(user.auth).then((r) => r.status);
+    await settledOrBlocked(archiving);
+    const archivedBeforeInsert = await archivedAt();
+    g.open();
+    await reading;
+    expect(await archiving).toBe(200);
+    expect(archivedBeforeInsert).toBeNull();
+    expect(await archivedAt()).not.toBeNull();
+  });
+
+  it('a materialização que chega com o arquivamento ainda aberto espera por ele e não cria nada na conta', async () => {
+    const g = gate();
+    const archiving = testDb.$transaction(async (tx) => {
+      await createRecurrencesRepository(tx).lockUser(user.id);
+      await createAccountsRepository(tx).setArchived(user.id, accountId, NOW);
+      await g.pass();
+    }, { timeout: 12_000 });
+    await g.reached;
+    const reading = materializeByRead('2026-12-31').then((r) => r.status);
+    await settledOrBlocked(reading);
+    g.open();
+    await archiving;
+    expect(await reading).toBe(200);
+    expect(await dates(recurrenceId)).toEqual(['2026-09-10', '2026-10-10']);
   });
 
   it('com tudo já criado, a leitura não abre transação nem grava', async () => {

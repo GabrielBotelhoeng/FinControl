@@ -75,7 +75,14 @@ export function buildContainer(deps: AppDeps) {
   });
   const dataExport = createDataExporter(deps.db);
   const accountsRepo = createAccountsRepository(deps.db);
-  const accounts = createAccountsService({ repo: accountsRepo, clock: deps.clock });
+  const accounts = createAccountsService({
+    repo: accountsRepo, clock: deps.clock,
+    withRecurrencesLock: (userId, fn) =>
+      deps.db.$transaction(async (tx) => {
+        await createRecurrencesRepository(tx).lockUser(userId);
+        return fn(createAccountsRepository(tx));
+      }),
+  });
   const categoriesRepo = createCategoriesRepository(deps.db);
   const categories = createCategoriesService(categoriesRepo);
   const transactionsRepo = createTransactionsRepository(deps.db);

@@ -142,7 +142,7 @@ export function createRecurrencesRepository(db: DbClient) {
 
     /**
      * Trava as recorrências da pessoa até o fim da transação (CodeRabbit PR #53): criar ocorrências, editar "desta em
-     * diante" e excluir acontecem um de cada vez. É sempre a primeira trava, antes da linha da série.
+     * diante", excluir e arquivar uma conta acontecem um de cada vez. É sempre a primeira trava, antes da linha da série.
      */
     async lockUser(userId: string): Promise<void> {
       await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('recurrences'), hashtext(${userId}))`;
