@@ -1,0 +1,121 @@
+{
+ "_formato": "falas: [id, texto, velocidade, tom, pausa depois em s]; velocidade e tom valem só no rascunho em edge-tts. {legenda|fala} mostra uma coisa e fala outra.",
+ "ressaca": {
+  "rascunho": "pt-BR-AntonioNeural",
+  "ganchos": {
+   "a": [
+    [
+     "ga1",
+     "Sexta: só uma cerveja.",
+     "+16%",
+     "+0Hz",
+     0.1
+    ],
+    [
+     "ga2",
+     "Segunda: cadê meu dinheiro?",
+     "+14%",
+     "-2Hz",
+     0.16
+    ]
+   ],
+   "b": [
+    [
+     "gb1",
+     "Acordou de ressaca...",
+     "+12%",
+     "-3Hz",
+     0.08
+    ],
+    [
+     "gb2",
+     "e a conta acordou pior?",
+     "+14%",
+     "+0Hz",
+     0.16
+    ]
+   ],
+   "c": [
+    [
+     "gc1",
+     "Quanto você gastou no fim de semana?",
+     "+16%",
+     "+2Hz",
+     0.1
+    ],
+    [
+     "gc2",
+     "Pois é. Nem você sabe.",
+     "+10%",
+     "-3Hz",
+     0.16
+    ]
+   ]
+  },
+  "corpo": [
+   [
+    "bar",
+    "Foi um Pix no bar,",
+    "+16%",
+    "+0Hz",
+    0.04
+   ],
+   [
+    "balada",
+    "outro na balada,",
+    "+16%",
+    "+2Hz",
+    0.04
+   ],
+   [
+    "delivery",
+    "e o delivery das duas da manhã.",
+    "+16%",
+    "+0Hz",
+    0.26
+   ],
+   [
+    "virada",
+    "Relaxa. O {FinControl|Fin Control} lembra por você.",
+    "+10%",
+    "+0Hz",
+    0.16
+   ],
+   [
+    "categorias",
+    "Restaurante, delivery... tá tudo separado.",
+    "+15%",
+    "+2Hz",
+    0.12
+   ],
+   [
+    "passeios",
+    "Só de passeio, {R$ 567|quinhentos e sessenta e sete reais}.",
+    "+16%",
+    "+0Hz",
+    0.14
+   ],
+   [
+    "lazer",
+    "Lazer? Estourou. E ele te mostra na hora.",
+    "+12%",
+    "-2Hz",
+    0.16
+   ],
+   [
+    "sobrou",
+    "E ainda mostra se sobrou alguma coisa pra guardar.",
+    "+16%",
+    "+2Hz",
+    0.2
+   ],
+   [
+    "cta",
+    "Testa grátis. O link tá na bio!",
+    "+10%",
+    "+3Hz",
+    0
+   ]
+  ]
+ }
+}
