@@ -10,7 +10,7 @@ import { ListSkeleton } from '../components/ui/states';
 import { useAuth } from '../features/auth/auth-context';
 import { cn } from '../lib/cn';
 import { NotificationBell } from '../features/notifications/bell';
-import { subscriptionAskedAt, useProLocked, useSubscription } from '../features/subscription/api';
+import { subscriptionAnswer, useProLocked, useSubscription } from '../features/subscription/api';
 import { BlockedScreen } from '../features/subscription/blocked-screen';
 import { rememberPlan } from '../features/subscription/plan-memory';
 import { PixRenewalBanner } from '../features/subscription/pix-renewal-banner';
@@ -108,7 +108,9 @@ export function AppShell() {
   // `dataUpdatedAt`: uma resposta nova conta mesmo com o conteúdo igual, porque o React Query mantém o mesmo objeto.
   const { dataUpdatedAt } = subscriptionQuery;
   useEffect(() => {
-    if (userId && subscription) rememberPlan(userId, subscription, subscriptionAskedAt(queryClient));
+    const answer = subscriptionAnswer(queryClient);
+    // Só a resposta pedida por esta conta.
+    if (userId && subscription && answer?.userId === userId) rememberPlan(userId, subscription, answer.askedAt);
   }, [userId, subscription, dataUpdatedAt, queryClient]);
   // Sub-projeto 28: os dados da tela saem junto com a assinatura, se a conta estava liberada na última visita.
   usePageDataAhead();

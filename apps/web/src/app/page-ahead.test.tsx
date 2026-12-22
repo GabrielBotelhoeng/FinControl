@@ -112,6 +112,20 @@ describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () =>
     await waitFor(() => expect(rememberedPlan('u1')).toBe('pro'));
   }, 15_000);
 
+  it('troca de conta na mesma aba: a resposta da conta anterior não vira lembrança da nova (CodeRabbit, PR #53)', async () => {
+    let answers = 0;
+    const api = fakeApi({ 'GET /me/subscription': () => (answers++ === 0 ? PRO_SUBSCRIPTION : ESSENTIAL), 'GET /': never });
+    const { gateway, emit } = fakeGateway(signedIn());
+    const { queryClient } = renderApp(<AppRoutes />, { api, route: '/calendario', gateway });
+    await waitFor(() => expect(rememberedPlan('u1')).toBe('pro'), { timeout: 5000 });
+    // A conta nova chega com a resposta da anterior ainda no cache.
+    act(() => emit({ accessToken: 't9', user: { id: 'u9', email: 'bia@exemplo.com', isAnonymous: false } }));
+    expect(rememberedPlan('u9')).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await act(() => queryClient.invalidateQueries({ queryKey: ['subscription'] }));
+    await waitFor(() => expect(rememberedPlan('u9')).toBe('essential'));
+  }, 15_000);
+
   it('no Essencial, os dados das telas do Pro não são pedidos (a API responderia 402)', async () => {
     rememberPlan('u1', ESSENTIAL, 1);
     const app = await openApp('/patrimonio');

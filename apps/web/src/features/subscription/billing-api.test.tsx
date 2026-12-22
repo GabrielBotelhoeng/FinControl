@@ -2,11 +2,12 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { SUBSCRIPTION_KEY, subscriptionAskedAt } from './api';
+import { SUBSCRIPTION_KEY, subscriptionAnswer } from './api';
 import { useCancelSubscription, useChangeCard, useChangePlan, useSubscribe } from './billing-api';
 
 const api = { post: vi.fn(async (): Promise<unknown> => ({ status: 'nova' })) };
 vi.mock('../../lib/api-context', () => ({ useApi: () => api }));
+vi.mock('../auth/auth-context', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 
 describe('mutações da cobrança', () => {
   it.each([
@@ -23,8 +24,9 @@ describe('mutações da cobrança', () => {
     const { result } = renderHook(() => useIt() as ReturnType<typeof useCancelSubscription>, { wrapper });
     const before = Date.now();
     await act(() => result.current.mutateAsync(undefined));
-    expect(subscriptionAskedAt(client)).toBeGreaterThanOrEqual(before);
-    expect(subscriptionAskedAt(client)).toBeLessThanOrEqual(sentAt);
+    expect(subscriptionAnswer(client)?.askedAt).toBeGreaterThanOrEqual(before);
+    expect(subscriptionAnswer(client)?.askedAt).toBeLessThanOrEqual(sentAt);
+    expect(subscriptionAnswer(client)?.userId).toBe('u1');
   });
 
   it('uma busca antiga da assinatura que chega depois do POST não apaga o resumo novo (CodeRabbit)', async () => {
