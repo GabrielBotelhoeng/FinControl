@@ -1,0 +1,58 @@
+/* Tokens do DESIGN.md ("Feira de manhã"). Limão é preenchimento, nunca texto sobre claro. */
+@font-face { font-family: 'Outfit Site'; src: url('assets/fonts/outfit-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; }
+@font-face { font-family: 'Manrope Site'; src: url('assets/fonts/manrope-latin-wght-normal.woff2') format('woff2'); font-weight: 200 800; }
+:root {
+  --fundo: #f5f6f0; --superficie: #ffffff; --superficie-2: #eef0e7; --borda: #e2e5d8; --texto: #14170f; --apagado: #5f6657;
+  --primaria: #3d7a00; --marca: #c8f24b; --tangerina: #ff8a3d;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { overflow: hidden; background: var(--fundo); }
+#palco { position: relative; overflow: hidden; background: var(--fundo); color: var(--texto); font-family: 'Manrope Site', sans-serif; font-variant-numeric: tabular-nums; }
+.mundo { position: absolute; inset: 0; }
+.abs { position: absolute; left: 0; top: 0; }
+.t { position: absolute; font-family: 'Outfit Site', sans-serif; font-weight: 200; letter-spacing: -0.03em; line-height: 1.12; white-space: nowrap; }
+.t b { font-weight: 800; }
+.t .p { display: inline-block; }
+.t .m { background: var(--marca); border-radius: 0.2em; padding: 0 0.14em; margin: 0 -0.04em; }
+.sub { position: absolute; font-size: 32px; font-weight: 600; color: var(--apagado); line-height: 1.4; }
+
+/* Celular: moldura plana em CSS, como a do site; a tela usa os px reais do app (390 x 844). */
+.fone { position: absolute; left: 0; top: 0; width: 414px; height: 868px; padding: 12px; border-radius: 60px; background: var(--texto); box-shadow: 0 40px 90px -30px rgba(20, 23, 15, 0.5); }
+.tela { position: relative; width: 390px; height: 844px; border-radius: 48px; overflow: hidden; background: var(--fundo); }
+.pg { position: absolute; inset: 0; background: var(--fundo); }
+.pg > img { position: absolute; left: 0; top: 0; width: 390px; display: block; }
+.pg > img.barra { top: 744px; }
+.dedo { position: absolute; left: 0; top: 0; width: 54px; height: 54px; border-radius: 50%; background: rgba(20, 23, 15, 0.28); border: 3px solid rgba(255, 255, 255, 0.9); box-shadow: 0 4px 14px rgba(20, 23, 15, 0.25); }
+
+/* Recorte de uma captura real, ampliado. */
+.rec { position: absolute; left: 0; top: 0; overflow: hidden; background: var(--superficie); box-shadow: 0 28px 60px -22px rgba(20, 23, 15, 0.38); }
+.rec img { position: absolute; display: block; }
+.rec .tampa { position: absolute; background: var(--superficie-2); }
+.rec .branco { position: absolute; background: #fff; }
+
+.saldo { position: absolute; left: 0; top: 0; color: var(--texto); }
+.saldo .rotulo { font-weight: 600; }
+.saldo .valor { font-family: 'Outfit Site', sans-serif; font-weight: 200; letter-spacing: -0.02em; line-height: 1; white-space: nowrap; }
+.saldo .valor b { font-weight: 800; }
+
+.janela { position: absolute; left: 0; top: 0; overflow: hidden; background: var(--fundo); border: 10px solid var(--texto); border-radius: 30px; box-shadow: 0 40px 90px -30px rgba(20, 23, 15, 0.5); }
+.janela img { position: absolute; left: 0; top: 0; display: block; }
+
+.plano { position: absolute; border-radius: 36px; background: var(--superficie); border: 2px solid var(--borda); box-shadow: 0 28px 60px -30px rgba(20, 23, 15, 0.35); }
+.plano.pro { background: var(--marca); border-color: var(--marca); }
+.plano h3 { font-family: 'Outfit Site', sans-serif; font-weight: 700; letter-spacing: -0.02em; }
+.plano .preco { font-family: 'Outfit Site', sans-serif; font-weight: 200; letter-spacing: -0.03em; line-height: 1; white-space: nowrap; }
+.plano .preco b { font-weight: 800; }
+.plano .preco small { font-family: 'Manrope Site', sans-serif; font-weight: 600; letter-spacing: 0; }
+.plano .ano { font-weight: 700; }
+.plano li { list-style: none; font-weight: 600; display: flex; align-items: center; gap: 14px; }
+.plano li svg { flex: none; }
+.selo { position: absolute; background: var(--texto); color: #fff; font-weight: 700; border-radius: 999px; white-space: nowrap; }
+
+.marca { position: absolute; display: flex; align-items: center; font-family: 'Outfit Site', sans-serif; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; }
+.marca img { display: block; }
+.botao { position: absolute; background: var(--texto); color: #fff; border-radius: 999px; font-weight: 700; display: flex; align-items: center; justify-content: center; white-space: nowrap; }
+
+/* Legendas queimadas: uma frase por vez, sobre uma pílula escura do tamanho do texto. */
+.legenda { position: absolute; left: 0; width: 100%; text-align: center; opacity: 0; }
+.legenda span { display: inline-block; background: rgba(20, 23, 15, 0.94); color: #fff; font-weight: 600; border-radius: 22px; }
