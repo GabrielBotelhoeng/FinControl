@@ -9,6 +9,7 @@ import { useApi } from '../../lib/api-context';
 import { useAuth } from '../auth/auth-context';
 import { DeleteAccountDialog } from '../profile/delete-account-dialog';
 import { saveFile } from '../reports/api';
+import { StaleSubscriptionNotice } from './stale-notice';
 
 /** "31/12": o dia em São Paulo, como o resto do app. */
 export function formatDayMonth(iso: string): string {
@@ -43,6 +44,7 @@ export function BlockedScreen({ subscription }: { subscription: SubscriptionDTO 
         <h1 id="bloqueio-titulo" className="font-display text-3xl font-bold tracking-[-0.02em]">
           Sua assinatura terminou
         </h1>
+        <StaleSubscriptionNotice />
         {subscription.deleteAt && (
           <p className="text-muted">
             Seus dados ficam guardados até {formatDayMonth(subscription.deleteAt)} ({days === 1 ? 'falta 1 dia' : `faltam ${days} dias`}).
