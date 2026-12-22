@@ -2,13 +2,31 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { SUBSCRIPTION_KEY } from './api';
-import { useCancelSubscription } from './billing-api';
+import { SUBSCRIPTION_KEY, subscriptionAskedAt } from './api';
+import { useCancelSubscription, useChangeCard, useChangePlan, useSubscribe } from './billing-api';
 
-const api = { post: vi.fn(async () => ({ status: 'nova' })) };
+const api = { post: vi.fn(async (): Promise<unknown> => ({ status: 'nova' })) };
 vi.mock('../../lib/api-context', () => ({ useApi: () => api }));
 
 describe('mutações da cobrança', () => {
+  it.each([
+    ['assinar', useSubscribe], ['trocar o plano', useChangePlan], ['cancelar', useCancelSubscription], ['trocar o cartão', useChangeCard],
+  ])('%s: a resposta fica com a hora do pedido, não a da chegada (CodeRabbit, PR #53)', async (_name, useIt) => {
+    let sentAt = 0;
+    api.post.mockImplementationOnce(async () => {
+      sentAt = Date.now();
+      await new Promise((r) => setTimeout(r, 30));
+      return { status: 'nova' };
+    });
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useIt() as ReturnType<typeof useCancelSubscription>, { wrapper });
+    const before = Date.now();
+    await act(() => result.current.mutateAsync(undefined));
+    expect(subscriptionAskedAt(client)).toBeGreaterThanOrEqual(before);
+    expect(subscriptionAskedAt(client)).toBeLessThanOrEqual(sentAt);
+  });
+
   it('uma busca antiga da assinatura que chega depois do POST não apaga o resumo novo (CodeRabbit)', async () => {
     let releaseStale: (v: { status: string }) => void = () => {};
     const queryFn = () => new Promise<{ status: string }>((resolve) => (releaseStale = resolve));

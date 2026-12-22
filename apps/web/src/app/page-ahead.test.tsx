@@ -3,6 +3,7 @@ import { act, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { useRoutes } from 'react-router';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { useSubscribe } from '../features/subscription/billing-api';
 import { rememberedPlan, rememberPlan } from '../features/subscription/plan-memory';
 import { fakeApi, fakeGateway, PRO_SUBSCRIPTION, signedIn } from '../test/fakes';
 import { renderApp } from '../test/render';
@@ -94,6 +95,20 @@ describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () =>
     expect(rememberedPlan('u1')).toBeNull();
     // Uma resposta nova, mesmo com o conteúdo igual ao de antes, volta a valer.
     await act(() => app.queryClient.invalidateQueries({ queryKey: ['subscription'] }));
+    await waitFor(() => expect(rememberedPlan('u1')).toBe('pro'));
+  }, 15_000);
+
+  it('assinou nesta aba: a resposta da cobrança já atualiza a lembrança, sem esperar outra busca da assinatura', async () => {
+    let subscribe: ReturnType<typeof useSubscribe>;
+    function Probe() {
+      subscribe = useSubscribe();
+      return null;
+    }
+    const api = fakeApi({ 'GET /me/subscription': BLOCKED, 'POST /billing/subscribe': PRO_SUBSCRIPTION, 'GET /': never });
+    renderApp(<><AppRoutes /><Probe /></>, { api, route: '/calendario' });
+    await screen.findByRole('heading', { name: 'Sua assinatura terminou' }, { timeout: 5000 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await act(() => subscribe.mutateAsync({} as Parameters<typeof subscribe.mutateAsync>[0]));
     await waitFor(() => expect(rememberedPlan('u1')).toBe('pro'));
   }, 15_000);
 

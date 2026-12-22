@@ -12,6 +12,11 @@ const askedAt = new WeakMap<QueryClient, number>();
 /** Quando foi pedida a última resposta da assinatura (plan-memory.ts). A hora da chegada não serve: a lenta parece nova. */
 export const subscriptionAskedAt = (client: QueryClient): number => askedAt.get(client) ?? 0;
 
+/** Uma busca cancelada que chega atrasada não faz a resposta atual parecer mais velha: fica a hora mais nova. */
+export function subscriptionAnswered(client: QueryClient, at: number): void {
+  askedAt.set(client, Math.max(at, subscriptionAskedAt(client)));
+}
+
 /** Estado da assinatura (sub-projeto 24). A API é quem barra; isto só desenha. */
 // `refetchInterval` como função é avaliada a cada resposta: liga e desliga a consulta na hora, sem esperar um render.
 export function useSubscription(opts: { refetchInterval?: number | false | ((query: Query<SubscriptionDTO>) => number | false) } = {}) {
@@ -21,7 +26,7 @@ export function useSubscription(opts: { refetchInterval?: number | false | ((que
     queryFn: async ({ client }) => {
       const now = Date.now();
       const subscription = await api.get<SubscriptionDTO>('/me/subscription');
-      askedAt.set(client, now);
+      subscriptionAnswered(client, now);
       return subscription;
     },
     staleTime: 60_000,

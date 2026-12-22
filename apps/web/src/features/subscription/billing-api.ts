@@ -11,16 +11,19 @@ import type {
 } from '@fincontrol/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../lib/api-context';
-import { SUBSCRIPTION_KEY } from './api';
+import { SUBSCRIPTION_KEY, subscriptionAnswered } from './api';
 
 /** As rotas de cobrança devolvem o resumo novo: o cache troca e a tela muda sem recarregar. */
 function useBillingMutation<T>(fn: (input: T) => Promise<SubscriptionDTO>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
+    onMutate: () => ({ askedAt: Date.now() }),
     // Uma busca da assinatura ainda em andamento traria o resumo de antes e apagaria este (como em profile/api.ts).
-    onSuccess: async (sub) => {
+    onSuccess: async (sub, _input, { askedAt }) => {
       await qc.cancelQueries({ queryKey: SUBSCRIPTION_KEY });
+      // Antes de trocar o cache: o AppShell usa esta hora para atualizar a lembrança do plano (plan-memory.ts).
+      subscriptionAnswered(qc, askedAt);
       qc.setQueryData(SUBSCRIPTION_KEY, sub);
     },
   });
