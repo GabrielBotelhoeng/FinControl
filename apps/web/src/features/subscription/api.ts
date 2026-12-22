@@ -34,10 +34,12 @@ export function useSubscription(opts: { refetchInterval?: number | false | ((que
   const userId = useAuth().user?.id;
   return useQuery({
     queryKey: SUBSCRIPTION_KEY,
-    queryFn: async ({ client }) => {
+    queryFn: async (context) => {
       const askedAt = Date.now();
       const subscription = await api.get<SubscriptionDTO>('/me/subscription');
-      subscriptionAnswered(client, { userId, askedAt });
+      // Cancelada (a cobrança respondeu antes): esta resposta não vai para o cache, e a hora dela também não conta. O `signal`
+      // só é lido aqui: lido antes do pedido, o React Query passaria a cancelar a busca sempre que a tela desmontasse.
+      if (!context.signal.aborted) subscriptionAnswered(context.client, { userId, askedAt });
       return subscription;
     },
     staleTime: 60_000,

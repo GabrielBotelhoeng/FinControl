@@ -58,6 +58,37 @@ describe('mutações da cobrança', () => {
     expect(subscriptionAnswer(client)!.askedAt).toBeGreaterThanOrEqual(consultedAt);
   });
 
+  it('uma consulta cancelada pela cobrança que termina depois não registra a hora dela (CodeRabbit, PR #53)', async () => {
+    let releaseBilling: (v: unknown) => void = () => {};
+    let releaseQuery: (v: unknown) => void = () => {};
+    api.get.mockReset().mockResolvedValueOnce({ status: 'inicial' }).mockImplementationOnce(() => new Promise((resolve) => (releaseQuery = resolve)));
+    api.post.mockImplementationOnce(() => new Promise((resolve) => (releaseBilling = resolve)));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => ({ sub: useSubscription(), cancel: useCancelSubscription() }), { wrapper });
+    await waitFor(() => expect(result.current.sub.data).toEqual({ status: 'inicial' }));
+
+    let billing: Promise<unknown>;
+    act(() => void (billing = result.current.cancel.mutateAsync(undefined)));
+    await new Promise((r) => setTimeout(r, 10));
+    const queriedAt = Date.now();
+    act(() => void client.invalidateQueries({ queryKey: SUBSCRIPTION_KEY }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      releaseBilling({ status: 'cobrança' });
+      await billing;
+    });
+    const billed = subscriptionAnswer(client);
+    expect(billed!.askedAt).toBeLessThan(queriedAt);
+
+    await act(async () => {
+      releaseQuery({ status: 'cancelada' });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(client.getQueryData(SUBSCRIPTION_KEY)).toEqual({ status: 'cobrança' });
+    expect(subscriptionAnswer(client)).toEqual(billed);
+  });
+
   it('uma busca antiga da assinatura que chega depois do POST não apaga o resumo novo (CodeRabbit)', async () => {
     let releaseStale: (v: { status: string }) => void = () => {};
     const queryFn = () => new Promise<{ status: string }>((resolve) => (releaseStale = resolve));
