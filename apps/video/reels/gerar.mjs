@@ -50,8 +50,10 @@ for (const [nome, t] of Object.entries(T)) {
     if (['video', 'monitor', 'heroi'].includes(p.tipo)) {
       const src = p.tipo === 'heroi' ? 'heroi' : p.tipo === 'monitor' ? `mon-${p.tela}` : `v${p.src}-${Math.trunc(p.ss * 10)}`;
       dentro = `<video id="${id}-v" class="clip" src="assets/clipes/${src}.mp4" muted playsinline data-start="${n3(a)}" data-duration="${d}" data-track-index="0"></video>`;
+      // `zoom` amplia a partir do topo e `chipTopo` sobe o selo: servem para não tapar rosto nem celular.
+      if (p.zoom) dentro = `<div style="position:absolute;inset:0;transform:scale(${p.zoom});transform-origin:50% 0">${dentro}</div>`;
       if (p.chip) {
-        dentro += `<div class="selo-g ${p.ruim ? 'ruim' : ''}" id="${id}-c"><b style="font-size:${p.chip.length > 7 ? 130 : p.chip.length > 5 ? 170 : 210}px">${p.chip}</b><span>${p.sub ?? ''}${p.emoji ? ` <i>${p.emoji}</i>` : ''}</span></div>`;
+        dentro += `<div class="selo-g ${p.ruim ? 'ruim' : ''}" id="${id}-c"${p.chipTopo ? ` style="top:${p.chipTopo}px"` : ''}><b style="font-size:${p.chip.length > 7 ? 130 : p.chip.length > 5 ? 170 : 210}px">${p.chip}</b><span>${p.sub ?? ''}${p.emoji ? ` <i>${p.emoji}</i>` : ''}</span></div>`;
         js.push(`tl.fromTo('#${id}-c',{scale:1.9,opacity:0,rotation:${i % 2 ? 7 : -7}},{scale:1,opacity:1,rotation:${i % 2 ? 3 : -3},duration:.2,ease:'expo.out'},${n3(a + 0.07)});`);
         som.push(['pop', a + 0.1]);
       }
@@ -167,7 +169,9 @@ const rnd = (n) => { const x = Math.sin(n * 127.1) * 43758.5453; return (x - Mat
 const treme = (s, em, n) => { for (let i = 0; i < n; i++) { const k = n > 8 ? 0.6 : 1 - i / n; tl.set(s, { x: rnd(i + em) * 9 * k, y: rnd(i + em + 50) * 9 * k, rotation: rnd(i + em + 90) * 0.5 * k }, em + i / 30); } tl.set(s, { x: 0, y: 0, rotation: 0 }, em + n / 30); };
 for (let f = 0; f < ${Math.round(fim * FPS)}; f++) tl.set('#grao', { backgroundPosition: Math.round(rnd(f) * 256) + 'px ' + Math.round(rnd(f + 0.5) * 256) + 'px' }, f / 30);
 const LOTTIE = ${JSON.stringify(dados)};
-const lottieNaTimeline = (s, u, em, d, ini) => { const an = lottie.loadAnimation({ container: document.querySelector(s), renderer: 'svg', loop: false, autoplay: false, animationData: LOTTIE[u] }); const o = { f: 0 }, n = an.totalFrames - 1; an.goToAndStop(ini * an.frameRate, true); tl.fromTo(o, { f: ini * an.frameRate }, { f: (ini + d) * an.frameRate, duration: d, ease: 'none', onUpdate: () => an.goToAndStop(o.f % n, true) }, em); };
+// O HyperFrames posiciona todo Lottie registrado pelo tempo do vídeo inteiro; fora do registro, quem manda é a timeline (pelo setter).
+lottie.getRegisteredAnimations = () => [];
+const lottieNaTimeline = (s, u, em, d, ini) => { const an = lottie.loadAnimation({ container: document.querySelector(s), renderer: 'svg', loop: false, autoplay: false, animationData: LOTTIE[u] }); const n = an.totalFrames - 1; let f = ini * an.frameRate; an.goToAndStop(f, true); const o = { get f() { return f; }, set f(v) { f = v; an.goToAndStop(v % n, true); } }; tl.fromTo(o, { f: ini * an.frameRate }, { f: (ini + d) * an.frameRate, duration: d, ease: 'none' }, em); };
 ${js.join('\n')}
 // Loop: os 5 últimos quadros emendam no primeiro.
 tl.fromTo('#loop', { opacity: 0, scale: 1.12 }, { opacity: 1, scale: 1, duration: 0.16, ease: 'power2.in' }, ${n3(fim - 0.2)});

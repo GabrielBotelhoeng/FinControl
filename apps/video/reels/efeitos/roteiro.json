@@ -2,7 +2,7 @@
  "_formato": "Cada efeito entra na palavra (+ mais s) e sai em `ate`. x, y, larg em px do quadro de 1080x1920. Valores das notificações são ilustrativos.",
  "ressaca-a": [
   {"efeito": "emoji", "palavra": "cerveja.", "src": "cerveja", "x": 650, "y": 800, "larg": 240, "ate": {"palavra": "Segunda:", "mais": -0.07}},
-  {"efeito": "lottie", "palavra": "dinheiro?", "src": "1fae0", "ini": 0.7, "x": 650, "y": 800, "larg": 250, "ate": {"palavra": "Foi", "mais": -0.07}},
+  {"efeito": "lottie", "palavra": "dinheiro?", "src": "1fae0", "ini": 2.0, "x": 90, "y": 820, "larg": 220, "ate": {"palavra": "Foi", "mais": -0.07}},
   {"efeito": "pix", "palavra": "Pix", "src": "brinde", "txt": "Bar da esquina · R$ 38,00", "hora": "sex 22:41", "ate": {"palavra": "delivery", "mais": 0.6}},
   {"efeito": "pix", "palavra": "balada,", "src": "globo", "txt": "Balada · R$ 60,00", "hora": "sáb 00:58", "ate": {"palavra": "delivery", "mais": 0.6}},
   {"efeito": "pix", "palavra": "delivery", "src": "burger", "txt": "Delivery · R$ 54,90", "hora": "sáb 02:14", "ate": {"palavra": "delivery", "mais": 0.6}},
@@ -14,6 +14,6 @@
   {"efeito": "dividida", "palavra": "ele", "mais": -0.06, "sem": "cadê meu dinheiro?", "src": "planejamento", "y": 330, "ate": {"palavra": "E", "vez": 2, "mais": -0.07}},
   {"efeito": "seta", "palavra": "ainda", "x": 420, "y": 800, "larg": 260, "ate": {"palavra": "sobrou", "mais": 0.08}},
   {"efeito": "chuva", "palavra": "alguma", "src": ["voando", "moeda"], "n": 20, "semente": 7},
-  {"efeito": "lottie", "palavra": "guardar.", "src": "1f911", "ini": 0.7, "x": 390, "y": 800, "larg": 250, "ate": {"palavra": "Testa", "mais": -0.07}}
+  {"efeito": "lottie", "palavra": "guardar.", "src": "1f911", "ini": 1.45, "x": 390, "y": 800, "larg": 250, "ate": {"palavra": "Testa", "mais": -0.07}}
  ]
 }

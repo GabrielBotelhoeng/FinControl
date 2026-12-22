@@ -27,7 +27,9 @@
       "foco": 0.5,
       "chip": "R$ 12,40",
       "sub": "sobrou do fim de semana",
-      "ruim": true
+      "ruim": true,
+      "zoom": 1.2,
+      "chipTopo": 488
      }
     ]
    },
