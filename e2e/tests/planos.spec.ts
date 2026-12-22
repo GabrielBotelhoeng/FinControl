@@ -86,6 +86,18 @@ for (const size of SIZES) {
       await expect(page.getByText(/Seus dados ficam guardados até \d\d\/\d\d \(faltam 12 dias\)\./)).toBeVisible();
       expect(await noSideScroll(page)).toBe(true);
 
+      // Sub-projeto 28: os dados da página só saem junto com a assinatura para quem estava liberado na última visita. Já
+      // sabendo do bloqueio, a visita seguinte pede só a assinatura, e nada do app aparece.
+      const asked: string[] = [];
+      page.on('request', (r) => {
+        if (r.method() === 'GET' && r.url().includes('/api/v1/')) asked.push(new URL(r.url()).pathname.replace('/api/v1', ''));
+      });
+      await page.goto('/calendario');
+      await expect(page.getByRole('heading', { name: 'Sua assinatura terminou' })).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      expect(asked).toEqual(['/me/subscription']);
+      await expect(page.getByRole('navigation', { name: 'Principal' })).toHaveCount(0);
+
       const download = page.waitForEvent('download');
       await page.getByRole('button', { name: 'Baixar meus dados' }).click();
       expect((await download).suggestedFilename()).toMatch(/^fincontrol-meus-dados-\d{4}-\d{2}-\d{2}\.json$/);

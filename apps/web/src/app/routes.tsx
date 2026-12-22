@@ -5,29 +5,13 @@ import { ProOnly } from '../features/subscription/pro-only';
 import { preloadable } from '../lib/preloadable';
 import type { PublicPath } from '../lib/public-head';
 import { HomeGate, SitePage } from './home-gate';
+import {
+  AccountsPage, AssistantPage, CalendarPage, CategoriesPage, DashboardPage, DebtDetailPage, DebtsPage, ImportPage, InvoicesPage, LoanDetailPage, LoansPage,
+  NetWorthPage, NotificationsPage, PayoffPage, PlanningPage, PlansPage, ProfilePage, ReportsPage, SummaryPage, TransactionsPage,
+} from './pages';
 import { RouteErrorPage } from './route-error-page';
 
 const LoginPage = lazy(() => import('../features/auth/login-page').then((m) => ({ default: m.LoginPage })));
-const DashboardPage = lazy(() => import('../features/dashboard/dashboard-page'));
-const TransactionsPage = lazy(() => import('../features/transactions/transactions-page'));
-const AccountsPage = lazy(() => import('../features/accounts/accounts-page'));
-const InvoicesPage = lazy(() => import('../features/cards/invoices-page'));
-const LoansPage = lazy(() => import('../features/loans/loans-page'));
-const LoanDetailPage = lazy(() => import('../features/loans/loan-detail-page'));
-const DebtsPage = lazy(() => import('../features/debts/debts-page'));
-const PayoffPage = lazy(() => import('../features/debts/payoff-page'));
-const DebtDetailPage = lazy(() => import('../features/debts/debt-detail-page'));
-const NetWorthPage = lazy(() => import('../features/net-worth/net-worth-page'));
-const ImportPage = lazy(() => import('../features/imports/import-page'));
-const CalendarPage = lazy(() => import('../features/calendar/calendar-page'));
-const PlanningPage = lazy(() => import('../features/planning/planning-page'));
-const SummaryPage = lazy(() => import('../features/summary/summary-page'));
-const ReportsPage = lazy(() => import('../features/reports/reports-page'));
-const AssistantPage = lazy(() => import('../features/assistant/assistant-page'));
-const NotificationsPage = lazy(() => import('../features/notifications/notifications-page'));
-const CategoriesPage = lazy(() => import('../features/categories/categories-page'));
-const ProfilePage = lazy(() => import('../features/profile/profile-page'));
-const PlansPage = lazy(() => import('../features/subscription/plans-page'));
 const PrivacyPage = preloadable(() => import('../features/legal/privacy-page'));
 const TermsPage = preloadable(() => import('../features/legal/terms-page'));
 
