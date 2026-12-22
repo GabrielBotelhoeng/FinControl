@@ -7,7 +7,7 @@ import { useCancelSubscription, useChangeCard, useChangePlan, useSubscribe } fro
 
 const api = { post: vi.fn(async (): Promise<unknown> => ({ status: 'nova' })) };
 vi.mock('../../lib/api-context', () => ({ useApi: () => api }));
-vi.mock('../auth/auth-context', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
+vi.mock('../auth/auth-context', () => ({ useAuth: () => ({ user: { id: 'u1' }, currentUserId: () => 'u1' }) }));
 
 describe('mutações da cobrança', () => {
   it.each([

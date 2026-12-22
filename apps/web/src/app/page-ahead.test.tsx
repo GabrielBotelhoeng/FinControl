@@ -1,4 +1,5 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { useRoutes } from 'react-router';
@@ -8,6 +9,7 @@ import { rememberedPlan, rememberPlan } from '../features/subscription/plan-memo
 import { fakeApi, fakeGateway, PRO_SUBSCRIPTION, signedIn } from '../test/fakes';
 import { renderApp } from '../test/render';
 import { APP_PAGES, CalendarPage } from './pages';
+import { ClearCacheOnUserChange } from './providers';
 import { routes } from './routes';
 
 const BLOCKED: SubscriptionDTO = { ...PRO_SUBSCRIPTION, status: 'expired', plan: 'blocked', enforced: true, deleteAt: '2026-12-31T15:00:00.000Z', daysUntilDelete: 12 };
@@ -123,6 +125,55 @@ describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () =>
     expect(rememberedPlan('u9')).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 10));
     await act(() => queryClient.invalidateQueries({ queryKey: ['subscription'] }));
+    await waitFor(() => expect(rememberedPlan('u9')).toBe('essential'));
+  }, 15_000);
+
+  it.each([['depois', true], ['antes', false]])('a cobrança da conta anterior termina %s da consulta da conta nova: a resposta dela é descartada (CodeRabbit, PR #53)', async (_name, consultedFirst) => {
+    let subscribe: ReturnType<typeof useSubscribe>;
+    function Probe() {
+      subscribe = useSubscribe();
+      return <ClearCacheOnUserChange queryClient={useQueryClient()} />;
+    }
+    let user = 'u1';
+    let releaseBilling = (_: SubscriptionDTO) => {};
+    let releaseB = () => {};
+    const waitB = new Promise<void>((resolve) => (releaseB = resolve));
+    const api = fakeApi({
+      'GET /me/subscription': async () => {
+        if (user === 'u1') return BLOCKED;
+        await waitB;
+        return ESSENTIAL;
+      },
+      'POST /billing/subscribe': () => new Promise<SubscriptionDTO>((resolve) => (releaseBilling = resolve)),
+      'GET /': never,
+    });
+    const { gateway, emit } = fakeGateway(signedIn());
+    const { queryClient } = renderApp(<><Probe /><AppRoutes /></>, { api, route: '/calendario', gateway });
+    await screen.findByRole('heading', { name: 'Sua assinatura terminou' }, { timeout: 5000 });
+
+    // A cobrança de A fica no ar, e a conta B entra na mesma aba.
+    let billing: Promise<unknown>;
+    act(() => void (billing = subscribe.mutateAsync({} as Parameters<typeof subscribe.mutateAsync>[0])));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    user = 'u9';
+    act(() => emit({ accessToken: 't9', user: { id: 'u9', email: 'bia@exemplo.com', isAnonymous: false } }));
+    const consultedB = () => waitFor(() => expect(queryClient.getQueryData(['subscription'])).toEqual(ESSENTIAL));
+    if (consultedFirst) {
+      releaseB();
+      await consultedB();
+      expect(rememberedPlan('u9')).toBe('essential');
+    }
+
+    const seen: unknown[] = [];
+    const stop = queryClient.getQueryCache().subscribe(() => seen.push(queryClient.getQueryData<SubscriptionDTO>(['subscription'])?.plan));
+    await act(async () => {
+      releaseBilling(PRO_SUBSCRIPTION);
+      await billing;
+    });
+    releaseB();
+    await consultedB();
+    stop();
+    expect(seen).not.toContain('pro');
     await waitFor(() => expect(rememberedPlan('u9')).toBe('essential'));
   }, 15_000);
 

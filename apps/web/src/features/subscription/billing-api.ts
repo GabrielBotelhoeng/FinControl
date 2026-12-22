@@ -17,13 +17,18 @@ import { SUBSCRIPTION_KEY, subscriptionAnswered } from './api';
 /** As rotas de cobrança devolvem o resumo novo: o cache troca e a tela muda sem recarregar. */
 function useBillingMutation<T>(fn: (input: T) => Promise<SubscriptionDTO>) {
   const qc = useQueryClient();
-  const userId = useAuth().user?.id;
+  const { currentUserId } = useAuth();
   return useMutation({
     mutationFn: fn,
-    onMutate: () => ({ userId, askedAt: Date.now() }),
+    onMutate: () => ({ userId: currentUserId(), askedAt: Date.now() }),
     // Uma busca da assinatura ainda em andamento traria o resumo de antes e apagaria este (como em profile/api.ts).
     onSuccess: async (sub, _input, asked) => {
       await qc.cancelQueries({ queryKey: SUBSCRIPTION_KEY });
+      // A conta mudou com a cobrança no ar: o resumo é da anterior. Nada dele entra no cache, e a conta atual busca o seu.
+      if (currentUserId() !== asked.userId) {
+        void qc.invalidateQueries({ queryKey: SUBSCRIPTION_KEY });
+        return;
+      }
       // Antes de trocar o cache: o AppShell usa a conta e a hora do pedido para atualizar a lembrança do plano (plan-memory.ts).
       subscriptionAnswered(qc, asked);
       qc.setQueryData(SUBSCRIPTION_KEY, sub);

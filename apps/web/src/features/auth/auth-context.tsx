@@ -11,6 +11,8 @@ type AuthContextValue = {
   isDemo: boolean;
   gateway: AuthGateway;
   getToken: () => Promise<string | null>;
+  /** A conta de agora, e não a do último render: para uma resposta atrasada conferir se ainda é da mesma conta. */
+  currentUserId: () => string | undefined;
   /**
    * Sai da conta. `refusedToken`: a saída veio de um 401 com esse token. Se a sessão mudar enquanto a saída acontece
    * (outra conta entrou; ou, no 401, o token foi renovado), a nova fica.
@@ -40,6 +42,7 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
   }, [gateway]);
 
   const getToken = useCallback(async () => (await gateway.getSession())?.accessToken ?? null, [gateway]);
+  const currentUserId = useCallback(() => latest.current?.user.id, []);
   const signOut = useCallback(async (refusedToken?: string | null) => {
     const leaving = latest.current?.user.id;
     // Web Push (sub-projeto 5, Parte B): os avisos desta conta não ficam neste aparelho para a próxima pessoa.
@@ -71,9 +74,10 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
       isDemo: session?.user.isAnonymous ?? false,
       gateway,
       getToken,
+      currentUserId,
       signOut,
     }),
-    [session, gateway, getToken, signOut],
+    [session, gateway, getToken, currentUserId, signOut],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
