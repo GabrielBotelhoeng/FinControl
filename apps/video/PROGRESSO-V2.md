@@ -66,7 +66,7 @@ Commit: só `apps/video` (sem MP3, MP4 e HTML gerado), mensagem em português, s
 
 ## Reel A com voz do Gemini (2026-12-22, noite)
 - Usuário achou a voz do Chatterbox baixa e "portunhol" e escolheu o Gemini TTS. Voz Aoede, 8 frases em `assets/audio/reels/takes/gemini-aoede/` (fora do git), montadas por `reels/voz_nativa.py` a 1.08. Detalhes e termos no `reels/README.md`.
-- Mixagem nova em `reels/mixar.py`: voz -14,2 LUFS, trilha -28,0 sob a fala (14,1 dB de diferença), ducking 11,1 dB, final -14,1 LUFS e -1,5 dBTP.
-- PRONTO: `docs/equipe/video/v2/ressaca-a-gemini.mp4` (26,2 s) e `ressaca-a-gemini-previa.mp4` (720p, 4,5 MB).
+- Mixagem nova em `reels/mixar.py`: voz -14,1 LUFS, trilha -28,0 sob a fala (14,1 dB de diferença), ducking 11,1 dB, final -14,0 LUFS e -1,6 dBTP.
+- PRONTO: `docs/equipe/video/v2/ressaca-a-gemini.mp4` (26,5 s) e `ressaca-a-gemini-previa.mp4` (720p, 4,6 MB).
 - `tempos.json` e `sons.json` agora só têm o reel A com esta voz. Ganchos b e c: gerar no AI Studio só a frase do gancho (gb1+gb2, gc1+gc2), mesma voz e estilo, e repetir voz_nativa, cenas, gerar, render e mixar.
 - Falta: aval do usuário sobre a voz (sotaque não é mensurável).

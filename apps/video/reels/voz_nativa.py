@@ -66,6 +66,13 @@ def silencios(x):
     return [(i / 100, f / 100) for i, f in zip(b[::2], b[1::2]) if f - i >= 6]
 
 
+def volume(x, a, b):
+    """Trecho mais alto (janelas de 20 ms, percentil 90) entre a e b, em dB: separa respiração de sílaba."""
+    y = x[int(a * SR):int(b * SR)]
+    h = SR // 50
+    return float(np.percentile(20 * np.log10(np.sqrt((y[:max(1, len(y) // h) * h].reshape(-1, min(h, len(y))) ** 2).mean(1)) + 1e-7), 90))
+
+
 def main():
     nome, fonte = sys.argv[1:3]
     reel, g = nome.rsplit('-', 1)
@@ -92,15 +99,19 @@ def main():
     # O Whisper erra o começo das palavras depois de uma pausa: ali vale o som. Entre as duas palavras fica só o silêncio pedido
     # (sai também a respiração), e os outros silêncios só encolhem.
     calados, cortes = silencios(x), []
+    fala = volume(x, 0, len(x) / SR)
     for i in range(1, len(marcas)):
         if i - 1 not in fim_de_fala and marcas[i - 1][2][-1] not in '.?!,:':
             continue
-        sons = [(f, prox) for (_, f), (prox, _) in zip(calados, calados[1:] + [(len(x) / SR, 0)]) if prox - f >= 0.25 or i in fim_de_fala]
-        perto = [f for f, _ in sons if marcas[i - 1][1] - 0.12 < f < marcas[i][1]]
+        sons = [f for (_, f), (prox, _) in zip(calados, calados[1:] + [(len(x) / SR, 0)]) if volume(x, f, prox) > fala - 16]
+        perto = [f for f in sons if marcas[i - 1][1] - 0.12 < f < marcas[i][1]]
         antes = [a for a, f in calados if perto and (marcas[i - 1][0] + marcas[i - 1][1]) / 2 < a < perto[0]]
         if not antes:
             continue
         a, b = antes[0], perto[0]
+        for (_, c), (d, _) in zip(calados, calados[1:]):
+            if a < c and d < b:
+                print(f'  respiração tirada antes de {marcas[i][2]}: {d - c:.2f}s, {volume(x, c, d) - fala:.0f} dB em relação à fala')
         marcas[i - 1][1], marcas[i][0] = a, b
         cortes.append((a, b, PAUSA[fim_de_fala[i - 1]] if i - 1 in fim_de_fala else min(b - a, MAX_DENTRO)))
     for i, m in enumerate(marcas):  # palavra espremida pelo ajuste: reparte o trecho até a próxima pontuação
