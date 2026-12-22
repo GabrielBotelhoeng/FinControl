@@ -28,6 +28,7 @@ async function openApp(route: string) {
 }
 
 const ONLY_SUBSCRIPTION = ['/me/subscription {}'];
+const BELL = '/notifications {}';
 
 describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () => {
   // Os pedaços do app carregados antes: o tempo dos testes não depende da velocidade dos imports.
@@ -44,12 +45,15 @@ describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () =>
     rememberPlan('u1', PRO_SUBSCRIPTION);
     const app = await openApp(route);
     const ahead = app.asked();
-    expect(ahead.length).toBeGreaterThan(1);
+    // A tela de notificações só usa a lista do sino, que nunca é adiantada.
+    if (route !== '/notificacoes') expect(ahead.length).toBeGreaterThan(1);
+    // Ler os avisos grava no banco (a primeira vez que cada um foi visto): só o sino pede, quando monta (CodeRabbit, PR #53).
+    expect(ahead).not.toContain(BELL);
     // O portão continua fechado: nada do app aparece antes da resposta.
     expect(screen.queryByRole('navigation', { name: 'Principal' })).not.toBeInTheDocument();
     await app.answer(PRO_SUBSCRIPTION);
     expect(await screen.findByRole('navigation', { name: 'Principal' })).toBeInTheDocument();
-    expect(app.asked()).toEqual(ahead);
+    await waitFor(() => expect(app.asked()).toEqual([...ahead, BELL].sort()));
   }, 15_000);
 
   it('sem lembrança desta conta (primeira visita ou outra pessoa no aparelho), só a assinatura é pedida', async () => {
@@ -81,7 +85,7 @@ describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () =>
   it('no Essencial, os dados das telas do Pro não são pedidos (a API responderia 402)', async () => {
     rememberPlan('u1', ESSENTIAL);
     const app = await openApp('/patrimonio');
-    expect(app.asked()).toEqual(['/me/subscription {}', '/notifications {}']);
+    expect(app.asked()).toEqual(ONLY_SUBSCRIPTION);
   }, 15_000);
 
   it('cada caminho adianta a mesma tela que a rota desenha', () => {

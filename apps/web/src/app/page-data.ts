@@ -14,7 +14,6 @@ import { onboardingHiddenKey, onboardingQuery, readHidden } from '../features/da
 import { debtQuery, debtsQuery } from '../features/debts/api';
 import { loanQuery, loansQuery } from '../features/loans/api';
 import { netWorthQuery } from '../features/net-worth/api';
-import { notificationsQuery } from '../features/notifications/api';
 import { budgetMonthQuery, forecastQuery, goalsQuery } from '../features/planning/api';
 import { profileQuery } from '../features/profile/api';
 import { pushConfigQuery } from '../features/push/api';
@@ -138,7 +137,8 @@ const PAGES: { path: string; pro?: boolean; load: (c: Context) => void }[] = [
 /**
  * Ao abrir o app, os dados da primeira tela saem junto com o pedido da assinatura, em vez de esperar a resposta dela
  * (sub-projeto 28). Só para a conta que estava liberada na última visita (plan-memory.ts): sem essa lembrança, tudo espera
- * o portão do AppShell, como no E-004. O resultado fica no cache do React Query; quem monta a tela continua sendo o portão.
+ * o portão do AppShell, como no E-004. Os avisos do sino ficam de fora: a leitura deles grava quando cada um foi visto pela
+ * primeira vez, então só o sino pede, ao montar (CodeRabbit, PR #53). O resultado fica no cache do React Query; quem monta a tela continua sendo o portão.
  */
 export function usePageDataAhead() {
   const api = useApi();
@@ -153,8 +153,6 @@ export function usePageDataAhead() {
     const plan = rememberedPlan(user.id);
     if (!plan) return;
     const ask: Ask = (options) => void queryClient.prefetchQuery(options);
-    // O sino do cabeçalho está em todas as telas.
-    ask(notificationsQuery(api));
     const match = matchRoutes(PAGES, pathname)?.at(-1);
     if (!match || (match.route.pro && plan !== 'pro')) return;
     const today = todayInSaoPaulo();
