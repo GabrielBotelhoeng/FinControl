@@ -140,6 +140,11 @@ export function createDemoRepository(db: DbClient) {
       const rows = await db.profile.findMany({ where: { isDemo: true, createdAt: { lt: cutoff } }, select: { id: true }, take: limit });
       return rows.map((r) => r.id);
     },
+    /** Quais destes logins têm perfil (SP29). */
+    async idsWithProfile(ids: string[]): Promise<Set<string>> {
+      const rows = await db.profile.findMany({ where: { id: { in: ids } }, select: { id: true } });
+      return new Set(rows.map((r) => r.id));
+    },
   };
 }
 

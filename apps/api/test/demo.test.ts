@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AuthUser } from '../src/infra/auth-admin';
+import { createLogger } from '../src/infra/logger';
 import { buildTestApp, FIXED_NOW } from './helpers/app';
 import { seedBankRatesFromFixture } from './helpers/bank-rates';
 import { newUser } from './helpers/auth';
@@ -159,7 +161,7 @@ describe('limpeza agendada das demos', () => {
     await profile(false, 30);
     const res = await request(app).get('/api/v1/internal/cron/cleanup-demo').set('Authorization', `Bearer ${SECRET}`);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ deleted: 1, notificationsPurged: 0 });
+    expect(res.body).toEqual({ deleted: 1, anonymousDeleted: 0, anonymousFailed: 0, notificationsPurged: 0 });
     expect(authAdmin.deleted).toEqual([oldDemo]);
     expect(await testDb.profile.count()).toBe(2);
   });
@@ -167,5 +169,56 @@ describe('limpeza agendada das demos', () => {
   it('exige o segredo do cron', async () => {
     expect((await request(app).get('/api/v1/internal/cron/cleanup-demo')).status).toBe(401);
     expect((await request(app).post('/api/v1/internal/cron/cleanup-demo').set('Authorization', 'Bearer errado')).status).toBe(401);
+  });
+});
+
+describe('logins anônimos sem perfil (SP29)', () => {
+  const login = (over: Partial<AuthUser> = {}, days = 8): AuthUser => ({
+    id: crypto.randomUUID(), isAnonymous: true, hasEmail: false, createdAt: new Date(FIXED_NOW.getTime() - days * DAY), ...over,
+  });
+  const run = (target: typeof app) => request(target).get('/api/v1/internal/cron/cleanup-demo').set('Authorization', `Bearer ${SECRET}`).expect(200);
+  beforeEach(resetDb);
+
+  it('apaga só o anônimo, sem e-mail, sem perfil e com mais de 7 dias', async () => {
+    const built = buildTestApp();
+    const orphan = login();
+    const withProfile = login();
+    await testDb.profile.create({ data: { id: withProfile.id, name: 'Visitante', isDemo: true, createdAt: new Date(FIXED_NOW.getTime() - DAY) } });
+    built.authAdmin.users.push(login({ hasEmail: true }), login({ isAnonymous: false }), login({}, 6), login({}, 7), login({ createdAt: new Date(Number.NaN) }), withProfile, orphan);
+    expect((await run(built.app)).body).toMatchObject({ deleted: 0, anonymousDeleted: 1, anonymousFailed: 0 });
+    expect(built.authAdmin.deleted).toEqual([orphan.id]);
+  });
+
+  it('acha os antigos além da primeira página e respeita o limite por rodada', async () => {
+    const built = buildTestApp();
+    built.authAdmin.users.push(...Array.from({ length: 450 }, () => login({ isAnonymous: false, hasEmail: true })), ...Array.from({ length: 60 }, () => login()));
+    expect((await run(built.app)).body).toMatchObject({ anonymousDeleted: 50, anonymousFailed: 0 });
+    expect(built.authAdmin.deleted).toHaveLength(50);
+  });
+
+  it('relê antes de apagar: quem ganhou e-mail no meio fica; quem já sumiu (404) conta como apagado', async () => {
+    const built = buildTestApp();
+    const converted = login();
+    const gone = login();
+    built.authAdmin.users.push(converted, gone);
+    built.authAdmin.getUser = async (id) => (id === converted.id ? { ...converted, hasEmail: true } : null);
+    expect((await run(built.app)).body).toMatchObject({ anonymousDeleted: 1, anonymousFailed: 0 });
+    expect(built.authAdmin.deleted).toEqual([]);
+  });
+
+  it('uma falha não para as outras, e a listagem fora do ar não derruba a rotina; o log só tem contagens', async () => {
+    const logger = createLogger('silent');
+    const lines = [vi.spyOn(logger, 'info'), vi.spyOn(logger, 'error')];
+    const built = buildTestApp({ logger });
+    const users = [login(), login()];
+    built.authAdmin.users.push(...users);
+    built.authAdmin.failNext = true;
+    expect((await run(built.app)).body).toMatchObject({ anonymousDeleted: 1, anonymousFailed: 1 });
+    built.authAdmin.failList = true;
+    expect((await run(built.app)).body).toMatchObject({ deleted: 0, anonymousDeleted: 0, notificationsPurged: 0 });
+    const logged = JSON.stringify(lines.flatMap((l) => l.mock.calls as unknown[][]).filter((c) => String(c[1]).includes('logins anônimos')));
+    expect(logged).toContain('"anonymousDeleted":1,"anonymousFailed":1');
+    expect(logged).toContain('falha ao procurar');
+    for (const u of users) expect(logged).not.toContain(u.id);
   });
 });

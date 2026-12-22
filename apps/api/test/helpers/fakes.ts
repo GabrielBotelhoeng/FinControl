@@ -1,12 +1,24 @@
 import { createHmac } from 'node:crypto';
 import { CYCLE_MONTHS, PLAN_PRICES_CENTS } from '@fincontrol/shared';
-import { AuthRefusedError, type AuthAdmin } from '../../src/infra/auth-admin';
+import { AuthRefusedError, type AuthAdmin, type AuthUser } from '../../src/infra/auth-admin';
 import { MercadoPagoError, type MercadoPagoClient, type MpAuthorizedPayment, type MpOrder, type MpPayment, type MpPreapproval } from '../../src/infra/mercadopago-client';
 
-export function fakeAuthAdmin(): AuthAdmin & { deleted: string[]; failNext: boolean; refuseNext: boolean } {
+export function fakeAuthAdmin(): AuthAdmin & { deleted: string[]; failNext: boolean; refuseNext: boolean; users: AuthUser[]; failList: boolean } {
   const deleted: string[] = [];
+  /** Os logins que o Auth lista (SP29). */
+  const users: AuthUser[] = [];
   const fake = {
     deleted,
+    users,
+    /** A listagem de logins falha. */
+    failList: false,
+    async listUsers(page: number, perPage: number) {
+      if (fake.failList) throw new Error('Supabase Auth indisponível');
+      return users.slice((page - 1) * perPage, page * perPage);
+    },
+    async getUser(userId: string) {
+      return users.find((u) => u.id === userId) ?? null;
+    },
     /** A próxima exclusão no Auth falha (uma vez) com resultado desconhecido, como uma queda ou timeout do Supabase. */
     failNext: false,
     /** A próxima exclusão no Auth é recusada com clareza (uma vez), como a chave inválida do E-010 (401). */

@@ -22,7 +22,7 @@ const toDTO = (p: ProfileRecord, email: string | null): ProfileDTO => ({
 export function createProfileService(deps: {
   repo: ProfileRepository;
   provisioner: Provisioner;
-  authAdmin: AuthAdmin;
+  authAdmin: Pick<AuthAdmin, 'deleteUser'>;
   /** Sub-projeto 25: cancela a assinatura no Mercado Pago antes de apagar (lança se não conseguir). */
   beforeDelete?: (userId: string) => Promise<void>;
   logger?: Pick<Logger, 'error'>;
