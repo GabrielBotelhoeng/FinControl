@@ -23,9 +23,17 @@ function read(): Saved {
  *
  * `askedAt`: quando a resposta foi pedida. Com duas abas, uma resposta pedida antes da que está guardada é ignorada: a
  * lenta de uma aba não desfaz o bloqueio já visto na outra (CodeRabbit, PR #53). Por isso o bloqueio também fica
- * guardado, sem plano.
+ * guardado, sem plano. Com `navigator.locks`, uma aba por vez lê, compara e grava; sem suporte, grava direto.
  */
 export function rememberPlan(userId: string, subscription: SubscriptionDTO, askedAt: number): void {
+  const save = () => saveIfNewer(userId, subscription, askedAt);
+  // Os tipos do navegador dizem que sempre existe; Safari antigo e página sem HTTPS não têm.
+  const locks = navigator.locks as LockManager | undefined;
+  if (locks) locks.request(STORAGE_KEY, save).catch(save);
+  else save();
+}
+
+function saveIfNewer(userId: string, subscription: SubscriptionDTO, askedAt: number): void {
   const { plan } = subscription;
   const open = plan !== 'blocked' && !(subscription.enforced && subscription.status === 'incomplete');
   try {

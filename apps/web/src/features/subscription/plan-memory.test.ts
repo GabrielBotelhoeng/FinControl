@@ -1,5 +1,5 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PRO_SUBSCRIPTION } from '../../test/fakes';
 import { rememberedPlan, rememberPlan } from './plan-memory';
 
@@ -48,5 +48,33 @@ describe('lembrança do plano com duas abas (CodeRabbit, PR #53)', () => {
     rememberPlan('u1', BLOCKED, Date.now() + 86_400_000);
     rememberPlan('u1', PRO, Date.now());
     expect(rememberedPlan('u1')).toBe('pro');
+  });
+});
+
+describe('ler, comparar e gravar sem outra aba no meio (navigator.locks; CodeRabbit, PR #53)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const stubLocks = (request: (name: string, run: () => void) => Promise<void>) => {
+    const spy = vi.fn(request);
+    vi.stubGlobal('navigator', { locks: { request: spy } });
+    return spy;
+  };
+
+  it('espera a vez, e compara com o que a outra aba gravou enquanto isso', async () => {
+    let turn = () => {};
+    const request = stubLocks((_name, run) => new Promise<void>((resolve) => (turn = () => resolve(run()))));
+    rememberPlan('u1', PRO, 200);
+    expect(request).toHaveBeenCalledWith('fincontrol-plano', expect.any(Function));
+    expect(rememberedPlan('u1')).toBeNull();
+    // A outra aba, que estava com a vez, grava um bloqueio mais novo.
+    localStorage.setItem('fincontrol-plano', JSON.stringify({ userId: 'u1', plan: null, askedAt: 300 }));
+    turn();
+    await Promise.resolve();
+    expect(JSON.parse(localStorage.getItem('fincontrol-plano')!)).toEqual({ userId: 'u1', plan: null, askedAt: 300 });
+  });
+
+  it('se o navegador recusar a trava, grava como sem suporte', async () => {
+    stubLocks(async () => Promise.reject(new DOMException('negado', 'SecurityError')));
+    rememberPlan('u1', PRO, 100);
+    await vi.waitFor(() => expect(rememberedPlan('u1')).toBe('pro'));
   });
 });
