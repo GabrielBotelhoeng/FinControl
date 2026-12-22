@@ -30,8 +30,9 @@ function useBillingMutation<T>(fn: (input: T) => Promise<SubscriptionDTO>) {
         return;
       }
       // Antes de trocar o cache: o AppShell usa a conta e a hora do pedido para atualizar a lembrança do plano (plan-memory.ts).
-      subscriptionAnswered(qc, asked);
-      qc.setQueryData(SUBSCRIPTION_KEY, sub);
+      if (subscriptionAnswered(qc, asked)) qc.setQueryData(SUBSCRIPTION_KEY, sub);
+      // Uma consulta pedida depois já respondeu: não dá para saber qual das duas vale, então a assinatura é buscada de novo.
+      else await qc.invalidateQueries({ queryKey: SUBSCRIPTION_KEY });
     },
   });
 }

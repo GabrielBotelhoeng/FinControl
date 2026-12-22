@@ -17,9 +17,14 @@ const answers = new WeakMap<QueryClient, Answer>();
  */
 export const subscriptionAnswer = (client: QueryClient): Answer | undefined => answers.get(client);
 
-/** Uma busca cancelada que chega atrasada não faz a resposta atual parecer mais velha: fica a hora mais nova. */
-export function subscriptionAnswered(client: QueryClient, answer: Answer): void {
-  if (answer.askedAt >= (answers.get(client)?.askedAt ?? 0)) answers.set(client, answer);
+/**
+ * Registra a resposta e diz se ela vale: `false` se já chegou outra, pedida depois. Quem grava no cache segue esta decisão,
+ * para a hora e o conteúdo serem sempre da mesma resposta.
+ */
+export function subscriptionAnswered(client: QueryClient, answer: Answer): boolean {
+  if (answer.askedAt < (answers.get(client)?.askedAt ?? 0)) return false;
+  answers.set(client, answer);
+  return true;
 }
 
 /** Estado da assinatura (sub-projeto 24). A API é quem barra; isto só desenha. */
