@@ -6,10 +6,15 @@ const CYCLE_NAME: Record<BillingCycle, string> = { monthly: 'mensal', yearly: 'a
 
 /**
  * Motivo de recusa do cartão dentro de um 4xx: os `cc_rejected_*` da documentação e o `CC_VAL_433` ("Credit card
- * validation has failed"), da validação do cartão ao assinar; este não está na referência oficial. Pode vir no código
- * ou só na mensagem. Token inválido, back_url, credencial e o resto não são recusa do cartão.
+ * validation has failed"), da validação do cartão ao assinar. Pode vir no código ou só na mensagem. Token inválido,
+ * back_url, credencial e o resto não são recusa do cartão.
  */
 const CARD_REJECTION = /\b(cc_rejected_\w+|CC_VAL_433)\b/i;
+/**
+ * O `code` da recusa ao assinar, visto no sandbox (HTTP 400, com o CC_VAL_433 na mensagem) e fora da referência
+ * oficial: vale sozinho, para a recusa não depender do texto. O erro do back_url veio sem `code`.
+ */
+const CARD_REJECTED_CODE = 'rejected';
 
 /** Erro do Mercado Pago: o status, o código e um detalhe curto sem e-mails; nunca o corpo inteiro (ele pode ecoar dados do pagador). */
 export class MercadoPagoError extends Error {
@@ -29,7 +34,7 @@ export class MercadoPagoError extends Error {
 
   /** Só a recusa do cartão: a pessoa resolve trocando o cartão ou conferindo os dados dele. */
   get cardRejected(): boolean {
-    return this.refused && (CARD_REJECTION.test(this.code ?? '') || CARD_REJECTION.test(this.detail ?? ''));
+    return this.refused && (this.code === CARD_REJECTED_CODE || CARD_REJECTION.test(this.code ?? '') || CARD_REJECTION.test(this.detail ?? ''));
   }
 }
 
