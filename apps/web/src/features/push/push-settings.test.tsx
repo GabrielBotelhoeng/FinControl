@@ -110,6 +110,27 @@ describe('PushSettings (W4)', () => {
     expect(await screen.findByRole('button', { name: 'Receber no celular e no navegador' })).toBeInTheDocument();
   });
 
+  it.each([['ao abrir a tela', true], ['ao clicar em ligar', false]])(
+    'avisos limpos com o POST da assinatura no ar (%s): a resposta atrasada não volta a mostrar ligado (CodeRabbit, PR #53)', async (_name, alreadyOn) => {
+      const { forgetThisDevice } = await import('./push-client');
+      let answer = () => {};
+      const c = client({ permission: () => 'granted', current: async () => (alreadyOn ? SUB : null) });
+      const a = fakeApi({
+        'GET /push/config': { enabled: true, publicKey: 'BKey' },
+        'POST /push/subscriptions': () => new Promise<void>((resolve) => (answer = resolve)),
+      });
+      renderApp(<PushSettings isDemo={false} client={c} />, { api: a });
+      const turnOn = { name: 'Receber no celular e no navegador' };
+      if (!alreadyOn) await userEvent.click(await screen.findByRole('button', turnOn));
+      await waitFor(() => expect(a.post).toHaveBeenCalledWith('/push/subscriptions', SUB));
+      await act(() => forgetThisDevice(c));
+      await act(async () => answer());
+      await waitFor(() => expect(screen.getByRole('button', turnOn)).toBeEnabled());
+      expect(screen.queryByText('Ligado neste aparelho')).not.toBeInTheDocument();
+      expect(toast.success).not.toHaveBeenCalled();
+    },
+  );
+
   it('desligar no navegador mostra desligado mesmo se o servidor falhar', async () => {
     const c = client({ permission: () => 'granted', current: async () => SUB });
     const a = fakeApi({

@@ -1,7 +1,7 @@
 import type { PushTestDTO } from '@fincontrol/shared';
 import { useQuery } from '@tanstack/react-query';
 import { BellRing, Smartphone } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { useApi } from '../../lib/api-context';
@@ -22,30 +22,36 @@ export function PushSettings({ isDemo, client = browserPushClient }: { isDemo: b
   const [busy, setBusy] = useState(false);
   const usable = config.data?.enabled === true && !isDemo && support === 'supported';
 
+  // Quantas vezes os avisos foram limpos por fora: o que começou antes de uma limpeza não pode mais mostrar "ligado".
+  const forgotten = useRef(0);
+  useEffect(() => {
+    const off = () => {
+      forgotten.current += 1;
+      setState('off');
+    };
+    window.addEventListener(PUSH_FORGOTTEN, off);
+    return () => window.removeEventListener(PUSH_FORGOTTEN, off);
+  }, []);
+
   useEffect(() => {
     if (!usable) return;
     let alive = true;
+    const before = forgotten.current;
     // A assinatura do navegador só conta como "ligada" depois de confirmada no servidor: ele pode tê-la apagado
     // (expirada) ou ela pode ser de quem usou o aparelho antes. O POST é idempotente e passa a assinatura para cá.
     client
       .current()
       .then(async (sub) => {
-        if (!sub || client.permission() !== 'granted') return 'off' as const;
+        if (!sub || forgotten.current !== before || client.permission() !== 'granted') return 'off' as const;
         await api.post('/push/subscriptions', sub);
         return 'on' as const;
       })
-      .then((next) => alive && setState(next))
+      .then((next) => alive && forgotten.current === before && setState(next))
       .catch(() => alive && setState('off'));
     return () => {
       alive = false;
     };
   }, [usable, client, api]);
-
-  useEffect(() => {
-    const off = () => setState('off');
-    window.addEventListener(PUSH_FORGOTTEN, off);
-    return () => window.removeEventListener(PUSH_FORGOTTEN, off);
-  }, []);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -60,8 +66,10 @@ export function PushSettings({ isDemo, client = browserPushClient }: { isDemo: b
 
   const enable = () =>
     run(async () => {
+      const before = forgotten.current;
       const sub = await client.subscribe(config.data!.publicKey!);
       await api.post('/push/subscriptions', sub);
+      if (forgotten.current !== before) return;
       setState('on');
       toast.success('Avisos ligados neste aparelho.');
     });
