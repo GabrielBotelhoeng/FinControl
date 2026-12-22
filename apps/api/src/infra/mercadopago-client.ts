@@ -4,6 +4,13 @@ const BASE = 'https://api.mercadopago.com';
 const PLAN_NAME: Record<PaidPlan, string> = { essential: 'Essencial', pro: 'Pro' };
 const CYCLE_NAME: Record<BillingCycle, string> = { monthly: 'mensal', yearly: 'anual' };
 
+/**
+ * Motivo de recusa do cartão dentro de um 4xx: os `cc_rejected_*` da documentação e o `CC_VAL_433` ("Credit card
+ * validation has failed"), da validação do cartão ao assinar; este não está na referência oficial. Pode vir no código
+ * ou só na mensagem. Token inválido, back_url, credencial e o resto não são recusa do cartão.
+ */
+const CARD_REJECTION = /\b(cc_rejected_\w+|CC_VAL_433)\b/i;
+
 /** Erro do Mercado Pago: o status, o código e um detalhe curto sem e-mails; nunca o corpo inteiro (ele pode ecoar dados do pagador). */
 export class MercadoPagoError extends Error {
   constructor(
@@ -15,9 +22,14 @@ export class MercadoPagoError extends Error {
     this.name = 'MercadoPagoError';
   }
 
-  /** 4xx: o Mercado Pago recusou (cartão, dados); 5xx e rede: indisponível. */
+  /** 4xx: o Mercado Pago recusou o pedido (cartão, dados, configuração nossa); 5xx e rede: indisponível. */
   get refused(): boolean {
     return this.status >= 400 && this.status < 500;
+  }
+
+  /** Só a recusa do cartão: a pessoa resolve trocando o cartão ou conferindo os dados dele. */
+  get cardRejected(): boolean {
+    return this.refused && (CARD_REJECTION.test(this.code ?? '') || CARD_REJECTION.test(this.detail ?? ''));
   }
 }
 
