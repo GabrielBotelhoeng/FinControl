@@ -79,7 +79,8 @@ export function createDemoService(deps: DemoServiceDeps) {
         const user = await deps.authAdmin.getUser(id);
         if (user) {
           if (!isStaleAnonymous(user, cutoff)) continue;
-          await deps.authAdmin.deleteUser(id);
+          // Reconfere o perfil sob a trava e marca antes do Auth; se o visitante voltou, o login fica (CodeRabbit PR #52).
+          if (!(await deps.profile.deleteLoginWithoutProfile(id))) continue;
         }
         anonymousDeleted += 1;
       } catch {

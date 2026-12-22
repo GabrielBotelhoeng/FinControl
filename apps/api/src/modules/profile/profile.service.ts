@@ -111,6 +111,25 @@ export function createProfileService(deps: {
       deps.provisioner.forget(userId);
       return true;
     },
+    /**
+     * Login do Auth que ficou sem perfil (limpeza de anônimos, SP29; CodeRabbit PR #52). Sob a trava do perfil, confere
+     * que ele continua sem perfil e marca a exclusão ANTES do Auth: quem volta no meio recebe 401 em vez de criar um
+     * perfil órfão. Se já há perfil, devolve falso e o login fica. Se o Auth falha, a marca nova sai, ao contrário da
+     * rotina das assinaturas: sem perfil não há exclusão a terminar, e um visitante que depois virasse conta com e-mail
+     * ficaria bloqueado para sempre.
+     */
+    async deleteLoginWithoutProfile(userId: string): Promise<boolean> {
+      const claim = await deps.repo.claimDeletion(userId, async (tx) => (await tx.profile.count({ where: { id: userId } })) === 0);
+      if (!claim) return false;
+      try {
+        await deps.authAdmin.deleteUser(userId);
+      } catch (err) {
+        await (claim.fresh ? deps.repo.releaseClaim(userId, claim.claimId) : deps.repo.dropClaim(userId, claim.claimId, 0));
+        throw err;
+      }
+      deps.provisioner.forget(userId);
+      return true;
+    },
   };
 }
 

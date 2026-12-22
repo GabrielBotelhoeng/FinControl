@@ -221,4 +221,41 @@ describe('logins anônimos sem perfil (SP29)', () => {
     expect(logged).toContain('falha ao procurar');
     for (const u of users) expect(logged).not.toContain(u.id);
   });
+
+  it('perfil criado entre a varredura e a exclusão: o login fica, com o perfil (CodeRabbit PR #52)', async () => {
+    const built = buildTestApp();
+    const back = login();
+    built.authAdmin.users.push(back);
+    built.authAdmin.getUser = async () => {
+      await testDb.profile.create({ data: { id: back.id, name: 'Voltou', isDemo: true, createdAt: FIXED_NOW } });
+      return back;
+    };
+    expect((await run(built.app)).body).toMatchObject({ anonymousDeleted: 0, anonymousFailed: 0 });
+    expect(built.authAdmin.deleted).toEqual([]);
+    expect(await testDb.profile.count({ where: { id: back.id } })).toBe(1);
+    expect(await testDb.deletedUser.count({ where: { id: back.id } })).toBe(0);
+  });
+
+  it('visitante que volta durante a exclusão no Auth recebe 401 e não cria perfil (CodeRabbit PR #52)', async () => {
+    const built = buildTestApp();
+    const visitor = await newUser({ isAnonymous: true });
+    built.authAdmin.users.push(login({ id: visitor.id }));
+    let during = 0;
+    built.authAdmin.deleteUser = async () => {
+      during = (await request(built.app).get('/api/v1/me').set(visitor.auth)).status;
+    };
+    expect((await run(built.app)).body).toMatchObject({ anonymousDeleted: 1, anonymousFailed: 0 });
+    expect(during).toBe(401);
+    expect(await testDb.profile.count({ where: { id: visitor.id } })).toBe(0);
+  });
+
+  it('Auth falhou: a marca nova sai, para o visitante não ficar bloqueado, e a rodada seguinte tenta de novo', async () => {
+    const built = buildTestApp();
+    const orphan = login();
+    built.authAdmin.users.push(orphan);
+    built.authAdmin.failNext = true;
+    expect((await run(built.app)).body).toMatchObject({ anonymousDeleted: 0, anonymousFailed: 1 });
+    expect(await testDb.deletedUser.count({ where: { id: orphan.id } })).toBe(0);
+    expect((await run(built.app)).body).toMatchObject({ anonymousDeleted: 1, anonymousFailed: 0 });
+  });
 });
