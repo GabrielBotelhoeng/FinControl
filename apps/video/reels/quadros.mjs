@@ -22,4 +22,5 @@ for (const t of ts.split(',').map(Number)) {
 }
 await browser.close();
 const n = Number(cols);
-spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'mjpeg', '-i', '-', '-frames:v', '1', '-vf', `scale=${Math.floor(1800 / n)}:-1,tile=${n}x${Math.ceil(jpg.length / n)}:padding=4`, out], { input: Buffer.concat(jpg) });
+const run = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'mjpeg', '-i', '-', '-frames:v', '1', '-vf', `scale=${Math.floor(1800 / n)}:-1,tile=${n}x${Math.ceil(jpg.length / n)}:padding=4`, out], { input: Buffer.concat(jpg) });
+if (run.error || run.status !== 0) throw new Error(`O ffmpeg não montou ${out}: ${run.error ?? run.stderr}`);
