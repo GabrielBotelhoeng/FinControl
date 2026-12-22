@@ -22,7 +22,7 @@ export function cronRouter(deps: { secret: string; demo: DemoService; bankRates:
       if (!safeEqual(req.headers.authorization ?? '', `Bearer ${deps.secret}`)) throw new UnauthorizedError();
       res.json(await run());
     };
-  // Diário: demos com mais de 7 dias e a memória de avisos inativos há mais de 60 dias (sub-projeto 5, N8).
+  // Diário: demos com mais de 7 dias, logins anônimos sem perfil com mais de 7 dias (SP29) e a memória de avisos inativos há mais de 60 dias (sub-projeto 5, N8).
   const cleanup = guarded(async () => ({ ...(await deps.demo.cleanup()), notificationsPurged: await deps.notifications.purge() }));
   r.get('/cleanup-demo', cleanup);
   r.post('/cleanup-demo', cleanup);

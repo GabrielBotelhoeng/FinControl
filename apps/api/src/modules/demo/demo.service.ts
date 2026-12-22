@@ -1,6 +1,8 @@
 import { endOfMonth, monthOf, todayInSaoPaulo, type CategoryType } from '@fincontrol/shared';
 import { buildDemoData, type DemoAccountKey } from '../../domain/demo-data';
 import { ForbiddenError } from '../../http/errors';
+import type { AuthAdmin, AuthUser } from '../../infra/auth-admin';
+import type { Logger } from '../../infra/logger';
 import type { AuthClaims } from '../../infra/token-verifier';
 import type { AccountsRepository } from '../accounts/accounts.repository';
 import type { CategoriesRepository } from '../categories/categories.repository';
@@ -12,6 +14,11 @@ import type { DemoRepository } from './demo.repository';
 
 const DEMO_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const CLEANUP_BATCH = 500;
+/** Logins anônimos sem perfil apagados por rodada (SP29): cada um faz duas chamadas ao Auth, em sequência. */
+const ANONYMOUS_BATCH = 50;
+const AUTH_PAGE = 200;
+/** Teto da varredura (20 mil logins), para a rotina nunca rodar sem fim. */
+const AUTH_MAX_PAGES = 100;
 
 /** Tudo que o seed grava, ligado a uma única transação do banco. */
 export type SeedScope = {
@@ -26,12 +33,64 @@ export type DemoServiceDeps = {
   repo: DemoRepository;
   categories: CategoriesRepository;
   profile: ProfileService;
+  authAdmin: AuthAdmin;
+  logger: Logger;
   clock: () => Date;
   /** Roda `fn` numa transação: ou o seed inteiro fica gravado, ou nada fica. */
   inTransaction: <T>(fn: (scope: SeedScope) => Promise<T>) => Promise<T>;
 };
 
 export function createDemoService(deps: DemoServiceDeps) {
+  /** Só anônimo, sem e-mail e criado antes do corte (data ilegível não passa). */
+  const isStaleAnonymous = (u: AuthUser, cutoff: Date): boolean => u.isAnonymous && !u.hasEmail && u.createdAt.getTime() < cutoff.getTime();
+
+  async function staleAnonymousIds(cutoff: Date): Promise<string[]> {
+    const found: string[] = [];
+    // A página é contada aqui: o `nextPage` do supabase-js só lê o primeiro dígito e voltaria da 10 para a 1.
+    for (let page = 1; found.length < ANONYMOUS_BATCH; page += 1) {
+      if (page > AUTH_MAX_PAGES) {
+        deps.logger.error({ pages: AUTH_MAX_PAGES }, 'limpeza de logins anônimos: teto da varredura atingido');
+        break;
+      }
+      const users = await deps.authAdmin.listUsers(page, AUTH_PAGE);
+      if (users.length === 0) break;
+      const ids = users.filter((u) => isStaleAnonymous(u, cutoff)).map((u) => u.id);
+      if (ids.length === 0) continue;
+      const withProfile = await deps.repo.idsWithProfile(ids);
+      found.push(...ids.filter((id) => !withProfile.has(id)));
+    }
+    return found.slice(0, ANONYMOUS_BATCH);
+  }
+
+  /** SP29: logins anônimos que ficaram sem perfil, que a busca pelos perfis não acha. No log, só contagens. */
+  async function cleanupAnonymous(cutoff: Date): Promise<{ anonymousDeleted: number; anonymousFailed: number }> {
+    let ids: string[];
+    try {
+      ids = await staleAnonymousIds(cutoff);
+    } catch {
+      deps.logger.error({}, 'limpeza de logins anônimos: falha ao procurar os logins');
+      return { anonymousDeleted: 0, anonymousFailed: 0 };
+    }
+    let anonymousDeleted = 0;
+    let anonymousFailed = 0;
+    for (const id of ids) {
+      try {
+        // Relê na hora: um visitante pode ter virado conta com e-mail desde a listagem. Sumiu (404) = já apagado.
+        const user = await deps.authAdmin.getUser(id);
+        if (user) {
+          if (!isStaleAnonymous(user, cutoff)) continue;
+          // Reconfere o perfil sob a trava e marca antes do Auth; se o visitante voltou, o login fica (CodeRabbit PR #52).
+          if (!(await deps.profile.deleteLoginWithoutProfile(id))) continue;
+        }
+        anonymousDeleted += 1;
+      } catch {
+        anonymousFailed += 1;
+      }
+    }
+    deps.logger.info({ anonymousDeleted, anonymousFailed }, 'limpeza de logins anônimos sem perfil');
+    return { anonymousDeleted, anonymousFailed };
+  }
+
   return {
     async seed(claims: AuthClaims): Promise<{ seeded: boolean }> {
       if (!claims.isAnonymous) throw new ForbiddenError('A demo está disponível apenas para visitantes sem cadastro.');
@@ -124,11 +183,11 @@ export function createDemoService(deps: DemoServiceDeps) {
       });
     },
 
-    async cleanup(): Promise<{ deleted: number }> {
+    async cleanup(): Promise<{ deleted: number; anonymousDeleted: number; anonymousFailed: number }> {
       const cutoff = new Date(deps.clock().getTime() - DEMO_TTL_MS);
       const ids = await deps.repo.staleDemoProfileIds(cutoff, CLEANUP_BATCH);
       for (const id of ids) await deps.profile.deleteAccount(id, { remember: false });
-      return { deleted: ids.length };
+      return { deleted: ids.length, ...(await cleanupAnonymous(cutoff)) };
     },
   };
 }

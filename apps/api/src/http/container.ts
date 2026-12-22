@@ -150,7 +150,7 @@ export function buildContainer(deps: AppDeps) {
     profileRepo: createProfileRepository(deps.db), categoriesRepo, tags, logger: deps.logger, clock: deps.clock,
   });
   const demo = createDemoService({
-    repo: createDemoRepository(deps.db), categories: categoriesRepo, profile, clock: deps.clock,
+    repo: createDemoRepository(deps.db), categories: categoriesRepo, profile, authAdmin: deps.authAdmin, logger: deps.logger, clock: deps.clock,
     // O seed grava ~170 linhas; o limite de 5 s padrão do Prisma é apertado no plano gratuito.
     inTransaction: (fn) =>
       deps.db.$transaction(
