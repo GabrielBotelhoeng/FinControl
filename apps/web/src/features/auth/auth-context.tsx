@@ -45,16 +45,19 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
   const currentUserId = useCallback(() => latest.current?.user.id, []);
   const signOut = useCallback(async (refusedToken?: string | null) => {
     const leaving = latest.current?.user.id;
-    // Web Push (sub-projeto 5, Parte B): os avisos desta conta não ficam neste aparelho para a próxima pessoa.
-    await forgetThisDevice();
-    if (refusedToken === undefined) {
-      const now = latest.current?.user.id;
-      if (now !== undefined && now !== leaving) return;
-    } else {
-      // Sessão ilegível: ninguém sai por engano (como no api-client.ts).
-      const current = await getToken().catch(() => undefined);
-      if (current !== refusedToken) return;
+    if (refusedToken !== undefined) {
+      // Sessão ilegível (`undefined`): ninguém sai por engano (como no api-client.ts).
+      const now = await gateway.getSession().catch(() => undefined);
+      if (now === undefined) return;
+      if ((now?.accessToken ?? null) !== refusedToken) {
+        // A saída foi cancelada. Com o token só renovado, os avisos deste aparelho continuam; com outra conta, saem.
+        if (now && now.user.id !== leaving) await forgetThisDevice();
+        return;
+      }
     }
+    // Decidida a saída, nada mais espera entre a conferência e o logout.
+    // Web Push (sub-projeto 5, Parte B): os avisos desta conta não ficam neste aparelho para a próxima pessoa.
+    const forgotten = forgetThisDevice();
     // Assistente (A6): a conversa desta conta não fica na aba para a próxima pessoa.
     forgetConversations();
     try {
@@ -62,10 +65,14 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
     } catch {
       // Token já inválido: o provedor recusa o logout remoto, mas a sessão local precisa sair mesmo assim.
     } finally {
-      latest.current = null;
-      setSession(null);
+      // Outra conta entrou com o logout no ar: a sessão dela fica.
+      if (!latest.current || latest.current.user.id === leaving) {
+        latest.current = null;
+        setSession(null);
+      }
     }
-  }, [gateway, getToken]);
+    await forgotten;
+  }, [gateway]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

@@ -75,6 +75,9 @@ export const browserPushClient: PushClient = {
   },
 };
 
+/** Este navegador deixou de receber avisos sem passar pela tela deles (push-settings.tsx), que precisa se acertar. */
+export const PUSH_FORGOTTEN = 'fincontrol:avisos-esquecidos';
+
 /**
  * Ao sair da conta, este navegador deixa de receber os avisos dela: sem isso, quem entrasse depois no mesmo
  * aparelho veria os avisos (nomes e valores) da pessoa anterior. O servidor descobre a assinatura cancelada no
@@ -84,6 +87,7 @@ export async function forgetThisDevice(client: PushClient = browserPushClient): 
   if (client.support() !== 'supported') return;
   try {
     await client.unsubscribe();
+    window.dispatchEvent(new Event(PUSH_FORGOTTEN));
   } catch {
     // Sem service worker ou sem rede: sair continua valendo.
   }

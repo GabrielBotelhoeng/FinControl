@@ -1,11 +1,12 @@
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeGateway, signedIn } from '../../test/fakes';
 import { AuthProvider, useAuth } from './auth-context';
 import type { AuthSession } from './gateway';
+import { browserPushClient } from '../push/push-client';
 
-const push = vi.hoisted(() => ({ forget: async () => {} }));
-vi.mock('../push/push-client', () => ({ forgetThisDevice: () => push.forget() }));
+// Espiões, e não vi.mock: o test/setup.ts já carregou o auth-context, com o push-client de verdade.
+const unsubscribe = vi.spyOn(browserPushClient, 'unsubscribe');
 
 let auth: ReturnType<typeof useAuth>;
 function Probe() {
@@ -16,48 +17,78 @@ function Probe() {
 const OTHER: AuthSession = { accessToken: 'tok-b', user: { id: 'u9', email: 'bia@exemplo.com', isAnonymous: false } };
 const RENEWED: AuthSession = { ...signedIn(), accessToken: 'tok-novo' };
 
-/** A sessão muda enquanto a saída ainda limpa os avisos deste aparelho. */
-async function changeWhileLeaving(refusedToken: string | undefined, next: AuthSession) {
-  let release = () => {};
-  push.forget = () => new Promise<void>((resolve) => (release = resolve));
-  const { gateway, emit } = fakeGateway(signedIn());
-  render(<AuthProvider gateway={gateway}><Probe /></AuthProvider>);
+const start = async () => {
+  vi.spyOn(browserPushClient, 'support').mockReturnValue('supported');
+  unsubscribe.mockReset().mockResolvedValue(null);
+  const fake = fakeGateway(signedIn());
+  render(<AuthProvider gateway={fake.gateway}><Probe /></AuthProvider>);
   await waitFor(() => expect(auth.status).toBe('signed-in'));
-  await act(async () => {
-    const leaving = auth.signOut(refusedToken);
-    emit(next);
-    release();
-    await leaving;
-  });
-  push.forget = async () => {};
-  return gateway;
-}
+  return fake;
+};
 
 describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', () => {
-  it.each([['por um 401', 'tok'], ['pelo botão', undefined]])('outra conta entrou: a saída %s não a derruba', async (_name, refused) => {
+  /** A sessão muda entre o 401 e a conferência da saída. */
+  async function refusedThen(next: AuthSession) {
+    const { gateway, emit } = await start();
+    gateway.getSession.mockImplementationOnce(async () => {
+      emit(next);
+      return next;
+    });
+    await act(() => auth.signOut('tok'));
+    return gateway;
+  }
+
+  it('401, e o token foi renovado: a sessão continua, e os avisos deste aparelho nem são tocados', async () => {
+    const gateway = await refusedThen(RENEWED);
+    expect(gateway.signOut).not.toHaveBeenCalled();
+    expect(auth.status).toBe('signed-in');
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('401, e outra conta entrou: ela fica, com a conversa dela, e os avisos da anterior saem do aparelho', async () => {
     sessionStorage.setItem('fincontrol:assistente:u9', '[]');
-    const gateway = await changeWhileLeaving(refused, OTHER);
+    const gateway = await refusedThen(OTHER);
     expect(gateway.signOut).not.toHaveBeenCalled();
     expect(auth.user?.id).toBe('u9');
     expect(sessionStorage.getItem('fincontrol:assistente:u9')).toBe('[]');
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
     sessionStorage.clear();
   });
 
-  it('token renovado: o 401 do token antigo não encerra a sessão, mas o botão de sair sim', async () => {
-    const refused = await changeWhileLeaving('tok', RENEWED);
-    expect(refused.signOut).not.toHaveBeenCalled();
+  it('401, e a sessão não pôde ser lida: ninguém sai e os avisos ficam', async () => {
+    const { gateway } = await start();
+    gateway.getSession.mockRejectedValueOnce(new Error('sem acesso'));
+    await act(() => auth.signOut('tok'));
+    expect(gateway.signOut).not.toHaveBeenCalled();
     expect(auth.status).toBe('signed-in');
-    cleanup();
-    const clicked = await changeWhileLeaving(undefined, RENEWED);
-    expect(clicked.signOut).toHaveBeenCalledTimes(1);
-    expect(auth.status).toBe('signed-out');
+    expect(unsubscribe).not.toHaveBeenCalled();
   });
 
-  it('401 com a mesma sessão: sai', async () => {
-    const gateway = await changeWhileLeaving('tok', signedIn());
+  it('401 com a mesma sessão: sai e limpa os avisos', async () => {
+    const gateway = await refusedThen(signedIn());
     expect(gateway.signOut).toHaveBeenCalledTimes(1);
     expect(auth.status).toBe('signed-out');
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
+
+  it.each([['outra conta entrou: ela fica', OTHER, 'signed-in'], ['só o token foi renovado: sai', RENEWED, 'signed-out']])(
+    'com o logout do provedor no ar, %s', async (_name, next, status) => {
+      const { gateway, emit } = await start();
+      let finish = () => {};
+      gateway.signOut.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+      await act(async () => {
+        const leaving = auth.signOut();
+        // A limpeza dos avisos não espera o provedor.
+        expect(unsubscribe).toHaveBeenCalledTimes(1);
+        emit(next);
+        finish();
+        await leaving;
+      });
+      expect(auth.status).toBe(status);
+      expect(auth.user?.id).toBe(status === 'signed-in' ? 'u9' : undefined);
+      expect(auth.currentUserId()).toBe(status === 'signed-in' ? 'u9' : undefined);
+    },
+  );
 });
 
 describe('AuthProvider', () => {

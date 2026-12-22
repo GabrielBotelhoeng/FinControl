@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeApi } from '../../test/fakes';
@@ -99,6 +99,15 @@ describe('PushSettings (W4)', () => {
     const unsupported = client({ support: () => 'unsupported' });
     await forgetThisDevice(unsupported);
     expect(unsupported.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('os avisos deste aparelho foram limpos com a tela aberta (outra conta entrou): ela passa a mostrar desligado', async () => {
+    const { forgetThisDevice } = await import('./push-client');
+    const c = client({ permission: () => 'granted', current: async () => SUB });
+    renderApp(<PushSettings isDemo={false} client={c} />, { api: api() });
+    expect(await screen.findByText('Ligado neste aparelho')).toBeInTheDocument();
+    await act(() => forgetThisDevice(c));
+    expect(await screen.findByRole('button', { name: 'Receber no celular e no navegador' })).toBeInTheDocument();
   });
 
   it('desligar no navegador mostra desligado mesmo se o servidor falhar', async () => {

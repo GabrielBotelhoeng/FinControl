@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { useApi } from '../../lib/api-context';
 import { pushConfigQuery } from './api';
-import { browserPushClient, type PushClient } from './push-client';
+import { browserPushClient, PUSH_FORGOTTEN, type PushClient } from './push-client';
 
 type State = 'loading' | 'off' | 'on';
 
@@ -40,6 +40,12 @@ export function PushSettings({ isDemo, client = browserPushClient }: { isDemo: b
       alive = false;
     };
   }, [usable, client, api]);
+
+  useEffect(() => {
+    const off = () => setState('off');
+    window.addEventListener(PUSH_FORGOTTEN, off);
+    return () => window.removeEventListener(PUSH_FORGOTTEN, off);
+  }, []);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
