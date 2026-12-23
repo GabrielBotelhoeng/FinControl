@@ -27,6 +27,7 @@ export interface AuthGateway {
   signInWithGoogle(): Promise<void>;
   signInAnonymously(): Promise<void>;
   resetPassword(email: string): Promise<void>;
+  /** Encerra a conta em todos os aparelhos; se o provedor falhar, encerra ao menos neste. */
   signOut(): Promise<void>;
 }
 
@@ -37,7 +38,18 @@ function check(error: { message: string } | null): void {
   if (error) throw new Error(error.message);
 }
 
-export function createSupabaseGateway(auth: GoTrueClient): AuthGateway {
+/** De quem é a sessão guardada neste navegador, lida direto: o `getSession` tentaria renovar um token vencido pela rede. */
+function storedSessionKey(storageKey: string): string | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Session | null;
+    return s && sessionKey({ accessToken: s.access_token, user: { id: s.user.id, email: null, isAnonymous: false } });
+  } catch {
+    return null;
+  }
+}
+
+/** `storageKey`: onde o `auth` guarda a sessão (client.ts). */
+export function createSupabaseGateway(auth: GoTrueClient, storageKey: string): AuthGateway {
   return {
     async getSession() {
       const { data } = await auth.getSession();
@@ -70,7 +82,16 @@ export function createSupabaseGateway(auth: GoTrueClient): AuthGateway {
       check((await auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/perfil` })).error);
     },
     async signOut() {
-      check((await auth.signOut()).error);
+      const leaving = storedSessionKey(storageKey);
+      try {
+        check((await auth.signOut()).error);
+      } catch {
+        // Sem rede ou com o provedor fora do ar, o logout global mantém a sessão guardada, e recarregar traria a conta de volta.
+        // O `local` a apaga antes de falar com a rede. Se outra sessão entrou nesse meio-tempo (outra aba), ela fica.
+        if (storedSessionKey(storageKey) !== leaving) return;
+        // O erro do `local` é só do aviso ao servidor: neste aparelho a sessão já saiu.
+        await auth.signOut({ scope: 'local' }).catch(() => undefined);
+      }
     },
   };
 }

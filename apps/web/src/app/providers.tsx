@@ -2,7 +2,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Toaster } from 'sonner';
 import { AuthProvider, useAuth } from '../features/auth/auth-context';
-import { createAuthClient } from '../features/auth/client';
+import { authStorageKey, createAuthClient } from '../features/auth/client';
 import { createSupabaseGateway, type AuthGateway } from '../features/auth/gateway';
 import { createApiClient } from '../lib/api-client';
 import { ApiProvider } from '../lib/api-context';
@@ -51,7 +51,7 @@ export function ClearCacheOnUserChange({ queryClient }: { queryClient: QueryClie
  */
 export function AppProviders({ env, gateway: givenGateway, children }: { env: WebEnv; gateway?: AuthGateway; children: ReactNode }) {
   const [{ gateway, queryClient, dropPush }] = useState(() => ({
-    gateway: givenGateway ?? createSupabaseGateway(createAuthClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_ANON_KEY)),
+    gateway: givenGateway ?? createSupabaseGateway(createAuthClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_ANON_KEY), authStorageKey(env.VITE_SUPABASE_URL)),
     queryClient: createQueryClient(),
     // Um cliente só para isto, com o token de quem está saindo: o do app usa o da sessão atual, que já pode ser outra, e um 401
     // nele pediria outra saída.
