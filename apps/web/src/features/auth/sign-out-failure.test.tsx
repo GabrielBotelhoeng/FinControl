@@ -102,4 +102,50 @@ describe('sair com o logout do Supabase falhando (revisão do PR #64)', () => {
     expect(auth.status).toBe('signed-out');
     expect(localStorage.getItem(KEY)).toBeNull();
   });
+
+  describe('o Supabase recebe o pedido e nunca responde', () => {
+    /** Como o `fetch` de verdade: sem resposta, só termina se quem pediu cancelar. */
+    const never = (_url: unknown, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason as Error)));
+    const leave = () => {
+      let leaving = Promise.resolve();
+      act(() => void (leaving = auth.signOut()));
+      return () => leaving;
+    };
+    beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true }));
+    afterEach(() => void vi.useRealTimers());
+
+    it('a sessão sai do aparelho em 5 s, e a saída termina', async () => {
+      localStorage.setItem(KEY, stored('ana', 's1'));
+      await open();
+      fetchFn.mockImplementation(never);
+      const done = leave();
+      await act(() => vi.advanceTimersByTimeAsync(4_000));
+      expect(scopes()).toEqual(['global']);
+      expect(localStorage.getItem(KEY)).not.toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(1_100));
+      expect(localStorage.getItem(KEY)).toBeNull();
+      expect(auth.status).toBe('signed-out');
+      expect(scopes()).toEqual(['global', 'local']);
+      // Cancelado de verdade: uma resposta atrasada do global apagaria a sessão de quem entrasse depois.
+      expect(fetchFn.mock.calls[0]![1]?.signal?.aborted).toBe(true);
+      // O aviso do `local` ao servidor também não prende a saída.
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      await act(done);
+    });
+
+    it('outra sessão entrou em outra aba durante a espera: ela fica guardada', async () => {
+      localStorage.setItem(KEY, stored('ana', 's1'));
+      await open();
+      fetchFn.mockImplementation(never);
+      const done = leave();
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      const next = stored('bia', 's2');
+      localStorage.setItem(KEY, next);
+      await act(() => vi.advanceTimersByTimeAsync(3_100));
+      await act(done);
+      expect(localStorage.getItem(KEY)).toBe(next);
+      expect(scopes()).toEqual(['global']);
+    });
+  });
 });
