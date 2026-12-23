@@ -10,7 +10,7 @@ export function useLoans() {
   return useQuery(loansQuery(useApi()));
 }
 
-export const loanQuery = (api: ApiClient, id: string) => ({ queryKey: ['loans', id], queryFn: () => api.get<LoanDetailDTO>(`/loans/${id}`) });
+export const loanQuery = (api: ApiClient, id: string) => ({ queryKey: ['loans', id], queryFn: () => api.get<LoanDetailDTO>(`/loans/${encodeURIComponent(id)}`) });
 
 /** `enabled: false` enquanto o empréstimo é excluído, para a invalidação não pedir um recurso apagado. */
 export function useLoan(id: string, enabled = true) {

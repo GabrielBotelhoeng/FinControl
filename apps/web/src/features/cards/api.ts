@@ -9,7 +9,7 @@ export type InvoiceDetailDTO = InvoiceDTO & { transactions: TransactionDTO[] };
 /** As faturas do cartão, da mais recente para a mais antiga, a aberta primeiro (contrato do `GET /cards/:id/invoices`). */
 export const cardInvoicesQuery = (api: ApiClient, cardId: string) => ({
   queryKey: ['cards', cardId, 'invoices'],
-  queryFn: () => api.get<InvoiceDTO[]>(`/cards/${cardId}/invoices`),
+  queryFn: () => api.get<InvoiceDTO[]>(`/cards/${encodeURIComponent(cardId)}/invoices`),
 });
 
 export function useCardInvoices(cardId: string) {

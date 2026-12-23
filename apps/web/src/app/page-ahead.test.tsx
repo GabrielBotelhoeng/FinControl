@@ -63,6 +63,14 @@ describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () =>
     await waitFor(() => expect(app.asked()).toEqual([...ahead, ...onMount].sort()));
   }, 15_000);
 
+  it.each([['/dividas', '/debts/..%2Fme'], ['/emprestimos', '/loans/..%2Fme'], ['/cartoes', '/cards/..%2Fme/invoices']])(
+    '%s com barra codificada no id (%s): o id do endereço não vira outro caminho da API (CodeRabbit, PR #53)', async (page, path) => {
+      rememberPlan('u1', PRO_SUBSCRIPTION, 1);
+      const app = await openApp(`${page}/..%2Fme`);
+      expect(app.asked()).toContain(`${path} {}`);
+      expect(app.asked().join()).not.toContain('../');
+    }, 15_000);
+
   it('sem lembrança desta conta (primeira visita ou outra pessoa no aparelho), só a assinatura é pedida', async () => {
     rememberPlan('outra-pessoa', PRO_SUBSCRIPTION, 1);
     const app = await openApp('/calendario');

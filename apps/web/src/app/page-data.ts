@@ -40,7 +40,7 @@ type Context = {
 
 /**
  * O que cada tela pede ao abrir, com as mesmas opções de consulta dos hooks dela: a tela encontra o pedido em andamento (ou
- * pronto) e não repete. O page-ahead.test.tsx confere rota por rota. `pro`: tela que só o plano Pro abre.
+ * pronto) e não repete. O id do endereço vai codificado na consulta: `..%2Fme` não pode virar outro caminho da API. O page-ahead.test.tsx confere rota por rota. `pro`: tela que só o plano Pro abre.
  */
 const PAGES: { path: string; pro?: boolean; load: (c: Context) => void }[] = [
   {

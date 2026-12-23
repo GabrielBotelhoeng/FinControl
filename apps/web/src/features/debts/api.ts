@@ -12,7 +12,7 @@ export function useDebts() {
   return useQuery(debtsQuery(useApi()));
 }
 
-export const debtQuery = (api: ApiClient, id: string) => ({ queryKey: ['debts', id], queryFn: () => api.get<DebtDetailDTO>(`/debts/${id}`) });
+export const debtQuery = (api: ApiClient, id: string) => ({ queryKey: ['debts', id], queryFn: () => api.get<DebtDetailDTO>(`/debts/${encodeURIComponent(id)}`) });
 
 /** `enabled: false` enquanto a dívida é excluída, para a invalidação não pedir um recurso apagado. */
 export function useDebt(id: string, enabled = true) {
