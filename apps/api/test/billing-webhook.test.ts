@@ -145,7 +145,7 @@ describe('webhook do Mercado Pago (sub-projeto 25, critério 3)', () => {
   it('cobrança de outra assinatura da mesma conta: 200 e nada muda (Review Focus 3)', async () => {
     const { app, mp, notify } = setup();
     const user = await subscribed(app, 'alheio@fincontrol.dev');
-    mp.preapprovals.set('pre_x', { id: 'pre_x', status: 'authorized', externalReference: user.id, nextPaymentDate: new Date(FIXED_NOW.getTime() + 400 * DAY_MS), amountCents: 1999, frequencyMonths: 1 });
+    mp.preapprovals.set('pre_x', { id: 'pre_x', status: 'authorized', externalReference: user.id, nextPaymentDate: new Date(FIXED_NOW.getTime() + 400 * DAY_MS), startDate: null, amountCents: 1999, frequencyMonths: 1 });
     mp.authorized.set('903', { id: '903', preapprovalId: 'pre_x', status: 'processed', paymentStatus: 'approved' });
     await notify('subscription_authorized_payment', '903', 'ev5').expect(200);
     expect(await row(user.id)).toMatchObject({ status: 'trial' });

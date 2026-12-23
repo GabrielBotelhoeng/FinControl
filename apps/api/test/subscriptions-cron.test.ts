@@ -18,8 +18,10 @@ import { resetDb, testDb } from './helpers/db';
 const SECRET = process.env.CRON_SECRET!;
 const notified: { userId: string; deleteAt: Date }[] = [];
 const notifier: Notifier = { async subscriptionExpired(input) { notified.push(input); } };
-const on = buildTestApp({ config: { ...loadConfig(), BILLING_ENFORCED: true }, notifier });
-const off = buildTestApp({ config: { ...loadConfig(), BILLING_ENFORCED: false } });
+/** Sem as credenciais do Mercado Pago, mesmo que o ambiente as tenha: a rotina nunca fala com o de verdade. */
+const config = { ...loadConfig(), MP_ACCESS_TOKEN: undefined, MP_WEBHOOK_SECRET: undefined };
+const on = buildTestApp({ config: { ...config, BILLING_ENFORCED: true }, notifier });
+const off = buildTestApp({ config: { ...config, BILLING_ENFORCED: false } });
 const ago = (days: number) => new Date(FIXED_NOW.getTime() - days * DAY_MS);
 const ahead = (days: number) => new Date(FIXED_NOW.getTime() + days * DAY_MS);
 const run = (app: typeof on.app) => request(app).get('/api/v1/internal/cron/subscriptions').set('Authorization', `Bearer ${SECRET}`);

@@ -16,7 +16,7 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
   it('cria a assinatura autorizada com start_date, valor em reais e external_reference', async () => {
     const f = fakeFetch(201, {
       id: 'pre_1', status: 'authorized', external_reference: 'u1', next_payment_date: '2026-12-09T15:00:00.000-03:00',
-      auto_recurring: { transaction_amount: 19.99, frequency: 1, frequency_type: 'months' },
+      auto_recurring: { transaction_amount: 19.99, frequency: 1, frequency_type: 'months', start_date: '2026-12-09T14:00:00.000-04:00' },
     });
     const mp = createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn });
     const pre = await mp.createPreapproval({
@@ -29,7 +29,7 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
       reason: 'FinControl Pro mensal', external_reference: 'u1', payer_email: 'a@b.com', card_token_id: 'tok', back_url: 'https://app/perfil', status: 'authorized',
       auto_recurring: { frequency: 1, frequency_type: 'months', transaction_amount: 19.99, currency_id: 'BRL', start_date: '2026-12-09T18:00:00.000Z' },
     });
-    expect(pre).toEqual({ id: 'pre_1', status: 'authorized', externalReference: 'u1', nextPaymentDate: new Date('2026-12-09T18:00:00.000Z'), amountCents: 1999, frequencyMonths: 1 });
+    expect(pre).toEqual({ id: 'pre_1', status: 'authorized', externalReference: 'u1', nextPaymentDate: new Date('2026-12-09T18:00:00.000Z'), startDate: new Date('2026-12-09T18:00:00.000Z'), amountCents: 1999, frequencyMonths: 1 });
   });
 
   it('sem teste (volta de quem já usou), não manda start_date', async () => {
@@ -92,6 +92,57 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
       const f = fakeFetch(200, { results: [] });
       await expect(createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).listLivePreapprovals()).rejects.toThrow(/incompleta/);
     });
+  });
+
+  describe('listLivePreapprovals, revisão do PR #69', () => {
+    const page = (total: number, ids: number[]) => ({ paging: { total }, results: ids.map((n) => ({ id: `pre_${n}`, status: 'authorized', external_reference: `u${n}` })) });
+    const answering = (authorized: object[]) => {
+      const urls: URL[] = [];
+      const fetchFn = (async (url: string | URL | Request) => {
+        const u = new URL(String(url));
+        urls.push(u);
+        const body = u.searchParams.get('status') === 'authorized' ? authorized.shift() : { paging: { total: 0 }, results: [] };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }) as unknown as typeof fetch;
+      return { mp: createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn }), urls };
+    };
+
+    it('o total muda entre as páginas: erro, porque uma viva pode ter sido pulada', async () => {
+      // A primeira página traz 0 a 49 de 51; uma delas é cancelada, a 50 escorrega para a posição 49 e a página 2 vem vazia.
+      const { mp } = answering([page(51, Array.from({ length: 50 }, (_, n) => n)), page(50, [])]);
+      await expect(mp.listLivePreapprovals()).rejects.toThrow(/mudou/);
+    });
+
+    it('com o e-mail do pagador, a busca filtra por ele; sem, traz todas', async () => {
+      const one = answering([page(1, [1])]);
+      await one.mp.listLivePreapprovals('ana+teste@fincontrol.dev');
+      expect(one.urls.map((u) => u.searchParams.get('payer_email'))).toEqual(Array(3).fill('ana+teste@fincontrol.dev'));
+      const all = answering([page(1, [1])]);
+      await all.mp.listLivePreapprovals();
+      expect(all.urls.some((u) => u.searchParams.has('payer_email'))).toBe(false);
+    });
+  });
+
+  it('lista as cobranças de uma assinatura, em todas as páginas; lista incompleta é erro', async () => {
+    const charge = (n: number) => ({ id: n, preapproval_id: 'pre_1', status: 'processed', transaction_amount: 19.99, payment: { id: n, status: 'approved' } });
+    const pages = (total: number) => {
+      const urls: URL[] = [];
+      const fetchFn = (async (url: string | URL | Request) => {
+        const u = new URL(String(url));
+        urls.push(u);
+        const offset = Number(u.searchParams.get('offset'));
+        return new Response(JSON.stringify({ paging: { total }, results: [charge(1), charge(2), charge(3)].slice(offset, offset + 2) }), { status: 200 });
+      }) as unknown as typeof fetch;
+      return { mp: createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn }), urls };
+    };
+    const ok = pages(3);
+    const charges = await ok.mp.listCharges('pre_1');
+    expect(charges.map((c) => c.id)).toEqual(['1', '2', '3']);
+    expect(charges[0]).toEqual({ id: '1', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved', amountCents: 1999 });
+    // Com `limit=20` ou mais, esta busca responde 400 (sandbox, 2026-12-23).
+    expect(ok.urls.every((u) => Number(u.searchParams.get('limit')) <= 12)).toBe(true);
+    expect(ok.urls.every((u) => u.pathname === '/authorized_payments/search' && u.searchParams.get('preapproval_id') === 'pre_1')).toBe(true);
+    await expect(pages(4).mp.listCharges('pre_1')).rejects.toThrow(/incompleta/);
   });
 
   it('order do Pix com idempotência, valor em texto e o QR code', async () => {

@@ -61,7 +61,14 @@ Saída do comando: `0` = pronto (ou feito), `1` = bloqueado (veja `reason`), `2`
 
 ### Cobrança de uma assinatura que sobrou (`charge_held`)
 
-Se a resposta da criação se perde, a assinatura pode existir no Mercado Pago sem estar em nenhuma conta. A API a recupera ou cancela na tentativa seguinte, no aviso e na rotina diária (`strays` na resposta do cron). Se ela já tiver cobrado, a API cancela a assinatura, escreve no log "estornar pelo painel" e grava a cobrança em `billing_events`: `id` = `charge-held:<cobrança>`, `resource_id` = `<conta>:<assinatura>`.
+Se a resposta da criação se perde, a assinatura pode existir no Mercado Pago sem estar em nenhuma conta. A API a recupera ou cancela na tentativa seguinte, no aviso e na rotina diária (`strays` na resposta do cron). Se ela já tiver cobrado, a cobrança vai para `billing_events` (`id` = `charge-held:<cobrança>`, `resource_id` = `<conta>:<assinatura>`), e o log diz "estornar pelo painel". Uma cobrança que já deu acesso (`charge-applied:<cobrança>`) nunca entra aqui.
+
+**O registro depende de uma destas duas coisas:** o aviso da cobrança (`subscription_authorized_payment`) ser processado, ou a rotina diária cancelar a sobra e conseguir ler as cobranças dela. Ele **não** é feito quando a sobra é cancelada pela tentativa seguinte ou pelo aviso da assinatura e o aviso da cobrança nunca chega. Nos casos abaixo, abrir a assinatura no painel do Mercado Pago e procurar cobranças aprovadas:
+
+- log "assinatura que sobrou de uma tentativa anterior cancelada" ou "assinatura sem conta cancelada no Mercado Pago", sem a linha `charge-held` correspondente;
+- log "não foi possível registrar as cobranças dela" (a rotina cancelou, mas a leitura falhou; ela conta em `strays.failed` e não se repete no dia seguinte).
+
+A busca feita ao assinar filtra pelo e-mail do pagador. Se a pessoa trocar de e-mail depois de uma resposta perdida, a sobra só é achada pelo aviso ou pela rotina diária, que olha todas as assinaturas.
 
 1. Listar (só leitura): `select id, resource_id, received_at from billing_events where type = 'charge_held' order by received_at desc;`
 2. No painel do Mercado Pago, abrir a assinatura do `resource_id`, conferir que está cancelada e estornar a cobrança.
