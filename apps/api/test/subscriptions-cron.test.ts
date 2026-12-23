@@ -94,7 +94,7 @@ describe('rotina diária das assinaturas (critério 4)', () => {
 
   it('com a chave desligada, não faz nada', async () => {
     const id = await account({ status: 'expired', expiredAt: ago(60) });
-    expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 0, failed: 0 });
+    expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 0, failed: 0, strays: { canceled: 0, unknown: 0, failed: 0 } });
     expect(await testDb.profile.findUnique({ where: { id } })).not.toBeNull();
   });
 
@@ -102,7 +102,7 @@ describe('rotina diária das assinaturas (critério 4)', () => {
     const pending = await account({ status: 'active', plan: 'pro', currentPeriodEnd: ahead(30) });
     await testDb.deletedUser.create({ data: { id: pending } });
     const old = await account({ status: 'expired', expiredAt: ago(60) });
-    expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 1, failed: 0 });
+    expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 1, failed: 0, strays: { canceled: 0, unknown: 0, failed: 0 } });
     expect(await testDb.profile.findUnique({ where: { id: pending } })).toBeNull();
     // Expirar e apagar por idade continuam atrás da chave.
     expect(await testDb.profile.findUnique({ where: { id: old } })).not.toBeNull();

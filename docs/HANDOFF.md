@@ -59,6 +59,16 @@ Saída do comando: `0` = pronto (ou feito), `1` = bloqueado (veja `reason`), `2`
 - ignorar um `ESTADO INCONSISTENTE`: rode o relatório na hora e resolva com `--fix-price` antes de qualquer outra coisa;
 - versionar o `.env.settle` ou colar o token do Mercado Pago, a URL do banco, o e-mail ou qualquer dado do cartão no chat, em issue ou em log.
 
+### Cobrança de uma assinatura que sobrou (`charge_held`)
+
+Se a resposta da criação se perde, a assinatura pode existir no Mercado Pago sem estar em nenhuma conta. A API a recupera ou cancela na tentativa seguinte, no aviso e na rotina diária (`strays` na resposta do cron). Se ela já tiver cobrado, a API cancela a assinatura, escreve no log "estornar pelo painel" e grava a cobrança em `billing_events`: `id` = `charge-held:<cobrança>`, `resource_id` = `<conta>:<assinatura>`.
+
+1. Listar (só leitura): `select id, resource_id, received_at from billing_events where type = 'charge_held' order by received_at desc;`
+2. No painel do Mercado Pago, abrir a assinatura do `resource_id`, conferir que está cancelada e estornar a cobrança.
+3. Não apagar a linha: ela é o histórico. O `billing:settle-upgrade` não trata este caso (ele só acerta upgrade retido).
+
+`strays.unknown` maior que zero: há assinatura viva cuja referência não é de nenhuma conta deste banco. A rotina não a cancela; conferir no painel.
+
 ## Sub-projeto 25: pagamento com Mercado Pago (2026-12-02, branch feat/pagamento-mercado-pago)
 
 - **Spec e plano:** `docs/superpowers/specs/2026-12-02-fincontrol-sp25-pagamento-mercado-pago-design.md` (M1–M11) e `docs/superpowers/plans/2026-12-02-fincontrol-sp25-pagamento-mercado-pago.md`. Terceiro dos quatro sub-projetos da assinatura (backup → planos e acesso → **pagamento** → lançamento). São duas chaves diferentes: **`BILLING_ENFORCED` controla o acesso** (bloqueio por plano, teste, expiração e rotina diária) e também liga a **criação de pagamentos** (assinar no cartão e gerar Pix respondem 503 com ela desligada, mesmo com credenciais, CodeRabbit PR #49); **as credenciais do Mercado Pago (`MP_ACCESS_TOKEN`, `MP_WEBHOOK_SECRET`) ligam o pagamento em si** (sem elas, todas as rotas de pagamento respondem 503 e a web mostra "O pagamento está indisponível agora"). Trocar plano, cancelar, trocar o cartão e o aviso do Mercado Pago seguem com a chave desligada, para quem já paga. Em produção, a chave está **desligada**.

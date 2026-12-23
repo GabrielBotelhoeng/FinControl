@@ -104,6 +104,11 @@ export type MpPayment = { id: string; status: string; statusDetail: string | nul
 export interface MercadoPagoClient {
   createPreapproval(input: CreatePreapprovalInput): Promise<MpPreapproval>;
   getPreapproval(id: string): Promise<MpPreapproval>;
+  /**
+   * Todas as assinaturas não canceladas, de TODAS as contas: quem chama compara o `externalReference`. Lança se não
+   * conseguir a lista inteira.
+   */
+  listLivePreapprovals(): Promise<MpPreapproval[]>;
   updatePreapproval(id: string, patch: PreapprovalPatch): Promise<MpPreapproval>;
   getAuthorizedPayment(id: string): Promise<MpAuthorizedPayment>;
   createPixOrder(input: CreatePixOrderInput): Promise<MpOrder>;
@@ -114,6 +119,11 @@ export interface MercadoPagoClient {
 
 /** A documentação usa as duas grafias. */
 export const isCanceledStatus = (status: string): boolean => status === 'cancelled' || status === 'canceled';
+
+const CALL_TIMEOUT_MS = 10_000;
+/** A busca inteira, com todas as páginas: ela roda sob a trava da conta. */
+const SEARCH_TIMEOUT_MS = 8_000;
+const SEARCH_PAGE = 50;
 
 type Raw = Record<string, unknown>;
 const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : typeof v === 'number' ? String(v) : null);
@@ -209,13 +219,13 @@ function toOrder(r: Raw): MpOrder {
 export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: typeof fetch }): MercadoPagoClient {
   const fetchFn = opts.fetchFn ?? fetch;
 
-  async function call(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, extra: Record<string, string> = {}): Promise<Raw> {
+  async function call(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, extra: Record<string, string> = {}, timeoutMs = CALL_TIMEOUT_MS): Promise<Raw> {
     const res = await fetchFn(`${BASE}${path}`, {
       method,
       headers: { Authorization: `Bearer ${opts.accessToken}`, 'Content-Type': 'application/json', Accept: 'application/json', ...extra },
       body: body === undefined ? undefined : JSON.stringify(body),
       // Bem abaixo dos 22 s que o Mercado Pago espera pela resposta do aviso.
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const parsed = (await res.json().catch(() => undefined)) as Raw | undefined;
     // Corpo ilegível só é tolerado ao montar o erro; num 2xx, lança (o aviso vira 500 e o Mercado Pago reenvia).
@@ -256,6 +266,31 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
     },
     async getPreapproval(preapprovalId) {
       return toPreapproval(await call('GET', `/preapproval/${id(preapprovalId)}`));
+    },
+    /**
+     * A busca ignora o filtro `external_reference` (conferido no sandbox em 2026-12-23: um id inventado devolve tudo) e
+     * pode mandar menos itens por página que o `limit`. Por isso ela percorre todas as páginas, avançando pelo que
+     * chegou, e uma lista menor que o total é erro: "não achei" por engano criaria uma segunda assinatura.
+     */
+    async listLivePreapprovals() {
+      const deadline = Date.now() + SEARCH_TIMEOUT_MS;
+      const found = new Map<string, MpPreapproval>();
+      for (let offset = 0; ; ) {
+        const left = deadline - Date.now();
+        if (left <= 0) throw new Error('Mercado Pago: a busca de assinaturas passou do tempo');
+        const page = await call('GET', `/preapproval/search?status=pending,authorized,paused&limit=${SEARCH_PAGE}&offset=${offset}`, undefined, {}, left);
+        const total = (page.paging as Raw | undefined)?.total;
+        const results = page.results;
+        if (typeof total !== 'number' || !Array.isArray(results)) throw new Error('Mercado Pago respondeu uma busca de assinaturas incompleta');
+        for (const item of results as Raw[]) {
+          const pre = toPreapproval(item);
+          found.set(pre.id, pre);
+        }
+        offset += results.length;
+        if (offset < total && results.length > 0) continue;
+        if (found.size < total) throw new Error('Mercado Pago respondeu uma busca de assinaturas incompleta');
+        return [...found.values()].filter((p) => !isCanceledStatus(p.status));
+      }
     },
     async updatePreapproval(preapprovalId, patch) {
       const body: Raw = {};

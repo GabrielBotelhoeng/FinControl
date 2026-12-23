@@ -57,6 +57,11 @@ export function fakeMercadoPago() {
   let failNext: MercadoPagoError | null = null;
   /** A próxima `updatePreapproval` aplica a mudança na hora e só responde depois de `ms` (rede lenta). */
   let slowNext = 0;
+  /** A próxima assinatura é criada, mas a resposta se perde (tempo esgotado). `hidden`: a busca seguinte ainda não a vê. */
+  let loseNext: { hidden: boolean } | null = null;
+  const hidden = new Set<string>();
+  let searchDown = false;
+  let searches = 0;
 
   function step(op: string, args: unknown[]) {
     calls.push({ op, args });
@@ -78,7 +83,21 @@ export function fakeMercadoPago() {
         amountCents: PLAN_PRICES_CENTS[input.plan][input.cycle], frequencyMonths: CYCLE_MONTHS[input.cycle],
       };
       preapprovals.set(p.id, p);
+      const lost = loseNext;
+      loseNext = null;
+      if (lost) {
+        if (lost.hidden) hidden.add(p.id);
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      }
       return { ...p };
+    },
+    // Fora de `calls` e do `failNext`: os testes antigos contam as outras chamadas. Devolve as de TODAS as contas.
+    async listLivePreapprovals() {
+      searches += 1;
+      if (searchDown) throw new MercadoPagoError(503, null);
+      const live = [...preapprovals.values()].filter((p) => p.status !== 'cancelled' && !hidden.has(p.id)).map((p) => ({ ...p }));
+      hidden.clear();
+      return live;
     },
     async getPreapproval(id) {
       step('getPreapproval', [id]);
@@ -150,6 +169,13 @@ export function fakeMercadoPago() {
     goDown() {
       failNext = new MercadoPagoError(503, null);
     },
+    loseCreateResponse(opts: { hidden?: boolean } = {}) {
+      loseNext = { hidden: opts.hidden ?? false };
+    },
+    setSearchDown(down: boolean) {
+      searchDown = down;
+    },
+    searches: () => searches,
     slowUpdate(ms: number) {
       slowNext = ms;
     },

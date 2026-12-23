@@ -291,6 +291,21 @@ export function createBillingRepository(db: Db) {
       const event = await db.billingEvent.findUnique({ where: { id }, select: { processedAt: true } });
       return event?.processedAt === null;
     },
+    /** Esta assinatura do Mercado Pago é a de alguma conta? */
+    async isLinked(providerRef: string): Promise<boolean> {
+      return (await db.subscription.count({ where: { providerRef } })) > 0;
+    },
+    /**
+     * Cobrança aprovada de uma assinatura que não é a da conta: fica em `billing_events` (`charge-held:<cobrança>`, com
+     * `<conta>:<assinatura>`) para o estorno manual, como `pix-held` e `upgrade-held`. Fora da transação, para ficar
+     * gravada mesmo se o cancelamento falhar.
+     */
+    async holdCharge(chargeId: string, userId: string, preapprovalId: string, now: Date): Promise<void> {
+      await db.billingEvent.createMany({
+        data: [{ id: `charge-held:${chargeId}`, type: 'charge_held', resourceId: `${userId}:${preapprovalId}`, receivedAt: now, processedAt: now }],
+        skipDuplicates: true,
+      });
+    },
     async finishEvent(id: string, now: Date): Promise<void> {
       await db.billingEvent.update({ where: { id }, data: { processedAt: now } });
     },

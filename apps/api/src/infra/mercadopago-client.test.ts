@@ -59,6 +59,37 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     expect(json(f.calls[2]!)).toEqual({ auto_recurring: { transaction_amount: 199.9, currency_id: 'BRL', frequency: 12, frequency_type: 'months' } });
   });
 
+  describe('assinaturas vivas (a busca do Mercado Pago ignora o external_reference)', () => {
+    const item = (n: number, status = 'authorized') => ({ id: `pre_${n}`, status, external_reference: `u${n}`, auto_recurring: { transaction_amount: 19.99, frequency: 1, frequency_type: 'months' } });
+    /** Como o Mercado Pago: 10 por página, qualquer que seja o `limit` pedido. */
+    function paged(items: unknown[], total = items.length) {
+      const urls: URL[] = [];
+      const fn = (async (url: string | URL | Request) => {
+        const u = new URL(String(url));
+        urls.push(u);
+        const offset = Number(u.searchParams.get('offset'));
+        return new Response(JSON.stringify({ paging: { offset, limit: 10, total }, results: items.slice(offset, offset + 10) }), { status: 200 });
+      }) as unknown as typeof fetch;
+      return { mp: createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: fn }), urls };
+    }
+
+    it('percorre todas as páginas e deixa de fora as canceladas', async () => {
+      const { mp, urls } = paged([...Array.from({ length: 12 }, (_, n) => item(n)), item(12, 'cancelled')]);
+      const live = await mp.listLivePreapprovals();
+      expect(live.map((p) => p.externalReference)).toEqual(Array.from({ length: 12 }, (_, n) => `u${n}`));
+      expect(live[0]).toMatchObject({ amountCents: 1999, frequencyMonths: 1 });
+      expect(urls.map((u) => u.searchParams.get('offset'))).toEqual(['0', '10']);
+      expect(urls[0]!.pathname).toBe('/preapproval/search');
+      expect(urls[0]!.searchParams.get('status')).toBe('pending,authorized,paused');
+    });
+
+    it('lista incompleta ou sem o total é erro, nunca "não achei"', async () => {
+      await expect(paged([item(1)], 5).mp.listLivePreapprovals()).rejects.toThrow(/incompleta/);
+      const f = fakeFetch(200, { results: [] });
+      await expect(createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).listLivePreapprovals()).rejects.toThrow(/incompleta/);
+    });
+  });
+
   it('order do Pix com idempotência, valor em texto e o QR code', async () => {
     const f = fakeFetch(201, {
       id: 'ORD01ABC', status: 'action_required', status_detail: 'waiting_transfer', external_reference: 'pix_u1_pro', total_amount: '199.90',

@@ -3,7 +3,7 @@ import { CYCLE_MONTHS, PLAN_PRICES_CENTS, planFromPrice, type BillingCycle, type
 import { addMonthsUtc, trialEndFrom, yearlyUpgradeOffer, type SubscriptionState } from '../../domain/plans';
 import { ConflictError, ForbiddenError, ServiceUnavailableError, UnauthorizedError, UnprocessableError } from '../../http/errors';
 import type { Logger } from '../../infra/logger';
-import { isCanceledStatus, MercadoPagoError, type MercadoPagoClient } from '../../infra/mercadopago-client';
+import { isCanceledStatus, MercadoPagoError, type CreatePreapprovalInput, type MercadoPagoClient, type MpPreapproval } from '../../infra/mercadopago-client';
 import { verifyMercadoPagoSignature } from '../../infra/mercadopago-signature';
 import type { AuthClaims } from '../../infra/token-verifier';
 import { emailHash } from '../subscriptions/subscriptions.repository';
@@ -18,6 +18,8 @@ export const UPGRADE_FAILED = 'Não conseguimos fazer o pagamento agora, tente d
 export const UPGRADE_HELD_MESSAGE = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
 export const UNAVAILABLE = 'O pagamento está indisponível agora. Tente de novo em alguns minutos.';
 const PIX_MINUTES = 30;
+/** Assinar faz até cinco chamadas ao Mercado Pago sob a trava: duas buscas (8 s cada), dois cancelamentos e a criação (10 s cada). */
+const SUBSCRIBE_TIMEOUT_MS = 60_000;
 
 export type BillingServiceDeps = {
   repo: BillingRepository;
@@ -95,9 +97,9 @@ export function createBillingService(deps: BillingServiceDeps) {
   }
 
   /** Roda a ação da pessoa sob a trava da conta (CodeRabbit PR #49); 409 se a conta foi apagada no meio. */
-  async function locked<T>(claims: AuthClaims, fn: (ops: AccountOps) => Promise<T>): Promise<T> {
+  async function locked<T>(claims: AuthClaims, fn: (ops: AccountOps) => Promise<T>, opts?: { timeoutMs: number }): Promise<T> {
     if (claims.isAnonymous) throw new ForbiddenError('A conta demo não assina planos. Crie sua conta para assinar.');
-    const done = await deps.repo.withAccount(claims.userId, fn);
+    const done = await deps.repo.withAccount(claims.userId, fn, opts);
     if (done === null) throw new ConflictError('Sua conta foi excluída.');
     return done;
   }
@@ -126,6 +128,55 @@ export function createBillingService(deps: BillingServiceDeps) {
       }
       throw err;
     }
+  }
+
+  /** As assinaturas desta conta que estão vivas no Mercado Pago, comparadas aqui (a busca de lá não filtra por conta). */
+  const liveOf = async (mp: MercadoPagoClient, userId: string): Promise<MpPreapproval[]> =>
+    (await mp.listLivePreapprovals()).filter((p) => p.externalReference?.toLowerCase() === userId.toLowerCase());
+
+  /**
+   * Cria a assinatura sem nunca deixar duas. Antes, cancela a que sobrou de uma tentativa cuja resposta se perdeu; sem
+   * conseguir conferir ou cancelar, nada é criado. Depois de um resultado desconhecido (tempo esgotado, rede, 5xx,
+   * corpo ilegível), procura a que acabou de nascer. Sob a trava da conta: toda viva desta conta é desta tentativa.
+   */
+  async function createOnce(mp: MercadoPagoClient, input: CreatePreapprovalInput): Promise<MpPreapproval> {
+    for (const old of await callMp(() => liveOf(mp, input.userId), UNAVAILABLE)) {
+      await cancelRemote(mp, old.id, UNAVAILABLE);
+      deps.logger.warn({ userId: input.userId, preapprovalId: old.id }, 'assinatura que sobrou de uma tentativa anterior cancelada antes de criar outra');
+    }
+    try {
+      return await mp.createPreapproval(input);
+    } catch (err) {
+      if (!(err instanceof MercadoPagoError && err.refused)) {
+        const born = await liveOf(mp, input.userId).catch(() => []);
+        const mine = born.find(
+          (p) => p.status === 'authorized' && p.amountCents === PLAN_PRICES_CENTS[input.plan][input.cycle] && p.frequencyMonths === CYCLE_MONTHS[input.cycle],
+        );
+        if (mine) {
+          deps.logger.warn({ userId: input.userId, preapprovalId: mine.id }, 'a resposta do Mercado Pago se perdeu, mas a assinatura foi criada: recuperada pela busca');
+          return mine;
+        }
+      }
+      throw translateCard(err, SUBSCRIBE_FAILED);
+    }
+  }
+
+  /**
+   * Assinatura viva que não é a de nenhuma conta: cancela, para a pessoa não ser cobrada em dobro. Sob a trava, então
+   * uma criação em andamento termina antes. Só mexe quando a referência é de uma conta nossa, viva ou excluída; de
+   * conta desconhecida (outro ambiente ou outra integração), só avisa. O erro sai cru.
+   */
+  async function cancelStray(mp: MercadoPagoClient, preapprovalId: string, userId: string): Promise<'linked' | 'canceled' | 'unknown'> {
+    const settle = async (): Promise<'linked' | 'canceled'> => {
+      if (await deps.repo.isLinked(preapprovalId)) return 'linked';
+      await cancelForWebhook(mp, preapprovalId);
+      return 'canceled';
+    };
+    // Nulo = conta excluída: não há mais trava a esperar.
+    const result = (await deps.repo.withAccount(userId, async (ops) => ((await ops.read()) ? settle() : ('unknown' as const)))) ?? (await settle());
+    if (result === 'canceled') deps.logger.warn({ userId, preapprovalId }, 'assinatura sem conta cancelada no Mercado Pago');
+    if (result === 'unknown') deps.logger.warn({ preapprovalId }, 'assinatura viva de uma conta desconhecida: conferir no painel do Mercado Pago');
+    return result;
   }
 
   /** Cancela uma assinatura criada que não chegou a ser gravada; se nem isso der, deixa no log para cancelar à mão. */
@@ -287,7 +338,9 @@ export function createBillingService(deps: BillingServiceDeps) {
     if (isCanceledStatus(pre.status) || pre.status === 'paused') {
       const done = await deps.repo.markCanceledByProvider(userId, pre.id, deps.clock());
       deps.logger.info({ userId, preapprovalId: pre.id, status: pre.status, done }, 'assinatura encerrada pelo Mercado Pago');
+      return;
     }
+    await cancelStray(client(), pre.id, userId);
   }
 
   async function onAuthorizedPayment(id: string): Promise<void> {
@@ -315,7 +368,11 @@ export function createBillingService(deps: BillingServiceDeps) {
         return ops.activateCharge(pre.id, charge.id || id, { charged, periodEnd }, deps.clock());
       })) ?? 'other';
     if (result === 'unknown') deps.logger.error({ chargeId: id, preapprovalId }, 'cobrança aprovada que não bate com nenhuma conta ou preço');
-    else if (result === 'other') deps.logger.warn({ userId, preapprovalId }, 'cobrança aprovada de uma assinatura que não é a da conta');
+    else if (result === 'other') {
+      await deps.repo.holdCharge(charge.id || id, userId, preapprovalId, deps.clock());
+      deps.logger.error({ chargeId: charge.id || id, userId, preapprovalId }, 'cobrança aprovada de uma assinatura que não é a da conta: estornar pelo painel do Mercado Pago (billing_events charge-held)');
+      await cancelStray(mp, preapprovalId, userId);
+    }
     else if (result === 'duplicate') deps.logger.info({ type: 'subscription_authorized_payment', resourceId: id }, 'Aviso repetido ignorado');
   }
 
@@ -437,17 +494,13 @@ export function createBillingService(deps: BillingServiceDeps) {
         }
         const trial = sub.status === 'incomplete' && (hash === null || (await ops.claimTrial(hash, now)));
         const startDate = trial ? trialEndFrom(now) : null;
-        const pre = await mp
-          .createPreapproval({
-            userId: claims.userId, plan: input.plan, cycle: input.cycle, cardTokenId: input.cardToken, payerEmail: email, startDate, backUrl: `${deps.webOrigin}/perfil`,
-          })
-          .catch((err: unknown) => {
-            throw translateCard(err, SUBSCRIBE_FAILED);
-          });
+        const pre = await createOnce(mp, {
+          userId: claims.userId, plan: input.plan, cycle: input.cycle, cardTokenId: input.cardToken, payerEmail: email, startDate, backUrl: `${deps.webOrigin}/perfil`,
+        });
         created = pre.id;
         await ops.saveCard({ trialEndsAt: startDate, plan: input.plan, cycle: input.cycle, providerRef: pre.id, cardLast4: input.cardLast4 ?? null });
         return { preapprovalId: pre.id, trial };
-      }).catch(async (err: unknown) => {
+      }, { timeoutMs: SUBSCRIBE_TIMEOUT_MS }).catch(async (err: unknown) => {
         // Criada lá e não gravada aqui (ou o commit falhou): cancela lá, para não sobrar uma recorrência sem conta.
         if (created) await compensate(claims.userId, created);
         // A transação desfez o `markCanceled` (e a reserva do teste, que deve mesmo voltar); o cancelamento lá não volta.
@@ -642,6 +695,36 @@ export function createBillingService(deps: BillingServiceDeps) {
     },
 
     /** M8: cancela no Mercado Pago; o acesso segue até o fim do período. */
+    /**
+     * Rotina diária: cancela no Mercado Pago as assinaturas nossas que não são de nenhuma conta (a resposta da criação
+     * se perdeu, a pessoa desistiu e o aviso não chegou). Uma falha não para as outras nem a rotina.
+     */
+    async sweepStrays(): Promise<{ canceled: number; unknown: number; failed: number }> {
+      const out = { canceled: 0, unknown: 0, failed: 0 };
+      const { mp } = deps;
+      if (!mp) return out;
+      let live: MpPreapproval[];
+      try {
+        live = await mp.listLivePreapprovals();
+      } catch (err) {
+        deps.logger.error({ err }, 'rotina diária: não foi possível listar as assinaturas do Mercado Pago');
+        return { ...out, failed: 1 };
+      }
+      for (const { id: preapprovalId, externalReference } of live) {
+        try {
+          if (await deps.repo.isLinked(preapprovalId)) continue;
+          const known = externalReference && UUID.test(externalReference);
+          if (!known) deps.logger.warn({ preapprovalId }, 'assinatura viva sem referência de conta: conferir no painel do Mercado Pago');
+          const result = known ? await cancelStray(mp, preapprovalId, externalReference.toLowerCase()) : 'unknown';
+          if (result !== 'linked') out[result] += 1;
+        } catch (err) {
+          out.failed += 1;
+          deps.logger.error({ err, preapprovalId }, 'rotina diária: falha ao cancelar a assinatura sem conta');
+        }
+      }
+      return out;
+    },
+
     async cancel(claims: AuthClaims): Promise<void> {
       const mp = client();
       const ref = await locked(claims, async (ops) => {
