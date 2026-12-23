@@ -1,4 +1,4 @@
-import { createClient, type User } from '@supabase/supabase-js';
+import type { SupabaseClient, User } from '@supabase/supabase-js';
 
 /**
  * O Auth recusou com clareza, antes de apagar (400, 401 como "Invalid API key", 403): o login continua lá. Qualquer
@@ -34,25 +34,31 @@ const toAuthUser = (u: User): AuthUser => ({
 
 /** `fetchFn` só nos testes: o 404 (usuário já apagado) é sucesso, qualquer outra falha lança. */
 export function createSupabaseAuthAdmin(supabaseUrl: string, serviceRoleKey: string, fetchFn?: typeof fetch): AuthAdmin {
-  const client = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    ...(fetchFn ? { global: { fetch: fetchFn } } : {}),
-  });
+  // Só excluir conta e a limpeza diária usam: carrega no primeiro uso, para não atrasar a partida da função (E-014).
+  let client: SupabaseClient | undefined;
+  const authClient = async () => {
+    const { createClient } = await import('@supabase/supabase-js');
+    client ??= createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      ...(fetchFn ? { global: { fetch: fetchFn } } : {}),
+    });
+    return client.auth.admin;
+  };
   return {
     async deleteUser(userId) {
-      const { error } = await client.auth.admin.deleteUser(userId);
+      const { error } = await (await authClient()).deleteUser(userId);
       if (!error || error.status === 404) return;
       const message = `Falha ao excluir usuário no Auth: ${error.message}`;
       if (error.status !== undefined && CLEAR_REFUSALS.has(error.status)) throw new AuthRefusedError(error.status, message);
       throw new Error(message);
     },
     async listUsers(page, perPage) {
-      const { data, error } = await client.auth.admin.listUsers({ page, perPage });
+      const { data, error } = await (await authClient()).listUsers({ page, perPage });
       if (error) throw new Error(`Falha ao listar usuários no Auth: ${error.message}`);
       return data.users.map(toAuthUser);
     },
     async getUser(userId) {
-      const { data, error } = await client.auth.admin.getUserById(userId);
+      const { data, error } = await (await authClient()).getUserById(userId);
       if (error?.status === 404) return null;
       if (error || !data.user) throw new Error(`Falha ao ler usuário no Auth: ${error?.message ?? 'sem usuário'}`);
       return toAuthUser(data.user);

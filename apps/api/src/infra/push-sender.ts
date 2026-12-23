@@ -1,5 +1,3 @@
-// O web-push 4 é ESM só com exports nomeados (sem `default`).
-import { sendNotification } from 'web-push';
 import type { Logger } from './logger';
 
 export type PushTarget = { endpoint: string; p256dh: string; auth: string };
@@ -14,6 +12,8 @@ export type VapidKeys = { publicKey: string; privateKey: string; subject: string
 export function createWebPushSender(vapid: VapidKeys, logger: Pick<Logger, 'warn'>): PushSender {
   return async (target, payload) => {
     try {
+      // Só carrega ao enviar, para não atrasar a partida da função (E-014). ESM só com exports nomeados (sem `default`).
+      const { sendNotification } = await import('web-push');
       await sendNotification(
         { endpoint: target.endpoint, keys: { p256dh: target.p256dh, auth: target.auth } },
         JSON.stringify(payload),
