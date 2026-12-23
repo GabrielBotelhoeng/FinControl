@@ -68,6 +68,8 @@ Se a resposta da criação se perde, a assinatura pode existir no Mercado Pago s
 - log "assinatura que sobrou de uma tentativa anterior cancelada" ou "assinatura sem conta cancelada no Mercado Pago", sem a linha `charge-held` correspondente;
 - log "não foi possível registrar as cobranças dela" (a rotina cancelou, mas a leitura falhou; ela conta em `strays.failed` e não se repete no dia seguinte).
 
+Cobrança de uma assinatura cuja referência é de uma conta desconhecida, ou que está ligada a outra conta, **não** vai para `charge_held` nem cancela nada: fica só o log "cobrança aprovada de uma assinatura que não é a da conta".
+
 A busca feita ao assinar filtra pelo e-mail do pagador. Se a pessoa trocar de e-mail depois de uma resposta perdida, a sobra só é achada pelo aviso ou pela rotina diária, que olha todas as assinaturas.
 
 1. Listar (só leitura): `select id, resource_id, received_at from billing_events where type = 'charge_held' order by received_at desc;`

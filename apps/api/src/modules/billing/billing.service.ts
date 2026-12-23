@@ -25,6 +25,8 @@ const PIX_MINUTES = 30;
 const SUBSCRIBE_TIMEOUT_MS = 90_000;
 /** O que a criação ainda pode levar sob a trava: ela (10 s) e a procura da resposta perdida (3 buscas de 8 s, 5 s de esperas e a conferência pelo id). */
 const CREATE_RESERVE_MS = 50_000;
+/** O que sobra do limite da trava para gravar a assinatura recuperada: a procura da resposta perdida para antes disso. */
+const SAVE_RESERVE_MS = 2_000;
 /** Uma assinatura cobrada na hora nasce depois do pedido: a folga é só para a diferença entre os relógios. */
 const CLOCK_SLACK_MS = 2_000;
 /** A busca do Mercado Pago se atualiza com atraso (uns 2 s no sandbox, em 2026-12-23): as esperas antes de cada procura. */
@@ -163,8 +165,22 @@ export function createBillingService(deps: BillingServiceDeps) {
    * uma já cancelada: procura algumas vezes e confere o estado pelo id antes de aceitar. O início separa esta tentativa
    * de outra com o mesmo preço: é o que pedimos (o Mercado Pago corta os milissegundos) ou, na cobrada na hora, o
    * momento da criação, nunca antes de `askedAt`. O cartão não dá para comparar: a resposta só traz um id de lá.
+   *
+   * Tudo cabe no que resta da trava (`deadline`): depois de ela cair, a pessoa pode assinar de novo, e a procura acharia
+   * a assinatura nova. Só aceita uma que não esteja ligada a nenhuma conta; sem conseguir conferir, não aceita.
    */
-  async function recover(mp: MercadoPagoClient, input: CreatePreapprovalInput, askedAt: Date): Promise<MpPreapproval | null> {
+  async function recover(ops: AccountOps, mp: MercadoPagoClient, input: CreatePreapprovalInput, askedAt: Date, deadline: number): Promise<MpPreapproval | null> {
+    const left = () => deadline - SAVE_RESERVE_MS - Date.now();
+    /** A leitura, ou `fallback` se ela falhar ou se o tempo acabar antes (ela só lê: pode terminar sozinha depois). */
+    const inTime = async <T>(read: () => Promise<T>, fallback: T): Promise<T> => {
+      const ms = left();
+      if (ms <= 0) return fallback;
+      let timer: NodeJS.Timeout | undefined;
+      const expired = new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), ms);
+      });
+      return Promise.race([read().catch(() => fallback), expired]).finally(() => clearTimeout(timer));
+    };
     const startFits = (start: Date | null) => {
       if (!start) return false;
       if (input.startDate) return Math.abs(start.getTime() - input.startDate.getTime()) < 1_000;
@@ -173,11 +189,13 @@ export function createBillingService(deps: BillingServiceDeps) {
     const fits = (p: MpPreapproval) =>
       p.status === 'authorized' && p.amountCents === PLAN_PRICES_CENTS[input.plan][input.cycle] && p.frequencyMonths === CYCLE_MONTHS[input.cycle];
     for (const ms of deps.recoverDelaysMs ?? RECOVER_DELAYS_MS) {
+      if (left() <= ms) break;
       if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
-      for (const found of (await liveOf(mp, input).catch(() => [])).filter(fits)) {
-        const now = await mp.getPreapproval(found.id).catch(() => null);
+      for (const found of (await inTime(() => liveOf(mp, input), [])).filter(fits)) {
+        const now = await inTime(() => mp.getPreapproval(found.id), null);
         // O início só é conferido aqui: a busca não o traz na cobrada na hora.
-        if (now && fits(now) && startFits(now.startDate)) return now;
+        if (!now || !fits(now) || !startFits(now.startDate)) continue;
+        if ((await inTime(() => ops.linkOf(now.id), 'other')) === 'none' && left() > 0) return now;
       }
     }
     return null;
@@ -208,7 +226,7 @@ export function createBillingService(deps: BillingServiceDeps) {
       return await mp.createPreapproval(input);
     } catch (err) {
       if (!(err instanceof MercadoPagoError && err.refused)) {
-        const mine = await recover(mp, input, askedAt);
+        const mine = await recover(ops, mp, input, askedAt, deadline);
         if (mine) {
           deps.logger.warn({ userId: input.userId, preapprovalId: mine.id }, 'a resposta do Mercado Pago se perdeu, mas a assinatura foi criada: recuperada pela busca');
           return mine;
@@ -246,14 +264,20 @@ export function createBillingService(deps: BillingServiceDeps) {
     deps.logger.error({ chargeId, userId, preapprovalId }, 'cobrança aprovada de uma assinatura que não é a da conta: estornar pelo painel do Mercado Pago (billing_events charge-held)');
   }
 
-  /** Cancela uma assinatura criada que não chegou a ser gravada; se nem isso der, deixa no log para cancelar à mão. */
-  async function compensate(userId: string, preapprovalId: string): Promise<void> {
+  /**
+   * Cancela uma assinatura criada que não chegou a ser gravada. Confere antes, sob a trava, se ela está ligada a uma
+   * conta (a gravação pode ter dado certo e só a confirmação do banco se perdeu): ligada, não é tocada. Se não der para
+   * conferir ou cancelar, fica no log, e o aviso ou a rotina diária cancela.
+   */
+  async function compensate(mp: MercadoPagoClient, userId: string, preapprovalId: string): Promise<void> {
     try {
-      await cancelRemote(client(), preapprovalId, UNAVAILABLE);
-      deps.logger.warn({ userId, preapprovalId }, 'assinatura criada e não gravada: cancelada no Mercado Pago');
+      const result = await cancelStray(mp, preapprovalId, userId);
+      if (result === 'linked') deps.logger.warn({ userId, preapprovalId }, 'assinar falhou, mas a assinatura já está ligada a uma conta: não cancelada');
+      if (result !== 'unknown') return;
     } catch {
-      deps.logger.error({ userId, preapprovalId }, 'assinatura criada e não gravada, e o cancelamento falhou: cancelar pelo painel do Mercado Pago');
+      // Cai no log abaixo.
     }
+    deps.logger.error({ userId, preapprovalId }, 'assinatura criada e não gravada, e o cancelamento falhou: conferir pelo painel do Mercado Pago');
   }
 
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -469,6 +493,12 @@ export function createBillingService(deps: BillingServiceDeps) {
     await cancelStray(client(), pre.id, userId);
   }
 
+  /** Conta excluída (não há trava a esperar): a assinatura é sobra dela, a não ser que esteja ligada a outra conta. */
+  async function deletedAccountCharge(userId: string, preapprovalId: string): Promise<'stray' | 'foreign'> {
+    if ((await deps.repo.find(userId))?.providerRef === preapprovalId) return 'stray';
+    return (await deps.repo.isLinked(preapprovalId)) ? 'foreign' : 'stray';
+  }
+
   async function onAuthorizedPayment(id: string): Promise<void> {
     const mp = client();
     const charge = await mp.getAuthorizedPayment(id);
@@ -491,10 +521,14 @@ export function createBillingService(deps: BillingServiceDeps) {
         const charged = chargedPlan(charge.amountCents ?? null) ?? planFromPrice(pre.amountCents, pre.frequencyMonths);
         if (!charged) return 'unknown' as const;
         const periodEnd = pre.nextPaymentDate ?? addMonthsUtc(deps.clock(), CYCLE_MONTHS[charged.cycle]);
-        return ops.activateCharge(pre.id, charge.id || id, { charged, periodEnd }, deps.clock());
-      })) ?? 'other';
+        const done = await ops.activateCharge(pre.id, charge.id || id, { charged, periodEnd }, deps.clock());
+        if (done !== 'other') return done;
+        // Só é sobra nossa se a conta existe e a assinatura não é de outra; fora disso, não há o que estornar aqui.
+        return (await ops.read()) && (await ops.linkOf(preapprovalId)) !== 'other' ? ('stray' as const) : ('foreign' as const);
+      })) ?? (await deletedAccountCharge(userId, preapprovalId));
     if (result === 'unknown') deps.logger.error({ chargeId: id, preapprovalId }, 'cobrança aprovada que não bate com nenhuma conta ou preço');
-    else if (result === 'other') {
+    else if (result === 'foreign') deps.logger.warn({ chargeId: charge.id || id, userId, preapprovalId }, 'cobrança aprovada de uma assinatura que não é a da conta');
+    else if (result === 'stray') {
       await holdStrayCharge(charge.id || id, userId, preapprovalId);
       await cancelStray(mp, preapprovalId, userId);
     }
@@ -719,7 +753,7 @@ export function createBillingService(deps: BillingServiceDeps) {
         return { preapprovalId: pre.id, trial };
       }, { timeoutMs }).catch(async (err: unknown) => {
         // Criada lá e não gravada aqui (ou o commit falhou): cancela lá, para não sobrar uma recorrência sem conta.
-        if (created) await compensate(claims.userId, created);
+        if (created) await compensate(mp, claims.userId, created);
         // A transação desfez o `markCanceled` (e a reserva do teste, que deve mesmo voltar); o cancelamento lá não volta.
         if (canceledOld) {
           await deps.repo.recordCanceled(claims.userId, canceledOld, deps.clock()).catch((e: unknown) =>
