@@ -47,7 +47,7 @@ for (const [nome, t] of Object.entries(T)) {
     const b = ini[i + 1] ?? fim;
     const d = n3(b - a);
     const id = `p${i}`;
-    let dentro = '';
+    let dentro;
     // 'heroi' é o clipe 3D de reels/heroi.html, renderizado à parte em assets/clipes/heroi.mp4.
     if (['video', 'monitor', 'heroi'].includes(p.tipo)) {
       const src = p.tipo === 'heroi' ? 'heroi' : p.tipo === 'monitor' ? `mon-${p.tela}` : `v${p.src}-${Math.trunc(p.ss * 10)}`;
