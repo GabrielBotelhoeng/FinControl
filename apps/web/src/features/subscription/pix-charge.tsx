@@ -15,9 +15,11 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 /** Depois do vencimento, ainda confere o resumo por 5 minutos (o aviso de um Pix pago no último minuto pode atrasar). */
 const GRACE_MS = 5 * 60_000;
 
+const PAID_PENDING = 'Recebemos seu pagamento. O plano será liberado em instantes; não precisa pagar de novo.';
+
 type PixFlowProps<T> = {
   intro: ReactNode;
-  /** No upgrade, a API pode responder `{ status: 'approved' }` em vez do QR: o Pro já foi aplicado. */
+  /** A API pode responder `{ status }` em vez do QR: já pago (`approved`), ou pago e ainda por aplicar (`pending`). */
   request: UseMutationResult<PixChargeDTO | CardUpgradeDTO, Error, T>;
   input: T;
   /** Quando o pagamento deste QR já foi aplicado, lido no resumo perguntado a cada 5 s. */
@@ -56,7 +58,7 @@ function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid }: PixF
     request.mutate(input, {
       onSuccess: (c) => {
         if ('status' in c) {
-          toast.success(paidMessage);
+          toast.success(c.status === 'approved' ? paidMessage : PAID_PENDING);
           onPaid();
           return;
         }

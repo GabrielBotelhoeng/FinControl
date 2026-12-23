@@ -52,8 +52,8 @@ export type AccountOps = {
    * atrasada nunca sobrescreve uma tentativa mais nova. Devolve se gravou.
    */
   settleCardAttempt(key: string, status: UpgradeAttempt['status'], paymentId: string | null, now: Date): Promise<boolean>;
-  /** O aviso trouxe a recusa do pagamento desta tentativa. */
-  markUpgradeRejected(match: AttemptMatch): Promise<void>;
+  /** O aviso trouxe a recusa do pagamento desta tentativa; `failed`: o Pix foi encerrado sem ninguém poder pagar. */
+  markUpgradeRejected(match: AttemptMatch, status?: 'rejected' | 'failed'): Promise<void>;
   /** Sub-projeto 26: esta diferença de upgrade (order ou pagamento) já foi tratada? */
   upgradeHandled(resourceId: string): Promise<boolean>;
   /** Diferença paga que não pode virar Pro agora (não oferecido mais, ou valor menor): registrada para acerto manual. */
@@ -216,7 +216,7 @@ export function createBillingRepository(db: Db) {
               });
               return true;
             },
-            markUpgradeRejected: (match) => setAttemptStatus(tx, userId, match, 'rejected'),
+            markUpgradeRejected: (match, status = 'rejected') => setAttemptStatus(tx, userId, match, status),
             upgradeHandled: async (resourceId) =>
               (await tx.billingEvent.count({ where: { id: { in: [`upgrade-applied:${resourceId}`, `upgrade-held:${resourceId}`] } } })) > 0,
             holdUpgrade: async (resourceId, now, key) => {

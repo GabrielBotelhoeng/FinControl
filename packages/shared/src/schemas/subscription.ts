@@ -151,7 +151,10 @@ export const upgradeSchema = z.discriminatedUnion('method', [
 ]);
 export type UpgradeInput = z.infer<typeof upgradeSchema>;
 
-/** Resposta do upgrade no cartão: `approved` já virou Pro; `pending` vira com o aviso do Mercado Pago. */
+/**
+ * Resposta do upgrade no cartão: `approved` já virou Pro; `pending` vira com o aviso do Mercado Pago. Também é a resposta
+ * do Pix (anual e upgrade), no lugar do QR, quando a order já está paga: aí os dois dizem que o dinheiro entrou.
+ */
 export type CardUpgradeDTO = { status: 'approved' | 'pending'; attemptId: string };
 
 /** Pix da diferença do upgrade: o QR e o id da tentativa (a própria order). */

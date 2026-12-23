@@ -232,6 +232,24 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     expect(screen.getByText(/Esperando o pagamento/)).toBeInTheDocument();
   });
 
+  it.each([
+    ['approved', /Bem-vindo ao FinControl/],
+    ['pending', /não precisa pagar de novo/],
+  ])('Pix anual já pago ao gerar (%s): sem QR nem erro, busca a assinatura de novo e termina', async (status, message) => {
+    const success = vi.spyOn(toast, 'success');
+    const onPaid = vi.fn();
+    const getSub = vi.fn(() => INCOMPLETE);
+    renderApp(<PixCharge plan="pro" onPaid={onPaid} />, { api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/pix': () => ({ status, attemptId: 'ORD1' }) }) });
+    await waitFor(() => expect(getSub).toHaveBeenCalled());
+    const before = getSub.mock.calls.length;
+    await userEvent.click(await screen.findByRole('button', { name: 'Gerar QR code do Pix' }));
+    await waitFor(() => expect(onPaid).toHaveBeenCalledTimes(1));
+    expect(getSub.mock.calls.length).toBeGreaterThan(before);
+    expect(success).toHaveBeenCalledWith(expect.stringMatching(message));
+    expect(screen.queryByRole('img', { name: 'QR code do Pix' })).not.toBeInTheDocument();
+    success.mockRestore();
+  });
+
   it('renovação no Pix: o ano já pago não conta como pagamento deste QR code (CodeRabbit 11)', async () => {
     const paidYear: SubscriptionDTO = {
       ...PRO_SUBSCRIPTION,

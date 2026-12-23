@@ -57,9 +57,16 @@ export function useChangeCard() {
   return useBillingMutation((input: CardInput) => api.post<SubscriptionDTO>('/billing/card', input));
 }
 
+/** M4: QR do Pix anual. Se a order já nasceu paga, a API responde `{ status }`, sem QR: a assinatura é buscada de novo. */
 export function usePix() {
   const api = useApi();
-  return useMutation({ mutationFn: (plan: PaidPlan) => api.post<PixChargeDTO>('/billing/pix', { plan }) });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (plan: PaidPlan) => api.post<PixChargeDTO | CardUpgradeDTO>('/billing/pix', { plan }),
+    onSuccess: async (result) => {
+      if ('status' in result) await qc.invalidateQueries({ queryKey: SUBSCRIPTION_KEY });
+    },
+  });
 }
 
 /**

@@ -77,6 +77,16 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     expect(order).toEqual({ id: 'ORD01ABC', status: 'action_required', statusDetail: 'waiting_transfer', externalReference: 'pix_u1_pro', totalCents: 19990, qrCode: '000201...', qrCodeBase64: 'iVBOR' });
   });
 
+  it('cancela a order do Pix: POST sem corpo, com a chave de idempotência que a API exige', async () => {
+    const f = fakeFetch(200, { id: 'ORD01ABC', status: 'canceled', status_detail: 'canceled_transaction' });
+    const order = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).cancelOrder('ORD01ABC');
+    expect(f.calls[0]!.url).toBe('https://api.mercadopago.com/v1/orders/ORD01ABC/cancel');
+    expect(f.calls[0]!.init.method).toBe('POST');
+    expect(f.calls[0]!.init.body).toBeUndefined();
+    expect((f.calls[0]!.init.headers as Record<string, string>)['X-Idempotency-Key']).toBe('cancel-ORD01ABC');
+    expect(order).toMatchObject({ status: 'canceled', statusDetail: 'canceled_transaction' });
+  });
+
   it('lê a cobrança da assinatura', async () => {
     const f = fakeFetch(200, { id: 77, preapproval_id: 'pre_1', status: 'processed', payment: { id: 555, status: 'approved' } });
     expect(await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getAuthorizedPayment('77')).toEqual({
