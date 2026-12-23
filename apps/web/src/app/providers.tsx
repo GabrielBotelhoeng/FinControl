@@ -50,14 +50,18 @@ export function ClearCacheOnUserChange({ queryClient }: { queryClient: QueryClie
  * (src/prerender.tsx) passa um `gateway` próprio, que nunca responde: a sessão só é conferida no navegador.
  */
 export function AppProviders({ env, gateway: givenGateway, children }: { env: WebEnv; gateway?: AuthGateway; children: ReactNode }) {
-  const [{ gateway, queryClient }] = useState(() => ({
+  const [{ gateway, queryClient, dropPush }] = useState(() => ({
     gateway: givenGateway ?? createSupabaseGateway(createAuthClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_ANON_KEY)),
     queryClient: createQueryClient(),
+    // Um cliente só para isto, com o token de quem está saindo: o do app usa o da sessão atual, que já pode ser outra, e um 401
+    // nele pediria outra saída.
+    dropPush: (endpoint: string, token: string) =>
+      createApiClient({ baseUrl: env.VITE_API_URL, getToken: async () => token, onUnauthorized: () => {} }).post<void>('/push/unsubscribe', { endpoint }),
   }));
   return (
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
-        <AuthProvider gateway={gateway}>
+        <AuthProvider gateway={gateway} dropPush={dropPush}>
           <ClearCacheOnUserChange queryClient={queryClient} />
           <ApiFromAuth baseUrl={env.VITE_API_URL} queryClient={queryClient}>
             {children}

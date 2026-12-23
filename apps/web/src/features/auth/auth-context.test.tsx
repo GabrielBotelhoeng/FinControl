@@ -33,8 +33,9 @@ const start = async (initial: AuthSession = signedIn()) => {
 
 describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', () => {
   /** A sessão muda entre o 401 e a conferência da saída. */
-  async function refusedThen(next: AuthSession) {
+  async function refusedThen(next: AuthSession, opened = () => {}) {
     const { gateway, emit } = await start();
+    opened();
     gateway.getSession.mockImplementationOnce(async () => {
       emit(next);
       return next;
@@ -51,11 +52,26 @@ describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', (
   });
 
   it('401, e outra conta entrou: ela fica, com a conversa dela, e os avisos da anterior saem do aparelho', async () => {
-    sessionStorage.setItem('fincontrol:assistente:u9', '[]');
-    const gateway = await refusedThen(OTHER);
+    const gateway = await refusedThen(OTHER, () => sessionStorage.setItem('fincontrol:assistente:u9', '[]'));
     expect(gateway.signOut).not.toHaveBeenCalled();
     expect(auth.user?.id).toBe('u9');
     expect(sessionStorage.getItem('fincontrol:assistente:u9')).toBe('[]');
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    sessionStorage.clear();
+  });
+
+  it('401, e a leitura da sessão chega atrasada, com uma conta que já não é a de agora: nada da atual é limpo', async () => {
+    const { gateway, emit } = await start();
+    const now: AuthSession = { accessToken: 'tok-c', user: { id: 'u5', email: 'caio@exemplo.com', isAnonymous: false } };
+    gateway.getSession.mockImplementationOnce(async () => {
+      emit(now);
+      sessionStorage.setItem('fincontrol:assistente:u5', '[]');
+      return OTHER;
+    });
+    await act(() => auth.signOut('tok'));
+    expect(auth.user?.id).toBe('u5');
+    expect(sessionStorage.getItem('fincontrol:assistente:u5')).toBe('[]');
+    // Só a limpeza da troca da primeira conta para a atual.
     expect(unsubscribe).toHaveBeenCalledTimes(1);
     sessionStorage.clear();
   });
@@ -140,6 +156,26 @@ describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', (
     expect(gateway.signOut).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['durante a limpeza dos avisos', null, []],
+    ['com o logout do provedor no ar', null, []],
+    ['durante a limpeza dos avisos, e outra conta entrou', OTHER, ['fincontrol:assistente:u9']],
+  ])('uma resposta atrasada do assistente grava a conversa de novo %s: ela sai do mesmo jeito', async (moment, next, left) => {
+    const { gateway, emit } = await start();
+    const late = async () => {
+      if (next) {
+        emit(next);
+        sessionStorage.setItem('fincontrol:assistente:u9', '[]');
+      }
+      sessionStorage.setItem('fincontrol:assistente:u1', '[]');
+    };
+    if (moment.startsWith('com o logout')) gateway.signOut.mockImplementationOnce(late);
+    else unsubscribe.mockImplementationOnce(async () => late().then(() => null));
+    await act(() => auth.signOut());
+    expect(Object.keys(sessionStorage)).toEqual(left);
+    sessionStorage.clear();
+  });
+
   it('401 atrasado, já sem sessão: nada é limpo', async () => {
     const { emit } = await start();
     act(() => emit(null));
@@ -163,6 +199,7 @@ describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', (
       permission: () => 'granted',
       current: async () => ({ endpoint: 'https://push/abc', keys: { p256dh: 'p', auth: 'a' } }),
       subscribe: vi.fn(),
+      endpoint: vi.fn(),
       unsubscribe: vi.fn(),
     };
     // A sessão nova abre a tela dos avisos, que tenta passar a inscrição para ela.

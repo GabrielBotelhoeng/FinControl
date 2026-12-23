@@ -1,6 +1,6 @@
 import { DocLink, LegalPage, List, MailLink, Section } from './legal-layout';
 
-const UPDATED_AT = '18 de novembro de 2026';
+const UPDATED_AT = '23 de dezembro de 2026';
 const mail = <MailLink />;
 
 /** Página pública (fora do login), exigida pelo Google para publicar o login OAuth. */
@@ -47,6 +47,12 @@ export default function PrivacyPage() {
             guardada pelo FinControl.
           </li>
           <li>
+            <strong>Avisos no celular e no navegador:</strong> se você ligar os avisos, guardamos no nosso servidor a inscrição do
+            aparelho (o endereço técnico do serviço de avisos do seu navegador) até você desligar os avisos ou sair da conta. Se a sua
+            sessão expirar, se outra conta entrar sem você ter saído ou se o pedido para apagá-la falhar, ela pode ficar no servidor
+            e é apagada em um envio posterior, se for identificada como inválida ou se o envio falhar após mais de 30 dias sem sucesso.
+          </li>
+          <li>
             <strong>Modo demonstração:</strong> o botão “Experimentar sem cadastro” cria um usuário anônimo, sem nome real nem e-mail, com
             dados fictícios.
           </li>
@@ -56,10 +62,39 @@ export default function PrivacyPage() {
             (por exemplo, para limitar abusos).
           </li>
         </List>
+        <p>No seu navegador, o app guarda:</p>
+        <List>
+          <li>
+            <strong>Sessão de login:</strong> mantém você conectado e é apagada ao sair da conta.
+          </li>
+          <li>
+            <strong>Identificador da última conta usada no aparelho:</strong> serve para desligar os avisos dessa conta se outra pessoa
+            entrar. É apagado ao sair da conta, depois que os avisos são desligados.
+          </li>
+          <li>
+            <strong>Preferências e lembranças:</strong> o tema, o plano da sua assinatura (para abrir o app mais rápido) e a escolha de
+            ocultar os primeiros passos.
+          </li>
+          <li>
+            <strong>Plano de quitação de dívidas:</strong> os juros, as parcelas e o valor por mês que você digitar nessa tela, apagados
+            ao sair da conta.
+          </li>
+          <li>
+            <strong>Avisos no celular e no navegador:</strong> se você ligar, a inscrição deste aparelho para recebê-los, cancelada ao
+            sair da conta.
+          </li>
+          <li>
+            <strong>Conversa com o assistente:</strong> se você usar, a conversa atual, que fica só na aba aberta e é apagada ao fechar a
+            aba ou sair da conta.
+          </li>
+          <li>
+            <strong>Arquivos do próprio app:</strong> telas e imagens, para abrir mais rápido, sem dados seus.
+          </li>
+        </List>
         <p>
-          No seu navegador, o app guarda apenas a sessão de login, a preferência de tema e, se você usar o assistente, a conversa
-          atual, que fica só na aba aberta e é apagada ao fechar a aba ou sair da conta. Não usamos cookies de rastreamento, ferramentas
-          de análise de audiência nem publicidade.
+          Se outra conta entrar sem você ter saído, o plano de quitação, os avisos e a conversa da sua conta também são apagados deste
+          navegador. As preferências e as lembranças continuam nele depois que você sai. Para apagá-las, limpe os dados do site nas
+          configurações do navegador. Não usamos cookies de rastreamento, ferramentas de análise de audiência nem publicidade.
         </p>
       </Section>
 
@@ -99,7 +134,8 @@ export default function PrivacyPage() {
             <strong>Mercado Pago:</strong> processa os pagamentos da assinatura (cartão e Pix). Os dados do cartão são digitados no
             formulário do próprio Mercado Pago e vão direto para ele; o FinControl não guarda os dados do cartão, só o código da
             assinatura e os 4 últimos dígitos, para mostrar no seu perfil. O Mercado Pago recebe o seu e-mail e trata os dados do
-            pagamento conforme a política de privacidade dele.
+            pagamento conforme a política de privacidade dele. O formulário de pagamento é do Mercado Pago e pode usar armazenamento
+            próprio no seu navegador na hora de pagar, também conforme essa política.
           </li>
           <li>
             <strong>Google:</strong> apenas se você usar o login com Google. Essa etapa acontece nos servidores do Google, que podem ficar

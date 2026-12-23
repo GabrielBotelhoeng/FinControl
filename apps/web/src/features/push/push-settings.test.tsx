@@ -17,6 +17,7 @@ function client(over: Partial<PushClient> = {}): PushClient {
     permission: () => 'default',
     current: async () => null,
     subscribe: vi.fn(async () => SUB),
+    endpoint: vi.fn(async () => SUB.endpoint),
     unsubscribe: vi.fn(async () => SUB.endpoint),
     ...over,
   };
@@ -94,11 +95,35 @@ describe('PushSettings (W4)', () => {
     await forgetThisDevice(ok);
     expect(ok.unsubscribe).toHaveBeenCalled();
     const broken = client({ unsubscribe: vi.fn(async () => Promise.reject(new Error('sem rede'))) });
-    await expect(forgetThisDevice(broken)).resolves.toBeUndefined();
+    await expect(forgetThisDevice(broken)).resolves.toBe(false);
     const unsupported = client({ support: () => 'unsupported' });
     await forgetThisDevice(unsupported);
     expect(unsupported.unsubscribe).not.toHaveBeenCalled();
   });
+
+  it.each(['responde', 'recusa', 'não responde no prazo'])(
+    'a pessoa liga os avisos enquanto a saída espera o servidor, que %s: cancelar no navegador é o último passo, e nada sobra (CodeRabbit, PR #59)', async (server) => {
+      vi.useFakeTimers();
+      try {
+        let current: BrowserSubscription | null = SUB;
+        const c = client({ unsubscribe: vi.fn(async () => ((current = null), SUB.endpoint)) });
+        let settle = () => {};
+        const drop = vi.fn(() => new Promise<void>((resolve, reject) => (settle = server === 'recusa' ? () => reject(new Error('401')) : resolve)));
+        const leaving = forgetThisDevice(c, drop);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(drop).toHaveBeenCalledWith(SUB.endpoint);
+        expect(c.unsubscribe).not.toHaveBeenCalled();
+        current = { ...SUB, endpoint: 'https://push/nova' };
+        if (server === 'não responde no prazo') await vi.advanceTimersByTimeAsync(2_100);
+        else settle();
+        await expect(leaving).resolves.toBe(true);
+        expect(c.unsubscribe).toHaveBeenCalledTimes(1);
+        expect(current).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('os avisos deste aparelho foram limpos com a tela aberta (outra conta entrou): ela passa a mostrar desligado', async () => {
     const c = client({ permission: () => 'granted', current: async () => SUB });

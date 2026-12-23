@@ -16,14 +16,12 @@ import { formatBRL, formatMonthLabel, formatMonthShort } from '../../lib/format'
 import { useAuth } from '../auth/auth-context';
 import { useLoans } from '../loans/api';
 import { useDebts } from './api';
+import { payoffStorageKey } from './payoff-storage';
 
 /** Juros e parcela das dívidas sem acordo (Q1): só a pessoa sabe; ficam neste navegador. */
 type Overrides = Record<string, { rate: string; minimum: number | null }>;
 /** `budget` ausente = a pessoa ainda não mexeu (vale o mínimo); `null` = apagou o campo. */
 type Saved = { budget?: number | null; overrides: Overrides };
-/** Uma chave por pessoa: quem entrar depois no mesmo navegador não vê os juros e o valor de outra (CodeRabbit). */
-const STORAGE_KEY = 'fincontrol-plano-quitacao';
-const storageKey = (userId: string | undefined) => `${STORAGE_KEY}:${userId ?? 'sem-sessao'}`;
 
 const isCents = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
@@ -159,7 +157,7 @@ function BalanceChart({ results, start }: { results: PayoffResult[]; start: stri
 export default function PayoffPage() {
   const loans = useLoans();
   const debts = useDebts();
-  const key = storageKey(useAuth().user?.id);
+  const key = payoffStorageKey(useAuth().user?.id);
   const [saved, setSaved] = useState<Saved>(() => load(key));
   // A sessão chega depois do 1º desenho: troca para os dados da pessoa quando ela aparece.
   useEffect(() => setSaved(load(key)), [key]);
