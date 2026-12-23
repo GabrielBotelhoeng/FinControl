@@ -6,11 +6,11 @@ import { Button } from '../components/ui/button';
 import { Dialog } from '../components/ui/dialog';
 import { IconTile } from '../components/ui/icon-tile';
 import { Logo } from '../components/ui/logo';
-import { ListSkeleton } from '../components/ui/states';
+import { ErrorState, ListSkeleton } from '../components/ui/states';
 import { useAuth } from '../features/auth/auth-context';
 import { cn } from '../lib/cn';
 import { NotificationBell } from '../features/notifications/bell';
-import { subscriptionAnswer, useProLocked, useSubscription } from '../features/subscription/api';
+import { firstAnswerRetryMs, subscriptionAnswer, useProLocked, useSubscription } from '../features/subscription/api';
 import { BlockedScreen } from '../features/subscription/blocked-screen';
 import { rememberPlan } from '../features/subscription/plan-memory';
 import { PixRenewalBanner } from '../features/subscription/pix-renewal-banner';
@@ -102,7 +102,7 @@ export function AppShell() {
     setNewTransaction(false);
   }
 
-  const subscriptionQuery = useSubscription();
+  const subscriptionQuery = useSubscription({ refetchInterval: firstAnswerRetryMs });
   const subscription = subscriptionQuery.data;
   const queryClient = useQueryClient();
   // `dataUpdatedAt`: uma resposta nova conta mesmo com o conteúdo igual, porque o React Query mantém o mesmo objeto.
@@ -114,7 +114,21 @@ export function AppShell() {
   }, [userId, subscription, dataUpdatedAt, queryClient]);
   // Sub-projeto 28: os dados da tela saem junto com a assinatura, se a conta estava liberada na última visita.
   usePageDataAhead();
-  // E-004: nada do app monta antes de saber se a conta está bloqueada. Com erro, segue: a API continua barrando.
+  // E-004: nada do app monta antes de saber se a conta está bloqueada.
+  // E-013: isso inclui a falha da primeira busca. Sem dado, cada tela que montasse pediria a assinatura de novo, a consulta
+  // voltaria a "pendente", o app desmontaria, e assim sem parar. `errorUpdateCount`: o erro fica durante a nova tentativa.
+  if (!subscription && subscriptionQuery.errorUpdateCount > 0) {
+    return (
+      <main className="mx-auto w-full max-w-6xl px-5 py-8 md:px-10">
+        <Logo />
+        <ErrorState
+          message="Não foi possível carregar a sua conta agora. Vamos continuar tentando, e você também pode tentar de novo."
+          retrying={subscriptionQuery.isFetching}
+          onRetry={() => void subscriptionQuery.refetch()}
+        />
+      </main>
+    );
+  }
   if (subscriptionQuery.isPending) {
     return (
       <main aria-busy="true" className="mx-auto w-full max-w-6xl px-5 py-8 md:px-10">

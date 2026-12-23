@@ -1,8 +1,8 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useNavigate } from 'react-router';
-import { describe, expect, it } from 'vitest';
-import { fakeApi, fakeGateway, signedIn } from '../test/fakes';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeApi, fakeGateway, PRO_SUBSCRIPTION, signedIn } from '../test/fakes';
 import { renderApp } from '../test/render';
 import { AppShell } from './app-shell';
 
@@ -119,5 +119,79 @@ describe('AppShell', () => {
   it('o sino de notificações fica no topo de todas as telas, com os não lidos (N9)', async () => {
     renderApp(<AppShell />, { path: '/*', api: fakeApi({ 'GET /notifications': { items: [], unreadCount: 3 } }) });
     expect(await screen.findByRole('link', { name: 'Notificações, 3 não lidas' })).toHaveAttribute('href', '/notificacoes');
+  });
+});
+
+describe('AppShell: a primeira busca da assinatura falha (E-013)', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  let healthy = false;
+  /** Abre o app com o servidor da assinatura fora do ar; `asked` guarda quando cada pedido saiu, em segundos. */
+  async function start() {
+    healthy = false;
+    const asked: number[] = [];
+    const opened = Date.now();
+    const api = fakeApi({
+      'GET /me/subscription': () => {
+        asked.push(Math.round((Date.now() - opened) / 1000));
+        return healthy ? PRO_SUBSCRIPTION : new Error('500');
+      },
+      'GET /notifications': { items: [], unreadCount: 0 },
+    });
+    renderApp(<AppShell />, { api, path: '/*' });
+    await pass(100);
+    return asked;
+  }
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  it('mostra o erro com "Tentar de novo", e as novas tentativas esperam cada vez mais, até 1 minuto', async () => {
+    const asked = await start();
+    expect(screen.getByRole('alert')).toHaveTextContent('Não foi possível carregar a sua conta');
+    expect(screen.getByRole('button', { name: 'Tentar de novo' })).toBeEnabled();
+    expect(screen.queryByRole('status', { name: 'Carregando' })).not.toBeInTheDocument();
+    await pass(200_000);
+    expect(asked).toEqual([0, 5, 15, 35, 75, 135, 195]);
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+  });
+
+  it('"Tentar de novo" busca na hora e abre o app; depois disso, nada se repete', async () => {
+    const asked = await start();
+    healthy = true;
+    act(() => screen.getByRole('button', { name: 'Tentar de novo' }).click());
+    await pass(100);
+    expect(screen.getByRole('navigation', { name: 'Principal' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await pass(200_000);
+    expect(asked).toEqual([0, 0]);
+  });
+
+  it('o servidor volta: a tentativa automática abre o app sozinha', async () => {
+    const asked = await start();
+    healthy = true;
+    await pass(5_000);
+    expect(screen.getByRole('navigation', { name: 'Principal' })).toBeInTheDocument();
+    expect(asked).toEqual([0, 5]);
+  });
+
+  it('durante uma nova tentativa, o erro continua na tela, sem voltar ao carregando', async () => {
+    let answer = () => {};
+    let calls = 0;
+    const api = fakeApi({
+      'GET /me/subscription': () => {
+        calls += 1;
+        return calls === 1 ? new Error('500') : new Promise((resolve) => (answer = () => resolve(PRO_SUBSCRIPTION)));
+      },
+      'GET /notifications': { items: [], unreadCount: 0 },
+    });
+    renderApp(<AppShell />, { api, path: '/*' });
+    await pass(100);
+    await pass(5_000);
+    expect(calls).toBe(2);
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tentar de novo' })).toHaveAttribute('aria-busy', 'true');
+    answer();
+    await pass(100);
+    expect(screen.getByRole('navigation', { name: 'Principal' })).toBeInTheDocument();
   });
 });

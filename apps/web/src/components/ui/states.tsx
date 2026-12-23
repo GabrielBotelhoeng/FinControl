@@ -28,12 +28,12 @@ export function EmptyState({ title, description, action, icon }: { title: string
   );
 }
 
-export function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+export function ErrorState({ message, onRetry, retrying }: { message: string; onRetry: () => void; retrying?: boolean }) {
   return (
     <div role="alert" className="flex flex-col items-start gap-3 py-10">
       <CloudOff aria-hidden className="h-6 w-6 text-expense" strokeWidth={1.75} />
       <p className="max-w-[48ch] text-sm text-text">{message}</p>
-      <Button variant="secondary" size="sm" onClick={onRetry}>
+      <Button variant="secondary" size="sm" loading={retrying} onClick={onRetry}>
         Tentar de novo
       </Button>
     </div>
