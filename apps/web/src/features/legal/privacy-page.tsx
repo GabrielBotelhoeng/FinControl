@@ -1,6 +1,6 @@
 import { DocLink, LegalPage, List, MailLink, Section } from './legal-layout';
 
-const UPDATED_AT = '18 de novembro de 2026';
+const UPDATED_AT = '23 de dezembro de 2026';
 const mail = <MailLink />;
 
 /** Página pública (fora do login), exigida pelo Google para publicar o login OAuth. */
@@ -56,10 +56,38 @@ export default function PrivacyPage() {
             (por exemplo, para limitar abusos).
           </li>
         </List>
+        <p>No seu navegador, o app guarda:</p>
+        <List>
+          <li>
+            <strong>Sessão de login:</strong> mantém você conectado e é apagada ao sair da conta.
+          </li>
+          <li>
+            <strong>Identificador da última conta usada no aparelho:</strong> serve para desligar os avisos e apagar a conversa do
+            assistente dessa conta se outra pessoa entrar. É apagado ao sair da conta, depois que os avisos são desligados.
+          </li>
+          <li>
+            <strong>Preferências e lembranças:</strong> o tema, o plano da sua assinatura (para abrir o app mais rápido) e a escolha de
+            ocultar os primeiros passos.
+          </li>
+          <li>
+            <strong>Plano de quitação de dívidas:</strong> os juros, as parcelas e o valor por mês que você digitar nessa tela.
+          </li>
+          <li>
+            <strong>Avisos no celular e no navegador:</strong> se você ligar, a inscrição deste aparelho para recebê-los, cancelada ao
+            sair da conta.
+          </li>
+          <li>
+            <strong>Conversa com o assistente:</strong> se você usar, a conversa atual, que fica só na aba aberta e é apagada ao fechar a
+            aba ou sair da conta.
+          </li>
+          <li>
+            <strong>Arquivos do próprio app:</strong> telas e imagens, para abrir mais rápido, sem dados seus.
+          </li>
+        </List>
         <p>
-          No seu navegador, o app guarda apenas a sessão de login, a preferência de tema e, se você usar o assistente, a conversa
-          atual, que fica só na aba aberta e é apagada ao fechar a aba ou sair da conta. Não usamos cookies de rastreamento, ferramentas
-          de análise de audiência nem publicidade.
+          As preferências, as lembranças e o plano de quitação continuam neste navegador depois que você sai da conta. Para apagá-los,
+          limpe os dados do site nas configurações do navegador. Não usamos cookies de rastreamento, ferramentas de análise de audiência
+          nem publicidade.
         </p>
       </Section>
 
