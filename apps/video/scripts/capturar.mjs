@@ -8,17 +8,20 @@
  * numa imagem própria, para a página poder rolar por baixo dela no vídeo. Nenhum valor ou rótulo é alterado.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 
 const URL_APP = process.env.VIDEO_APP_URL ?? 'https://fincontrol-gb.vercel.app';
 const OUT = fileURLToPath(new URL('../assets/capturas/', import.meta.url));
+// Tudo é gravado aqui e só vai para OUT quando a rodada inteira der certo, para nunca misturar capturas de rodadas diferentes.
+await mkdir(OUT, { recursive: true });
+const TMP = `${await mkdtemp(`${OUT}.nova-`)}/`;
 const sizes = {};
 
 async function save(name, png, dpr) {
-  const file = `${OUT}${name}.webp`;
+  const file = `${TMP}${name}.webp`;
   const run = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'png_pipe', '-i', '-', '-c:v', 'libwebp', '-quality', '88', file], { input: png });
   if (run.status !== 0) throw new Error(`O ffmpeg não converteu ${name}: ${run.stderr ?? run.error}`);
   // Largura e altura ficam no cabeçalho do PNG (bytes 16 a 23).
@@ -155,7 +158,6 @@ async function desktop(state) {
   await ctx.close();
 }
 
-await mkdir(OUT, { recursive: true });
 try {
   const ctx = await browser.newContext(base);
   const page = await ctx.newPage();
@@ -165,7 +167,11 @@ try {
   const state = await ctx.storageState();
   await ctx.close();
   await Promise.all([desktop(state), phone(state)]);
-  await writeFile(`${OUT}capturas.json`, `${JSON.stringify(sizes, null, 2)}\n`);
+  await writeFile(`${TMP}capturas.json`, `${JSON.stringify(sizes, null, 2)}\n`);
+  // capturas.json vai por último: enquanto ele não muda, a rodada nova ainda não vale.
+  const novos = (await readdir(TMP)).sort((a, b) => a.endsWith('.json') - b.endsWith('.json'));
+  for (const f of novos) await rename(`${TMP}${f}`, `${OUT}${f}`);
 } finally {
   await browser.close();
+  await rm(TMP, { recursive: true, force: true });
 }

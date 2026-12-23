@@ -21,7 +21,7 @@ export function useInvoiceDetail(cardId: string, month: YearMonth, enabled = tru
   const api = useApi();
   return useQuery({
     queryKey: ['cards', cardId, 'invoices', month],
-    queryFn: () => api.get<InvoiceDetailDTO>(`/cards/${cardId}/invoices/${month}`),
+    queryFn: () => api.get<InvoiceDetailDTO>(`/cards/${encodeURIComponent(cardId)}/invoices/${encodeURIComponent(month)}`),
     enabled,
   });
 }
@@ -29,6 +29,6 @@ export function useInvoiceDetail(cardId: string, month: YearMonth, enabled = tru
 export function usePayInvoice() {
   const api = useApi();
   return useFinanceMutation(({ cardId, month, ...input }: { cardId: string; month: YearMonth } & PayInvoiceInput) =>
-    api.post<TransactionDTO>(`/cards/${cardId}/invoices/${month}/payments`, input),
+    api.post<TransactionDTO>(`/cards/${encodeURIComponent(cardId)}/invoices/${encodeURIComponent(month)}/payments`, input),
   );
 }

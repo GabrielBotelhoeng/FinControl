@@ -335,6 +335,37 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
     expect(screen.queryByRole('img', { name: 'QR code do Pix' })).not.toBeInTheDocument();
   });
 
+  it('Pix já pago e ainda por aplicar (pending): espera com o cartão travado, e termina quando a conta vira Pro', async () => {
+    const onDone = vi.fn();
+    let sub = ESSENTIAL_YEARLY;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': () => sub, 'POST /billing/upgrade': { status: 'pending', attemptId: 'ORD-UP' } }) });
+      await userEvent.click(await screen.findByRole('tab', { name: 'Pix' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Gerar QR code do Pix' }));
+      expect(await screen.findByText(/não precisa pagar de novo/)).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Cartão' })).toBeDisabled();
+      expect(onDone).not.toHaveBeenCalled();
+      sub = { ...ESSENTIAL_YEARLY, plan: 'pro' };
+      await vi.advanceTimersByTimeAsync(5_100);
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('Pix pago e retido (409 upgrade_held): o aviso da API fica na tela, sem outro QR nem cartão', async () => {
+    const onDone = vi.fn();
+    const held = () => new ApiError(409, 'Conflito', 'Recebemos o pagamento e vamos acertar.', [], 'upgrade_held');
+    renderApp(<YearlyUpgrade quote={QUOTE} onDone={onDone} />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY, 'POST /billing/upgrade': held }) });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Pix' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Gerar QR code do Pix' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Recebemos o pagamento e vamos acertar.');
+    expect(screen.queryByRole('button', { name: 'Gerar QR code do Pix' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Cartão' })).toBeDisabled();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it('Pix: gera o QR da diferença e termina quando a conta vira Pro', async () => {
     const onDone = vi.fn();
     let approved = false;

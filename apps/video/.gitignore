@@ -1,0 +1,6 @@
+# Reels v2: mídia de terceiros e arquivos gerados
+assets/clipes/
+ressaca-*.html
+reels/tempos.json
+reels/sons.json
+__pycache__/

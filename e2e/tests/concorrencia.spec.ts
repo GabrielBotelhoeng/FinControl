@@ -2,14 +2,17 @@ import { expect, test, type Page } from '@playwright/test';
 import { createAccount, signUp, uniqueEmail } from './helpers';
 import { largada, SEM_ERROS, vigiar } from './vigia';
 
-/** Cinco pessoas usando o app ao mesmo tempo, cada uma no seu navegador (contexto), com dados que só ela tem. */
+/**
+ * Cinco pessoas usando o app ao mesmo tempo, cada uma no seu navegador (contexto), com dados que só ela tem.
+ * `saldoGasto` é o saldo depois da compra de R$ 50,00.
+ */
 const SENHA = 'senha-segura-123';
 const PESSOAS = [
-  { nome: 'Alana', largura: 390, altura: 844, saldo: '111100', saldoTela: '1.111,00' },
-  { nome: 'Breno', largura: 390, altura: 844, saldo: '222200', saldoTela: '2.222,00' },
-  { nome: 'Cecilia', largura: 390, altura: 844, saldo: '333300', saldoTela: '3.333,00' },
-  { nome: 'Davi', largura: 390, altura: 844, saldo: '444400', saldoTela: '4.444,00' },
-  { nome: 'Elisa', largura: 1440, altura: 900, saldo: '555500', saldoTela: '5.555,00' },
+  { nome: 'Alana', largura: 390, altura: 844, saldo: '111100', saldoTela: '1.111,00', saldoGasto: '1.061,00' },
+  { nome: 'Breno', largura: 390, altura: 844, saldo: '222200', saldoTela: '2.222,00', saldoGasto: '2.172,00' },
+  { nome: 'Cecilia', largura: 390, altura: 844, saldo: '333300', saldoTela: '3.333,00', saldoGasto: '3.283,00' },
+  { nome: 'Davi', largura: 390, altura: 844, saldo: '444400', saldoTela: '4.444,00', saldoGasto: '4.394,00' },
+  { nome: 'Elisa', largura: 1440, altura: 900, saldo: '555500', saldoTela: '5.555,00', saldoGasto: '5.505,00' },
 ].map((p) => ({ ...p, email: uniqueEmail(`simultaneo-${p.nome.toLowerCase()}`), conta: `Conta ${p.nome}`, compra: `Compra ${p.nome}` }));
 type Pessoa = (typeof PESSOAS)[number];
 
@@ -46,7 +49,7 @@ async function irPeloMenu(page: Page, menu: string) {
 async function semDadosDosOutros(page: Page, eu: Pessoa) {
   const texto = await page.locator('body').innerText();
   for (const outra of PESSOAS.filter((p) => p !== eu)) {
-    for (const dado of [outra.nome, outra.email, outra.saldoTela]) {
+    for (const dado of [outra.nome, outra.email, outra.saldoTela, outra.saldoGasto]) {
       expect(texto, `${eu.nome} viu dado de ${outra.nome} em ${new URL(page.url()).pathname}`).not.toContain(dado);
     }
   }
@@ -82,7 +85,7 @@ test('cinco pessoas ao mesmo tempo: login, todas as telas, lançamento criado e 
       await page.goto('/entrar');
       await page.getByLabel('E-mail').fill(p.email);
       await page.getByLabel('Senha').fill(SENHA);
-      await antesDoLogin();
+      await antesDoLogin.chegar();
       await medir('login', async () => {
         await page.locator('form').getByRole('button', { name: 'Entrar', exact: true }).click();
         await expect(page.getByLabel('Saldo total')).toContainText(p.saldoTela);
@@ -111,7 +114,7 @@ test('cinco pessoas ao mesmo tempo: login, todas as telas, lançamento criado e 
       // Todos lançam juntos.
       await irPeloMenu(page, 'Lançamentos');
       await expect(page).toHaveURL('/lancamentos');
-      await antesDeLancar();
+      await antesDeLancar.chegar();
       await medir('criar lançamento', async () => {
         await page.getByRole('button', { name: 'Novo lançamento' }).filter({ visible: true }).first().click();
         const novo = page.getByRole('dialog', { name: 'Novo lançamento' });
@@ -124,6 +127,12 @@ test('cinco pessoas ao mesmo tempo: login, todas as telas, lançamento criado e 
       });
       await expect(page.getByRole('listitem', { name: /^Compra / })).toHaveCount(1);
       await semDadosDosOutros(page, p);
+
+      // A compra paga sai do saldo; sem isto, um lançamento que não mexe na conta passaria despercebido.
+      await irPeloMenu(page, 'Contas');
+      await expect(page.getByRole('article', { name: p.conta })).toContainText(p.saldoGasto);
+      await irPeloMenu(page, 'Lançamentos');
+      await expect(page.getByRole('listitem', { name: p.compra })).toBeVisible();
 
       await medir('apagar lançamento', async () => {
         await page.getByRole('button', { name: `Editar ${p.compra}` }).click();
@@ -148,6 +157,8 @@ test('cinco pessoas ao mesmo tempo: login, todas as telas, lançamento criado e 
 
       expect(vigia, `erros de ${p.nome}`).toEqual(SEM_ERROS);
     } catch (erro) {
+      // Antes das capturas: quem espera na largada não fica preso.
+      for (const portao of [antesDoLogin, antesDeLancar]) portao.abortar(p.nome);
       await info.attach(`falha-${p.nome}`, { body: await page.screenshot(), contentType: 'image/png' });
       await page.screenshot({ path: info.outputPath(`falha-${p.nome}.png`) });
       throw new Error(`${p.nome} (${p.largura}px): ${erro instanceof Error ? erro.message : String(erro)}\nVigia: ${JSON.stringify(vigia, null, 1)}`, { cause: erro });

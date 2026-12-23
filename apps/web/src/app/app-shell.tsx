@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { LayoutGrid, Lock, Plus, Sparkles } from 'lucide-react';
+import { LayoutGrid, Lock, LogOut, Plus, Sparkles } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { Button } from '../components/ui/button';
@@ -85,6 +85,28 @@ function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
   );
 }
 
+/** Sem a assinatura o menu não abre, e com ele o Perfil: é por aqui que a pessoa sai ou troca de conta. */
+function SignOutButton() {
+  const { signOut } = useAuth();
+  const navigate = useNavigate();
+  const [leaving, setLeaving] = useState(false);
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      loading={leaving}
+      onClick={async () => {
+        setLeaving(true);
+        await signOut();
+        navigate('/entrar', { replace: true });
+      }}
+    >
+      <LogOut aria-hidden className="h-4 w-4" strokeWidth={1.75} />
+      Sair
+    </Button>
+  );
+}
+
 export function AppShell() {
   const { isDemo, user } = useAuth();
   const userId = user?.id;
@@ -125,6 +147,7 @@ export function AppShell() {
           message="Não foi possível carregar a sua conta agora. Vamos continuar tentando, e você também pode tentar de novo."
           retrying={subscriptionQuery.isFetching}
           onRetry={() => void subscriptionQuery.refetch()}
+          action={<SignOutButton />}
         />
       </main>
     );

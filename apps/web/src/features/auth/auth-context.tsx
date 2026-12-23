@@ -152,7 +152,7 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
     try {
       await gateway.signOut();
     } catch {
-      // Token já inválido: o provedor recusa o logout remoto, mas a sessão local precisa sair mesmo assim.
+      // A sessão guardada já saiu no gateway, mesmo com o provedor fora do ar; a desta aba sai logo abaixo, aconteça o que acontecer.
     } finally {
       forgetAgain();
       // 4. A sessão que entrou com o logout no ar fica.

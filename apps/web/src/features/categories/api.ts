@@ -15,7 +15,7 @@ export type CategoryInput = { name: string; type: CategoryType; icon: string; co
 export function useSaveCategory() {
   const api = useApi();
   return useFinanceMutation(({ id, type, ...rest }: CategoryInput & { id?: string }) =>
-    id ? api.patch<CategoryDTO>(`/categories/${id}`, rest) : api.post<CategoryDTO>('/categories', { ...rest, type }),
+    id ? api.patch<CategoryDTO>(`/categories/${encodeURIComponent(id)}`, rest) : api.post<CategoryDTO>('/categories', { ...rest, type }),
   );
 }
 
@@ -23,13 +23,13 @@ export function useSaveCategory() {
 export function useSaveSubcategory() {
   const api = useApi();
   return useFinanceMutation(({ id, parentId, name }: { id?: string; parentId: string; name: string }) =>
-    id ? api.patch<CategoryDTO>(`/categories/${id}`, { name }) : api.post<CategoryDTO>(`/categories/${parentId}/subcategories`, { name }),
+    id ? api.patch<CategoryDTO>(`/categories/${encodeURIComponent(id)}`, { name }) : api.post<CategoryDTO>(`/categories/${encodeURIComponent(parentId)}/subcategories`, { name }),
   );
 }
 
 export function useDeleteCategory() {
   const api = useApi();
   return useFinanceMutation(({ id, reassignTo }: { id: string; reassignTo?: string }) =>
-    api.del(`/categories/${id}${reassignTo ? `?reassignTo=${reassignTo}` : ''}`),
+    api.del(`/categories/${encodeURIComponent(id)}${reassignTo ? `?reassignTo=${encodeURIComponent(reassignTo)}` : ''}`),
   );
 }

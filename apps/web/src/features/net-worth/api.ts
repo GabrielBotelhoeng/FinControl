@@ -13,7 +13,7 @@ export function useNetWorth() {
 /** `enabled: false` enquanto o bem é excluído, para a invalidação não pedir um recurso apagado. */
 export function useAsset(id: string, enabled = true) {
   const api = useApi();
-  return useQuery({ queryKey: ['assets', id], queryFn: () => api.get<AssetDetailDTO>(`/assets/${id}`), enabled });
+  return useQuery({ queryKey: ['assets', id], queryFn: () => api.get<AssetDetailDTO>(`/assets/${encodeURIComponent(id)}`), enabled });
 }
 
 /** Toda mudança num bem mexe no patrimônio (página e painel): invalida tudo, como as outras mutações financeiras. */
@@ -24,20 +24,20 @@ export function useCreateAsset() {
 
 export function useUpdateAsset() {
   const api = useApi();
-  return useFinanceMutation(({ id, ...input }: UpdateAssetInput & { id: string }) => api.patch<AssetDetailDTO>(`/assets/${id}`, input));
+  return useFinanceMutation(({ id, ...input }: UpdateAssetInput & { id: string }) => api.patch<AssetDetailDTO>(`/assets/${encodeURIComponent(id)}`, input));
 }
 
 export function useDeleteAsset() {
   const api = useApi();
-  return useFinanceMutation((id: string) => api.del(`/assets/${id}`));
+  return useFinanceMutation((id: string) => api.del(`/assets/${encodeURIComponent(id)}`));
 }
 
 export function useAddValuation() {
   const api = useApi();
-  return useFinanceMutation(({ id, ...input }: AssetValuationInput & { id: string }) => api.post<AssetDetailDTO>(`/assets/${id}/valuations`, input));
+  return useFinanceMutation(({ id, ...input }: AssetValuationInput & { id: string }) => api.post<AssetDetailDTO>(`/assets/${encodeURIComponent(id)}/valuations`, input));
 }
 
 export function useDeleteValuation() {
   const api = useApi();
-  return useFinanceMutation(({ id, valuationId }: { id: string; valuationId: string }) => api.del(`/assets/${id}/valuations/${valuationId}`));
+  return useFinanceMutation(({ id, valuationId }: { id: string; valuationId: string }) => api.del(`/assets/${encodeURIComponent(id)}/valuations/${encodeURIComponent(valuationId)}`));
 }

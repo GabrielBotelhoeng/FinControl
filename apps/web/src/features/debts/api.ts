@@ -27,35 +27,35 @@ export function useCreateDebt() {
 
 export function useUpdateDebt() {
   const api = useApi();
-  return useFinanceMutation(({ id, ...input }: UpdateDebtInput & { id: string }) => api.patch<DebtDetailDTO>(`/debts/${id}`, input));
+  return useFinanceMutation(({ id, ...input }: UpdateDebtInput & { id: string }) => api.patch<DebtDetailDTO>(`/debts/${encodeURIComponent(id)}`, input));
 }
 
 export function useDeleteDebt() {
   const api = useApi();
-  return useFinanceMutation((id: string) => api.del(`/debts/${id}`));
+  return useFinanceMutation((id: string) => api.del(`/debts/${encodeURIComponent(id)}`));
 }
 
 export function useDebtValuation() {
   const api = useApi();
-  return useFinanceMutation(({ id, ...input }: DebtValuationInput & { id: string }) => api.post<DebtDetailDTO>(`/debts/${id}/valuations`, input));
+  return useFinanceMutation(({ id, ...input }: DebtValuationInput & { id: string }) => api.post<DebtDetailDTO>(`/debts/${encodeURIComponent(id)}/valuations`, input));
 }
 
 export function useDebtNote() {
   const api = useApi();
-  return useFinanceMutation(({ id, ...input }: DebtNoteInput & { id: string }) => api.post<DebtDetailDTO>(`/debts/${id}/notes`, input));
+  return useFinanceMutation(({ id, ...input }: DebtNoteInput & { id: string }) => api.post<DebtDetailDTO>(`/debts/${encodeURIComponent(id)}/notes`, input));
 }
 
 export function useDebtAgreement() {
   const api = useApi();
-  return useFinanceMutation(({ id, ...input }: DebtAgreementInput & { id: string }) => api.post<DebtDetailDTO>(`/debts/${id}/agreement`, input));
+  return useFinanceMutation(({ id, ...input }: DebtAgreementInput & { id: string }) => api.post<DebtDetailDTO>(`/debts/${encodeURIComponent(id)}/agreement`, input));
 }
 
 export function useCancelDebtAgreement() {
   const api = useApi();
-  return useFinanceMutation((id: string) => api.del(`/debts/${id}/agreement`));
+  return useFinanceMutation((id: string) => api.del(`/debts/${encodeURIComponent(id)}/agreement`));
 }
 
 export function useDebtPayment() {
   const api = useApi();
-  return useFinanceMutation(({ id, ...input }: DebtPaymentInput & { id: string }) => api.post<DebtDetailDTO>(`/debts/${id}/payments`, input));
+  return useFinanceMutation(({ id, ...input }: DebtPaymentInput & { id: string }) => api.post<DebtDetailDTO>(`/debts/${encodeURIComponent(id)}/payments`, input));
 }

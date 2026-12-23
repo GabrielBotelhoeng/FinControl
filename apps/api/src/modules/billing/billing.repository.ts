@@ -13,6 +13,8 @@ type PlanChange = { plan: PaidPlan; cycle: BillingCycle; pendingPlan: PaidPlan |
 /** O que as ações da pessoa fazem dentro da trava da conta (leitura → Mercado Pago → gravação). */
 export type AccountOps = {
   read(): Promise<SubscriptionState | null>;
+  /** De quem é esta assinatura do Mercado Pago, lido na própria transação (sem pedir outra conexão com a trava na mão). */
+  linkOf(providerRef: string): Promise<'mine' | 'other' | 'none'>;
   /** Reserva o teste do e-mail. Falso se o e-mail já testou. */
   claimTrial(emailHash: string, now: Date): Promise<boolean>;
   /** Com `trialEndsAt`, vira `trial`; sem, fica como está até o aviso da primeira cobrança. */
@@ -34,8 +36,14 @@ export type AccountOps = {
     data: { charged: { plan: PaidPlan; cycle: BillingCycle }; periodEnd: Date },
     now: Date,
   ): Promise<'applied' | 'duplicate' | 'other'>;
-  /** Esta order de Pix já foi tratada (aplicada, ou guardada para tratamento manual)? */
-  pixHandled(orderId: string): Promise<boolean>;
+  /** Como esta order de Pix já foi tratada: aplicada, guardada para tratamento manual, ou nulo se ainda não foi. */
+  pixState(orderId: string): Promise<'applied' | 'held' | null>;
+  /**
+   * A última order do Pix anual criada para a conta, em `billing_events` (`pix-open:<conta>`, `resource_id` = a order),
+   * para não criar outra enquanto ela pode ser paga ou já foi paga e não aplicada.
+   */
+  openPix(): Promise<OpenPix | null>;
+  startPix(orderId: string, plan: PaidPlan, now: Date): Promise<void>;
   /**
    * Pix pago que não pode virar acesso agora (conta em cortesia, cuja regra apagaria o período): fica registrado em
    * `billing_events` (`pix-held:<order>`) para estorno ou acerto manual, sem se perder (CodeRabbit PR #49).
@@ -52,8 +60,8 @@ export type AccountOps = {
    * atrasada nunca sobrescreve uma tentativa mais nova. Devolve se gravou.
    */
   settleCardAttempt(key: string, status: UpgradeAttempt['status'], paymentId: string | null, now: Date): Promise<boolean>;
-  /** O aviso trouxe a recusa do pagamento desta tentativa. */
-  markUpgradeRejected(match: AttemptMatch): Promise<void>;
+  /** O aviso trouxe a recusa do pagamento desta tentativa; `failed`: o Pix foi encerrado sem ninguém poder pagar. */
+  markUpgradeRejected(match: AttemptMatch, status?: 'rejected' | 'failed'): Promise<void>;
   /** Sub-projeto 26: esta diferença de upgrade (order ou pagamento) já foi tratada? */
   upgradeHandled(resourceId: string): Promise<boolean>;
   /** Diferença paga que não pode virar Pro agora (não oferecido mais, ou valor menor): registrada para acerto manual. */
@@ -102,6 +110,8 @@ export async function readUpgradeAttempt(db: DbClient, userId: string): Promise<
   return { method, status, ...parseResource(method, row.resourceId), createdAt: row.receivedAt };
 }
 
+export type OpenPix = { orderId: string; plan: PaidPlan; createdAt: Date };
+
 /** A tentativa deste pagamento (pela chave, quando o aviso a traz, ou pelo id do pagamento ou da order). */
 export type AttemptMatch = { paymentId: string; key?: string | null };
 
@@ -149,6 +159,11 @@ export function createBillingRepository(db: Db) {
             (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null, pendingFrom: null } })).count === 1;
           return fn({
             read: () => tx.subscription.findUnique({ where: { userId }, select: SELECT }),
+            linkOf: async (providerRef) => {
+              const owners = await tx.subscription.findMany({ where: { providerRef }, select: { userId: true } });
+              if (owners.some((o) => o.userId !== userId)) return 'other';
+              return owners.length > 0 ? 'mine' : 'none';
+            },
             // P9: `skipDuplicates` + `count`, como na criação da conta.
             claimTrial: async (emailHash, now) => (await tx.trialHistory.createMany({ data: [{ emailHash, usedAt: now }], skipDuplicates: true })).count === 1,
             saveCard: async (data) => {
@@ -216,7 +231,7 @@ export function createBillingRepository(db: Db) {
               });
               return true;
             },
-            markUpgradeRejected: (match) => setAttemptStatus(tx, userId, match, 'rejected'),
+            markUpgradeRejected: (match, status = 'rejected') => setAttemptStatus(tx, userId, match, status),
             upgradeHandled: async (resourceId) =>
               (await tx.billingEvent.count({ where: { id: { in: [`upgrade-applied:${resourceId}`, `upgrade-held:${resourceId}`] } } })) > 0,
             holdUpgrade: async (resourceId, now, key) => {
@@ -239,8 +254,19 @@ export function createBillingRepository(db: Db) {
               await setAttemptStatus(tx, userId, { paymentId: resourceId, key }, 'applied');
               return 'applied';
             },
-            pixHandled: async (orderId) =>
-              (await tx.billingEvent.count({ where: { id: { in: [`pix-applied:${orderId}`, `pix-held:${orderId}`] } } })) > 0,
+            pixState: async (orderId) => {
+              const rows = await tx.billingEvent.findMany({ where: { id: { in: [`pix-applied:${orderId}`, `pix-held:${orderId}`] } }, select: { id: true } });
+              if (rows.length === 0) return null;
+              return rows.some((r) => r.id.startsWith('pix-applied:')) ? 'applied' : 'held';
+            },
+            openPix: async () => {
+              const open = await tx.billingEvent.findUnique({ where: { id: `pix-open:${userId}` }, select: { type: true, resourceId: true, receivedAt: true } });
+              return open && { orderId: open.resourceId, plan: open.type === 'pix_open_pro' ? 'pro' : 'essential', createdAt: open.receivedAt };
+            },
+            startPix: async (orderId, plan, now) => {
+              const data = { type: `pix_open_${plan}`, resourceId: orderId, receivedAt: now, processedAt: null };
+              await tx.billingEvent.upsert({ where: { id: `pix-open:${userId}` }, create: { id: `pix-open:${userId}`, ...data }, update: data });
+            },
             holdPix: async (orderId, now) => {
               await tx.billingEvent.createMany({
                 data: [{ id: `pix-held:${orderId}`, type: 'pix_held', resourceId: orderId, receivedAt: now, processedAt: now }],
@@ -290,6 +316,24 @@ export function createBillingRepository(db: Db) {
       await db.billingEvent.createMany({ data: [{ id, type, resourceId, receivedAt: now }], skipDuplicates: true });
       const event = await db.billingEvent.findUnique({ where: { id }, select: { processedAt: true } });
       return event?.processedAt === null;
+    },
+    /** Esta assinatura do Mercado Pago é a de alguma conta? Fora da trava; dentro dela, `linkOf`. */
+    async isLinked(providerRef: string): Promise<boolean> {
+      return (await db.subscription.count({ where: { providerRef } })) > 0;
+    },
+    /**
+     * Cobrança aprovada de uma assinatura que não é a da conta: fica em `billing_events` (`charge-held:<cobrança>`, com
+     * `<conta>:<assinatura>`) para o estorno manual, como `pix-held` e `upgrade-held`. Fora da transação, para ficar
+     * gravada mesmo se o cancelamento falhar. A que já deu acesso (`charge-applied`) não entra: o aviso dela pode se
+     * repetir depois de a pessoa trocar de assinatura, pagar no Pix ou excluir a conta, e o pagamento é válido.
+     */
+    async holdCharge(chargeId: string, userId: string, preapprovalId: string, now: Date): Promise<'held' | 'applied'> {
+      if ((await db.billingEvent.count({ where: { id: `charge-applied:${chargeId}` } })) > 0) return 'applied';
+      await db.billingEvent.createMany({
+        data: [{ id: `charge-held:${chargeId}`, type: 'charge_held', resourceId: `${userId}:${preapprovalId}`, receivedAt: now, processedAt: now }],
+        skipDuplicates: true,
+      });
+      return 'held';
     },
     async finishEvent(id: string, now: Date): Promise<void> {
       await db.billingEvent.update({ where: { id }, data: { processedAt: now } });

@@ -145,7 +145,7 @@ describe('webhook do Mercado Pago (sub-projeto 25, critério 3)', () => {
   it('cobrança de outra assinatura da mesma conta: 200 e nada muda (Review Focus 3)', async () => {
     const { app, mp, notify } = setup();
     const user = await subscribed(app, 'alheio@fincontrol.dev');
-    mp.preapprovals.set('pre_x', { id: 'pre_x', status: 'authorized', externalReference: user.id, nextPaymentDate: new Date(FIXED_NOW.getTime() + 400 * DAY_MS), amountCents: 1999, frequencyMonths: 1 });
+    mp.preapprovals.set('pre_x', { id: 'pre_x', status: 'authorized', externalReference: user.id, nextPaymentDate: new Date(FIXED_NOW.getTime() + 400 * DAY_MS), startDate: null, amountCents: 1999, frequencyMonths: 1 });
     mp.authorized.set('903', { id: '903', preapprovalId: 'pre_x', status: 'processed', paymentStatus: 'approved' });
     await notify('subscription_authorized_payment', '903', 'ev5').expect(200);
     expect(await row(user.id)).toMatchObject({ status: 'trial' });
@@ -373,10 +373,12 @@ describe('Pix anual pelo aviso da order (critério 2, Review Focus 2)', () => {
   it('duas orders pagas somam dois anos', async () => {
     const { app, mp, notify } = setup();
     const { user, orderId } = await pixUser(app, 'doispix@fincontrol.dev');
-    const second = (await request(app).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'pro' }).expect(200)).body.orderId as string;
-    for (const id of [orderId, second]) mp.orders.get(id)!.status = 'processed';
+    mp.orders.get(orderId)!.status = 'processed';
     await notify('order', orderId, 'ev12').expect(200);
-    // A segunda vem depois que a conta já está active: soma a partir do fim do período.
+    // A segunda só nasce com a primeira já aplicada (uma order aberta por conta): soma a partir do fim do período.
+    const second = (await request(app).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'pro' }).expect(200)).body.orderId as string;
+    expect(second).not.toBe(orderId);
+    mp.orders.get(second)!.status = 'processed';
     await notify('order', second, 'ev13').expect(200);
     expect(await row(user.id)).toMatchObject({ currentPeriodEnd: new Date('2028-11-11T15:00:00Z') });
   });

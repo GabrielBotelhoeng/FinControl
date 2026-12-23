@@ -18,8 +18,10 @@ import { resetDb, testDb } from './helpers/db';
 const SECRET = process.env.CRON_SECRET!;
 const notified: { userId: string; deleteAt: Date }[] = [];
 const notifier: Notifier = { async subscriptionExpired(input) { notified.push(input); } };
-const on = buildTestApp({ config: { ...loadConfig(), BILLING_ENFORCED: true }, notifier });
-const off = buildTestApp({ config: { ...loadConfig(), BILLING_ENFORCED: false } });
+/** Sem as credenciais do Mercado Pago, mesmo que o ambiente as tenha: a rotina nunca fala com o de verdade. */
+const config = { ...loadConfig(), MP_ACCESS_TOKEN: undefined, MP_WEBHOOK_SECRET: undefined };
+const on = buildTestApp({ config: { ...config, BILLING_ENFORCED: true }, notifier });
+const off = buildTestApp({ config: { ...config, BILLING_ENFORCED: false } });
 const ago = (days: number) => new Date(FIXED_NOW.getTime() - days * DAY_MS);
 const ahead = (days: number) => new Date(FIXED_NOW.getTime() + days * DAY_MS);
 const run = (app: typeof on.app) => request(app).get('/api/v1/internal/cron/subscriptions').set('Authorization', `Bearer ${SECRET}`);
@@ -94,7 +96,7 @@ describe('rotina diária das assinaturas (critério 4)', () => {
 
   it('com a chave desligada, não faz nada', async () => {
     const id = await account({ status: 'expired', expiredAt: ago(60) });
-    expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 0, failed: 0 });
+    expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 0, failed: 0, strays: { canceled: 0, unknown: 0, failed: 0 } });
     expect(await testDb.profile.findUnique({ where: { id } })).not.toBeNull();
   });
 
@@ -102,7 +104,7 @@ describe('rotina diária das assinaturas (critério 4)', () => {
     const pending = await account({ status: 'active', plan: 'pro', currentPeriodEnd: ahead(30) });
     await testDb.deletedUser.create({ data: { id: pending } });
     const old = await account({ status: 'expired', expiredAt: ago(60) });
-    expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 1, failed: 0 });
+    expect((await run(off.app).expect(200)).body).toEqual({ enforced: false, expired: 0, deleted: 1, failed: 0, strays: { canceled: 0, unknown: 0, failed: 0 } });
     expect(await testDb.profile.findUnique({ where: { id: pending } })).toBeNull();
     // Expirar e apagar por idade continuam atrás da chave.
     expect(await testDb.profile.findUnique({ where: { id: old } })).not.toBeNull();

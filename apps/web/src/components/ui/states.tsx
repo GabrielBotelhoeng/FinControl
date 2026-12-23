@@ -28,14 +28,18 @@ export function EmptyState({ title, description, action, icon }: { title: string
   );
 }
 
-export function ErrorState({ message, onRetry, retrying }: { message: string; onRetry: () => void; retrying?: boolean }) {
+/** `action`: outra saída, ao lado de "Tentar de novo". */
+export function ErrorState({ message, onRetry, retrying, action }: { message: string; onRetry: () => void; retrying?: boolean; action?: ReactNode }) {
   return (
     <div role="alert" className="flex flex-col items-start gap-3 py-10">
       <CloudOff aria-hidden className="h-6 w-6 text-expense" strokeWidth={1.75} />
       <p className="max-w-[48ch] text-sm text-text">{message}</p>
-      <Button variant="secondary" size="sm" loading={retrying} onClick={onRetry}>
-        Tentar de novo
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="secondary" size="sm" loading={retrying} onClick={onRetry}>
+          Tentar de novo
+        </Button>
+        {action}
+      </div>
     </div>
   );
 }

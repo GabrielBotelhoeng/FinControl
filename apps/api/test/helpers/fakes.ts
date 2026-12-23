@@ -51,12 +51,26 @@ export function fakeMercadoPago() {
   const authorized = new Map<string, MpAuthorizedPayment>();
   const orders = new Map<string, MpOrder>();
   const payments = new Map<string, MpPayment>();
+  /** Como a próxima order do Pix nasce, e o que muda nela a cada consulta (a order assíncrona do Mercado Pago). */
+  let nextOrder: { born: Partial<MpOrder>; reads: Partial<MpOrder>[] } | null = null;
+  const orderReads = new Map<string, Partial<MpOrder>[]>();
   /** Como o próximo pagamento avulso no cartão sai (sub-projeto 26). */
   let nextPaymentStatus: 'approved' | 'rejected' | 'in_process' = 'approved';
   const calls: { op: string; args: unknown[] }[] = [];
   let failNext: MercadoPagoError | null = null;
   /** A próxima `updatePreapproval` aplica a mudança na hora e só responde depois de `ms` (rede lenta). */
   let slowNext = 0;
+  /** A próxima assinatura é criada, mas a resposta se perde (tempo esgotado). `hidden`: quantas buscas ainda não a veem (a busca real se atualiza com atraso). */
+  let loseNext: { hidden: number } | null = null;
+  const hidden = new Map<string, number>();
+  /** Canceladas que a busca ainda mostra como vivas. */
+  const stale = new Set<string>();
+  let searchDown = false;
+  let searches = 0;
+  /** O e-mail de cada busca (nulo = sem filtro) e o do pagador de cada assinatura, que a leitura não devolve. */
+  const searchEmails: (string | null)[] = [];
+  const payers = new Map<string, string>();
+  let chargesDown = false;
 
   function step(op: string, args: unknown[]) {
     calls.push({ op, args });
@@ -75,10 +89,32 @@ export function fakeMercadoPago() {
       step('createPreapproval', [input]);
       const p: MpPreapproval = {
         id: `pre_${++seq}`, status: 'authorized', externalReference: input.userId, nextPaymentDate: input.startDate,
+        // Sem data, a real devolve a hora da criação (visto no sandbox): aqui, o "agora" fixo dos testes.
+        startDate: input.startDate ?? new Date('2026-11-11T15:00:00Z'),
         amountCents: PLAN_PRICES_CENTS[input.plan][input.cycle], frequencyMonths: CYCLE_MONTHS[input.cycle],
       };
       preapprovals.set(p.id, p);
+      payers.set(p.id, input.payerEmail);
+      const lost = loseNext;
+      loseNext = null;
+      if (lost) {
+        hidden.set(p.id, lost.hidden);
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      }
       return { ...p };
+    },
+    // Fora de `calls` e do `failNext`: os testes antigos contam as outras chamadas. Devolve as de TODAS as contas.
+    async listLivePreapprovals(payerEmail) {
+      searches += 1;
+      searchEmails.push(payerEmail ?? null);
+      if (searchDown) throw new MercadoPagoError(503, null);
+      const live = [...preapprovals.values()].filter((p) => (p.status !== 'cancelled' || stale.has(p.id)) && !hidden.get(p.id))
+        // Como a busca real: o e-mail é comparado letra a letra, e o que não bate some sem erro.
+        .filter((p) => !payerEmail || (payers.get(p.id) ?? payerEmail) === payerEmail).map((p) => ({ ...p, status: stale.has(p.id) ? 'authorized' : p.status,
+        // A busca real não traz o `start_date` da cobrada na hora; só a leitura pelo id traz (sandbox, 2026-12-23).
+        startDate: null }));
+      for (const [id, n] of hidden) hidden.set(id, Math.max(0, n - 1));
+      return live;
     },
     async getPreapproval(id) {
       step('getPreapproval', [id]);
@@ -99,18 +135,32 @@ export function fakeMercadoPago() {
       step('getAuthorizedPayment', [id]);
       return { ...found(authorized, id) };
     },
+    async listCharges(preapprovalId) {
+      if (chargesDown) throw new MercadoPagoError(503, null);
+      return [...authorized.values()].filter((c) => c.preapprovalId === preapprovalId).map((c) => ({ ...c }));
+    },
     async createPixOrder(input) {
       step('createPixOrder', [input]);
       const o: MpOrder = {
         id: `ORD${++seq}`, status: 'action_required', statusDetail: 'waiting_transfer', externalReference: input.externalReference ?? `pix_${input.userId}_${input.plan}`,
         totalCents: input.amountCents ?? PLAN_PRICES_CENTS[input.plan].yearly, qrCode: '00020126580014br.gov.bcb.pix', qrCodeBase64: 'iVBORw0KGgo=',
+        ...nextOrder?.born,
       };
+      if (nextOrder) orderReads.set(o.id, [...nextOrder.reads]);
+      nextOrder = null;
       orders.set(o.id, o);
       return { ...o };
     },
     async getOrder(id) {
       step('getOrder', [id]);
-      return { ...found(orders, id) };
+      return { ...Object.assign(found(orders, id), orderReads.get(id)?.shift()) };
+    },
+    /** Como a documentação: só `created` e `action_required` podem ser canceladas; o resto dá 409. */
+    async cancelOrder(id) {
+      step('cancelOrder', [id]);
+      const o = found(orders, id);
+      if (o.status !== 'created' && o.status !== 'action_required') throw new MercadoPagoError(409, 'cannot_cancel_order');
+      return { ...Object.assign(o, { status: 'canceled', statusDetail: 'canceled_transaction' }) };
     },
     async createPayment(input) {
       step('createPayment', [input]);
@@ -140,6 +190,10 @@ export function fakeMercadoPago() {
     nextPayment(status: 'rejected' | 'in_process') {
       nextPaymentStatus = status;
     },
+    /** A próxima order do Pix nasce assim (uma vez); cada item de `reads` muda a order numa consulta, em ordem. */
+    nextPixOrder(born: Partial<MpOrder>, reads: Partial<MpOrder>[] = []) {
+      nextOrder = { born, reads };
+    },
     refuseCard() {
       failNext = new MercadoPagoError(400, 'cc_rejected_other_reason');
     },
@@ -149,6 +203,25 @@ export function fakeMercadoPago() {
     },
     goDown() {
       failNext = new MercadoPagoError(503, null);
+    },
+    loseCreateResponse(opts: { hidden?: number } = {}) {
+      loseNext = { hidden: opts.hidden ?? 0 };
+    },
+    keepInSearch(id: string) {
+      stale.add(id);
+    },
+    setSearchDown(down: boolean) {
+      searchDown = down;
+    },
+    searches: () => searches,
+    searchEmails,
+    payers,
+    /** As próximas `n` buscas ainda não mostram esta assinatura. */
+    hideInSearch(id: string, n: number) {
+      hidden.set(id, n);
+    },
+    setChargesDown(down: boolean) {
+      chargesDown = down;
     },
     slowUpdate(ms: number) {
       slowNext = ms;

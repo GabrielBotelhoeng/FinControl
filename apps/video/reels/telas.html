@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="pt-BR">
+  <!-- O que aparece dentro do monitor. `tela(nome)` escolhe e `ir(t)` posiciona no tempo; cenas.py fotografa quadro a quadro. -->
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face { font-family: 'Outfit Site'; src: url('../assets/fonts/outfit-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body { width: 1720px; height: 760px; overflow: hidden; background: #07090a; font-family: 'Outfit Site', sans-serif; color: #fff; font-variant-numeric: tabular-nums; }
+      .tela { position: absolute; inset: 0; display: none; overflow: hidden; }
+      .centro { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+      .rot { font-size: 104px; font-weight: 700; line-height: 1; opacity: 0.9; }
+      .num { font-size: 330px; font-weight: 900; line-height: 1.02; letter-spacing: -0.045em; white-space: nowrap; }
+      #bat { position: relative; width: 1180px; height: 400px; border: 26px solid #fff; border-radius: 76px; padding: 26px; margin-top: 44px; }
+      #bat::after { content: ''; position: absolute; right: -78px; top: 108px; width: 46px; height: 130px; background: #fff; border-radius: 0 24px 24px 0; }
+      #carga { height: 100%; border-radius: 34px; }
+      #pct { position: absolute; inset: 0; display: grid; place-items: center; font-size: 230px; font-weight: 900; letter-spacing: -0.04em; }
+      .app img { position: absolute; left: 0; top: 0; width: 1720px; }
+      #abre { position: absolute; inset: 0; background: #c8f24b; display: grid; place-items: center; }
+      #abre div { display: flex; align-items: center; gap: 44px; font-size: 220px; font-weight: 800; letter-spacing: -0.03em; color: #14170f; }
+      #abre img { width: 230px; }
+    </style>
+  </head>
+  <body>
+    <div class="tela" id="saldo"><div class="centro"><div class="rot">sobrou do fim de semana</div><div class="num" id="v"></div></div></div>
+    <div class="tela" id="bateria"><div class="centro"><div class="rot">sua conta, segunda-feira</div><div id="bat"><div id="carga"></div><div id="pct"></div></div></div></div>
+    <div class="tela app" id="app-relatorios"><img src="../assets/capturas/pc-relatorios.webp" /></div>
+    <div id="abre" style="display: none"><div><img src="../assets/logo.svg" />FinControl</div></div>
+    <script>
+      let qual = '';
+      const $ = (s) => document.querySelector(s);
+      const lim = (x) => Math.min(1, Math.max(0, x));
+      window.tela = (n) => { qual = n; for (const e of document.querySelectorAll('.tela')) e.style.display = e.id === n ? 'block' : 'none'; $('#abre').style.display = n.startsWith('app') ? 'grid' : 'none'; };
+      window.ir = (t) => {
+        if (qual === 'saldo') {
+          const p = 1 - (1 - lim(t / 0.95)) ** 3;
+          $('#v').textContent = 'R$ ' + (1240 * (1 - p) + 12.4 * p).toFixed(2).replace('.', ',').replace(/^(\d)(\d{3},)/, '$1.$2');
+          const ruim = p > 0.9;
+          document.body.style.background = ruim ? (Math.floor(t * 7) % 2 && t < 1.5 ? '#ff2b4a' : '#b80f2b') : '#0b1012';
+          $('#v').style.color = ruim ? '#fff' : '#c8f24b';
+        } else if (qual === 'bateria') {
+          const p = Math.max(3, 82 * (1 - lim(t / 0.9)) ** 2);
+          $('#carga').style.width = p + '%';
+          $('#carga').style.background = p > 40 ? '#c8f24b' : p > 15 ? '#ff8a3d' : '#ff2b4a';
+          $('#pct').textContent = Math.round(p) + '%';
+          document.body.style.background = p <= 6 && Math.floor(t * 6) % 2 ? '#5c0716' : '#0a0c10';
+        } else {
+          document.body.style.background = '#f5f6f0';
+          const p = lim((t - 0.42) / 0.28), e = p * p * (3 - 2 * p);
+          $('#abre').style.clipPath = `inset(0 0 0 ${e * 100}%)`;
+          const s = 1 + 0.05 * lim(t / 2.6);
+          $('#' + qual + ' img').style.transform = `translateY(${-330 * lim((t - 0.75) / 1.6) ** 0.8}px) scale(${s})`;
+        }
+      };
+    </script>
+  </body>
+</html>
