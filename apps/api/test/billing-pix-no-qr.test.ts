@@ -163,6 +163,158 @@ describe('Pix anual: a order nasce sem o QR code', () => {
   });
 });
 
+const HELD = 'Recebemos o pagamento, mas não foi possível liberar o plano agora. Vamos acertar e avisar você.';
+
+describe('Pix anual: uma order por vez em cada conta', () => {
+  beforeEach(resetDb);
+  const created = (ops: string[]) => ops.filter((op) => op === 'createPixOrder').length;
+  const openedAgo = (userId: string, minutes: number) =>
+    testDb.billingEvent.update({ where: { id: `pix-open:${userId}` }, data: { receivedAt: new Date(FIXED_NOW.getTime() - minutes * 60_000) } });
+
+  it('gerar de novo (ou recarregar a página) devolve o mesmo QR, com o prazo da order', async () => {
+    const { app, post, ops } = setup();
+    const user = await freshUser(app, 'mesmoqr@fincontrol.dev');
+    const first = await post('pix', user.auth, { plan: 'pro' }).expect(200);
+    await openedAgo(user.id, 10);
+    const again = await post('pix', user.auth, { plan: 'pro' }).expect(200);
+    expect(again.body).toEqual({ ...first.body, expiresAt: new Date(FIXED_NOW.getTime() + 20 * 60_000).toISOString() });
+    expect(created(ops())).toBe(1);
+  });
+
+  it('dois cliques ao mesmo tempo: uma order só', async () => {
+    const { app, post, ops } = setup();
+    const user = await freshUser(app, 'doiscliques@fincontrol.dev');
+    const [a, b] = await Promise.all([post('pix', user.auth, { plan: 'pro' }).expect(200), post('pix', user.auth, { plan: 'pro' }).expect(200)]);
+    expect(a.body.orderId).toBe(b.body.orderId);
+    expect(created(ops())).toBe(1);
+  });
+
+  it('a anterior já foi paga e o aviso não chegou: aplica essa, sem criar outra', async () => {
+    const { app, mp, post, ops } = setup();
+    const user = await freshUser(app, 'pagasemaviso@fincontrol.dev');
+    await post('pix', user.auth, { plan: 'pro' }).expect(200);
+    Object.assign(mp.orders.get('ORD1')!, PAID, { qrCode: null, qrCodeBase64: null });
+    expect((await post('pix', user.auth, { plan: 'pro' }).expect(200)).body).toEqual({ status: 'approved', attemptId: 'ORD1' });
+    expect(await row(user.id)).toMatchObject({ status: 'active', plan: 'pro', providerRef: 'ORD1', currentPeriodEnd: YEAR_LATER });
+    expect(created(ops())).toBe(1);
+  });
+
+  it('a anterior já foi aplicada: gerar de novo é a renovação, com uma order nova', async () => {
+    const { app, mp, post, notify } = setup();
+    const user = await freshUser(app, 'renova@fincontrol.dev');
+    await post('pix', user.auth, { plan: 'pro' }).expect(200);
+    Object.assign(mp.orders.get('ORD1')!, PAID);
+    await notify('ORD1', 'ev1').expect(200);
+    expect((await post('pix', user.auth, { plan: 'pro' }).expect(200)).body).toMatchObject({ orderId: 'ORD2' });
+  });
+
+  it.each(['expired', 'canceled'])('a anterior terminou sem pagamento (%s): cria outra', async (status) => {
+    const { app, mp, post } = setup();
+    const user = await freshUser(app, `terminou-${status}@fincontrol.dev`);
+    await post('pix', user.auth, { plan: 'pro' }).expect(200);
+    mp.orders.get('ORD1')!.status = status;
+    expect((await post('pix', user.auth, { plan: 'pro' }).expect(200)).body).toMatchObject({ orderId: 'ORD2' });
+  });
+
+  it('o prazo passou e ela segue aberta no Mercado Pago: cancela antes de criar outra', async () => {
+    const { app, mp, post } = setup();
+    const user = await freshUser(app, 'vencida@fincontrol.dev');
+    await post('pix', user.auth, { plan: 'pro' }).expect(200);
+    await openedAgo(user.id, 31);
+    expect((await post('pix', user.auth, { plan: 'pro' }).expect(200)).body).toMatchObject({ orderId: 'ORD2' });
+    expect(mp.orders.get('ORD1')).toMatchObject({ status: 'canceled' });
+  });
+
+  it('trocou de plano com o Pix aberto: cancela o anterior e gera o do plano novo', async () => {
+    const { app, mp, post } = setup();
+    const user = await freshUser(app, 'trocouplano@fincontrol.dev');
+    await post('pix', user.auth, { plan: 'essential' }).expect(200);
+    expect((await post('pix', user.auth, { plan: 'pro' }).expect(200)).body).toMatchObject({ orderId: 'ORD2' });
+    expect(mp.orders.get('ORD1')).toMatchObject({ status: 'canceled' });
+    expect(mp.orders.get('ORD2')).toMatchObject({ totalCents: 19990 });
+  });
+
+  it('trocou de plano e o anterior não pôde ser cancelado: 409, sem criar outra', async () => {
+    const { app, mp, post, ops } = setup();
+    const user = await freshUser(app, 'trocapresa@fincontrol.dev');
+    await post('pix', user.auth, { plan: 'essential' }).expect(200);
+    vi.spyOn(mp.client, 'cancelOrder').mockRejectedValue(new MercadoPagoError(503, null));
+    expect((await post('pix', user.auth, { plan: 'pro' }).expect(409)).body.detail).toMatch(/Pix em andamento/);
+    expect(created(ops())).toBe(1);
+  });
+
+  it('sem QR e sem conseguir cancelar: o próximo clique volta para a mesma order', async () => {
+    const { app, mp, post, ops } = setup();
+    const user = await freshUser(app, 'presadepois@fincontrol.dev');
+    mp.nextPixOrder(NO_QR);
+    await post('pix', user.auth, { plan: 'pro' }).expect(503);
+    Object.assign(mp.orders.get('ORD1')!, WITH_QR);
+    expect((await post('pix', user.auth, { plan: 'pro' }).expect(200)).body).toMatchObject({ orderId: 'ORD1', qrCode: '000201qr' });
+    expect(created(ops())).toBe(1);
+  });
+
+  it('não deu para consultar a anterior: 503, sem criar outra', async () => {
+    const { app, mp, post, ops } = setup();
+    const user = await freshUser(app, 'semconsulta@fincontrol.dev');
+    await post('pix', user.auth, { plan: 'pro' }).expect(200);
+    mp.goDown();
+    await post('pix', user.auth, { plan: 'pro' }).expect(503);
+    expect(created(ops())).toBe(1);
+  });
+});
+
+describe('Pix anual pago que o aviso não vai aplicar: `held`, nunca `pending`', () => {
+  beforeEach(resetDb);
+
+  it('valor que não bate com o preço (unknown): held, e gerar de novo não cobra outra vez', async () => {
+    const { app, mp, post, ops } = setup();
+    const user = await freshUser(app, 'valorerrado@fincontrol.dev');
+    mp.nextPixOrder({ ...NO_QR, totalCents: 100 }, [PAID]);
+    const held = { status: 'held', attemptId: 'ORD1', detail: HELD };
+    expect((await post('pix', user.auth, { plan: 'pro' }).expect(200)).body).toEqual(held);
+    expect((await post('pix', user.auth, { plan: 'pro' }).expect(200)).body).toEqual(held);
+    expect(ops().filter((op) => op === 'createPixOrder')).toHaveLength(1);
+    expect(await row(user.id)).toMatchObject({ status: 'incomplete' });
+  });
+
+  it('a conta virou cortesia durante a espera (held): held, também se o aviso chegou antes', async () => {
+    const { app, mp, post, notify } = setup();
+    const getOrder = mp.client.getOrder;
+    for (const [email, noticeFirst] of [['cortesia1@fincontrol.dev', false], ['cortesia2@fincontrol.dev', true]] as const) {
+      const user = await freshUser(app, email);
+      mp.nextPixOrder(NO_QR, [PAID]);
+      vi.spyOn(mp.client, 'getOrder').mockImplementationOnce(async (id) => {
+        const paid = await getOrder(id);
+        await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'courtesy' } });
+        if (noticeFirst) await notify(id, `ev-${email}`).expect(200);
+        return paid;
+      }).mockImplementation(getOrder);
+      expect((await post('pix', user.auth, { plan: 'pro' }).expect(200)).body).toMatchObject({ status: 'held', detail: HELD });
+    }
+  });
+
+  it('retido e depois estornado no Mercado Pago: a conta pode gerar outro Pix', async () => {
+    const { app, mp, post } = setup();
+    const user = await freshUser(app, 'estornado@fincontrol.dev');
+    mp.nextPixOrder({ ...NO_QR, totalCents: 100 }, [PAID]);
+    await post('pix', user.auth, { plan: 'pro' }).expect(200);
+    mp.orders.get('ORD1')!.status = 'refunded';
+    expect((await post('pix', user.auth, { plan: 'pro' }).expect(200)).body).toMatchObject({ orderId: 'ORD2' });
+  });
+
+  it('a conta foi apagada durante a espera (gone): held', async () => {
+    const { app, mp, post } = setup();
+    const user = await freshUser(app, 'apagada@fincontrol.dev');
+    mp.nextPixOrder(NO_QR, [PAID]);
+    const getOrder = mp.client.getOrder;
+    vi.spyOn(mp.client, 'getOrder').mockImplementationOnce(async (id) => {
+      await testDb.deletedUser.create({ data: { id: user.id } });
+      return getOrder(id);
+    });
+    expect((await post('pix', user.auth, { plan: 'pro' }).expect(200)).body).toMatchObject({ status: 'held' });
+  });
+});
+
 describe('Pix da diferença do upgrade: a order nasce sem o QR code', () => {
   beforeEach(resetDb);
   const pix = { method: 'pix' };

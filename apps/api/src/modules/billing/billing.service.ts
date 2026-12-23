@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { CYCLE_MONTHS, PLAN_PRICES_CENTS, planFromPrice, type BillingCycle, type CardInput, type ChangePlanInput, type PaidPlan, type CardUpgradeDTO, type PixChargeDTO, type UpgradePixDTO, type PixInput, type SubscribeInput, type UpgradeInput, UPGRADE_ATTEMPT_CHANGED, UPGRADE_HELD, UPGRADE_IN_PROGRESS } from '@fincontrol/shared';
+import { CYCLE_MONTHS, PLAN_PRICES_CENTS, planFromPrice, type BillingCycle, type CardInput, type ChangePlanInput, type PaidPlan, type CardUpgradeDTO, type PixChargeDTO, type PixPaidDTO, type UpgradePixDTO, type PixInput, type SubscribeInput, type UpgradeInput, UPGRADE_ATTEMPT_CHANGED, UPGRADE_HELD, UPGRADE_IN_PROGRESS } from '@fincontrol/shared';
 import { addMonthsUtc, trialEndFrom, yearlyUpgradeOffer, type SubscriptionState } from '../../domain/plans';
 import { ConflictError, ForbiddenError, ServiceUnavailableError, UnauthorizedError, UnprocessableError } from '../../http/errors';
 import type { Logger } from '../../infra/logger';
@@ -7,7 +7,7 @@ import { isCanceledStatus, maskForLog, MercadoPagoError, type MercadoPagoClient,
 import { verifyMercadoPagoSignature } from '../../infra/mercadopago-signature';
 import type { AuthClaims } from '../../infra/token-verifier';
 import { emailHash } from '../subscriptions/subscriptions.repository';
-import type { AccountOps, BillingRepository } from './billing.repository';
+import type { AccountOps, BillingRepository, OpenPix } from './billing.repository';
 
 export const REFUSED = 'Cartão recusado. Confira os dados ou use outro cartão.';
 /** 4xx do Mercado Pago que não é recusa do cartão (configuração ou validação nossa): a causa fica só no log. */
@@ -16,6 +16,9 @@ export const CARD_FAILED = 'Não conseguimos trocar o cartão agora, tente de no
 export const UPGRADE_FAILED = 'Não conseguimos fazer o pagamento agora, tente de novo em instantes.';
 /** Sub-projeto 26: cartão ou Pix pago que não virou Pro; o acerto é manual (o resumo mostra o mesmo texto). */
 export const UPGRADE_HELD_MESSAGE = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
+/** Pix anual pago que nenhum aviso vai aplicar (cortesia, conta apagada, valor que não bate); o acerto é manual. */
+export const PIX_HELD_MESSAGE = 'Recebemos o pagamento, mas não foi possível liberar o plano agora. Vamos acertar e avisar você.';
+export const PIX_BUSY = 'Já existe um Pix em andamento na sua conta. Tente de novo em alguns minutos.';
 export const UNAVAILABLE = 'O pagamento está indisponível agora. Tente de novo em alguns minutos.';
 const PIX_MINUTES = 30;
 
@@ -168,6 +171,15 @@ export function createBillingService(deps: BillingServiceDeps) {
     return null;
   }
 
+  /** Cancela a order; recusado (409) ou sem resposta, relê: ela pode ter sido paga ou encerrada, ou ganhado o QR. */
+  async function closePix(mp: MercadoPagoClient, orderId: string, refresh: () => Promise<PixOutcome | null>): Promise<PixOutcome | null> {
+    try {
+      return readPix(await mp.cancelOrder(orderId));
+    } catch {
+      return refresh();
+    }
+  }
+
   /**
    * A order do Pix pode nascer em `processing`, sem o QR, e o Mercado Pago manda consultar de novo. Espera alguns
    * segundos; se nem o QR nem o pagamento aparecem, cancela, para não sobrar uma cobrança aberta que ninguém viu. Fora
@@ -199,12 +211,7 @@ export function createBillingService(deps: BillingServiceDeps) {
     }
     if (!outcome) {
       const last = seen();
-      try {
-        outcome = readPix(await mp.cancelOrder(created.id));
-      } catch {
-        // Recusado (409) ou sem resposta: a order pode ter sido paga, encerrada ou ganhado o QR nesse meio-tempo.
-        outcome = await refresh();
-      }
+      outcome = await closePix(mp, created.id, refresh);
       if (outcome?.kind === 'closed') deps.logger.error({ ...last, canceled: true }, 'order do Pix sem QR code: encerrada sem pagamento');
       else if (!outcome) deps.logger.error({ ...seen(), canceled: false }, 'order do Pix sem QR code, e o cancelamento falhou: conferir pelo painel do Mercado Pago');
     } else if (outcome.kind === 'closed') deps.logger.error({ ...seen(), canceled: false }, 'order do Pix encerrada pelo Mercado Pago sem QR code');
@@ -406,7 +413,7 @@ export function createBillingService(deps: BillingServiceDeps) {
   }
 
   /** Aplica um Pix anual pago, uma vez por order: pelo aviso, ou na hora se a order já estava paga ao ser criada. */
-  async function applyPaidPix(order: MpOrder): Promise<'applied' | 'duplicate' | 'held' | 'gone' | 'unknown'> {
+  async function applyPaidPix(order: MpOrder): Promise<'applied' | 'duplicate' | 'held' | 'already-held' | 'gone' | 'unknown'> {
     const id = order.id;
     const match = PIX_REF.exec(order.externalReference ?? '');
     const plan = match?.[2]?.toLowerCase() as PaidPlan | undefined;
@@ -421,7 +428,8 @@ export function createBillingService(deps: BillingServiceDeps) {
     const result =
       (await deps.repo.withAccount(match[1]!.toLowerCase(), async (ops) => {
         // Já tratada: nada a fazer, e o cartão assinado depois não é tocado (CodeRabbit PR #49).
-        if (await ops.pixHandled(order.id)) return 'duplicate' as const;
+        const state = await ops.pixState(order.id);
+        if (state) return state === 'held' ? ('already-held' as const) : ('duplicate' as const);
         const sub = await ops.read();
         if (sub?.status === 'courtesy') {
           await ops.holdPix(order.id, deps.clock());
@@ -436,10 +444,44 @@ export function createBillingService(deps: BillingServiceDeps) {
       })) ?? 'gone';
     if (result === 'gone') deps.logger.error({ orderId: id }, 'Pix pago de uma conta apagada: estornar pelo painel do Mercado Pago');
     else if (result === 'held') deps.logger.error({ orderId: id }, 'Pix pago de uma conta em cortesia: não aplicado; estornar ou acertar à mão (billing_events pix-held)');
-    // Outro aviso da mesma order (outro evento ou outro x-request-id) chega aqui com o Pix já aplicado.
-    else if (result === 'duplicate') deps.logger.info({ type: 'order', resourceId: id }, 'Aviso repetido ignorado');
+    // Outro aviso da mesma order (outro evento ou outro x-request-id) chega aqui com o Pix já aplicado ou retido.
+    else if (result === 'duplicate' || result === 'already-held') deps.logger.info({ type: 'order', resourceId: id }, 'Aviso repetido ignorado');
     else deps.logger.info({ orderId: id }, 'Pix anual aplicado');
     return result;
+  }
+
+  /** Order do Pix anual já paga: aplica na hora. `pending` só quando o aviso ainda pode aplicar (a falha foi passageira). */
+  async function settlePix(userId: string, order: MpOrder): Promise<PixPaidDTO> {
+    try {
+      const result = await applyPaidPix(order);
+      if (result === 'applied' || result === 'duplicate') return { status: 'approved', attemptId: order.id };
+      return { status: 'held', attemptId: order.id, detail: PIX_HELD_MESSAGE };
+    } catch (err) {
+      // Nada mudou aqui: o aviso da order aplica depois, ou a próxima vez que a pessoa gerar o Pix.
+      deps.logger.error({ userId, orderId: order.id, err: err instanceof Error ? err.message : String(err) }, 'Pix pago e ainda não aplicado; o aviso tenta de novo');
+      return { status: 'pending', attemptId: order.id };
+    }
+  }
+
+  /**
+   * A order anterior da conta, antes de criar outra: paga é aplicada; a do mesmo plano e no prazo volta com o QR; a de
+   * outro plano, ou vencida, é cancelada. Nulo = encerrada sem pagamento, pode criar. Se ela ainda pode ser paga, lança.
+   */
+  async function previousPix(mp: MercadoPagoClient, userId: string, open: OpenPix, plan: PaidPlan): Promise<PixChargeDTO | PixPaidDTO | null> {
+    const expiresAt = new Date(open.createdAt.getTime() + PIX_MINUTES * 60_000);
+    const reusable = open.plan === plan && expiresAt > deps.clock();
+    const order = await callMp(() => mp.getOrder(open.orderId), UNAVAILABLE);
+    let outcome = readPix(order);
+    if (reusable) outcome ??= await resolvePix(mp, order);
+    else if (!outcome || outcome.kind === 'qr') {
+      outcome = await closePix(mp, order.id, async () => readPix(await callMp(() => mp.getOrder(order.id), UNAVAILABLE)));
+      if (outcome?.kind === 'closed') deps.logger.info({ userId, orderId: order.id }, 'Pix anterior cancelado para gerar outro');
+    }
+    if (outcome?.kind === 'closed') return null;
+    if (outcome?.kind === 'paid') return settlePix(userId, outcome.order);
+    if (reusable && outcome?.kind === 'qr') return { orderId: order.id, qrCode: outcome.qrCode, qrCodeBase64: outcome.qrCodeBase64, expiresAt: expiresAt.toISOString() };
+    deps.logger.warn({ userId, orderId: order.id }, 'Pix anterior ainda aberto e não cancelado: nenhum outro foi criado');
+    throw new ConflictError(PIX_BUSY);
   }
 
   /** A order do Pix da diferença, já gravada como tentativa: o QR, ou o Pro na hora se ela já estiver paga. */
@@ -565,42 +607,53 @@ export function createBillingService(deps: BillingServiceDeps) {
     /**
      * M4: QR code do Pix anual. O estado muda com o aviso de pagamento aprovado, ou aqui mesmo se a order já estiver
      * paga antes de o QR aparecer: aí a resposta é `{ status }`, e nunca um erro que levaria a pessoa a pagar de novo.
+     * Uma order por vez em cada conta: gerar de novo, ou recarregar a página, volta para a que ainda pode ser paga.
      */
-    async pix(claims: AuthClaims, input: PixInput): Promise<PixChargeDTO | CardUpgradeDTO> {
+    async pix(claims: AuthClaims, input: PixInput): Promise<PixChargeDTO | PixPaidDTO> {
       const mp = payingClient();
       const email = payerEmail(claims);
-      // Sob a trava da conta: um Pix não nasce no meio de uma assinatura no cartão sendo criada (CodeRabbit PR #49).
-      const order = await locked(claims, async (ops) => {
-        const sub = await ops.read();
-        if (!sub) throw new ConflictError('Não achamos sua assinatura. Recarregue a página.');
-        if (cardLive(sub)) throw new ConflictError('Sua assinatura é no cartão. Para pagar no Pix, cancele a assinatura no Perfil primeiro.');
-        if (sub.status === 'courtesy') throw new ConflictError('Sua conta já tem o Pro de cortesia.');
-        return callMp(
-        () =>
-          mp.createPixOrder({
-            userId: claims.userId, plan: input.plan, payerEmail: email, idempotencyKey: randomUUID(),
-            // Só no sandbox: o nome APRO faz o Mercado Pago aprovar o Pix de teste sozinho.
-            ...(deps.testPayerEmail ? { payerFirstName: 'APRO' } : {}),
-          }),
-        'Não foi possível gerar o Pix agora. Tente de novo em alguns minutos.',
-        );
-      });
-      // O prazo conta da criação, não do fim da espera pelo QR.
-      const expiresAt = new Date(deps.clock().getTime() + PIX_MINUTES * 60_000).toISOString();
-      const outcome = await resolvePix(mp, order);
-      if (outcome.kind === 'paid') {
-        try {
-          const result = await applyPaidPix(outcome.order);
-          return { status: result === 'applied' || result === 'duplicate' ? 'approved' : 'pending', attemptId: order.id };
-        } catch (err) {
-          // Pago e ainda não aplicado: nada mudou aqui, e o aviso da order aplica depois.
-          deps.logger.error({ userId: claims.userId, orderId: order.id, err: err instanceof Error ? err.message : String(err) }, 'Pix pago e ainda não aplicado; o aviso tenta de novo');
-          return { status: 'pending', attemptId: order.id };
+      /** Orders anteriores que esta chamada já viu encerradas sem pagamento. */
+      const closed = new Set<string>();
+      // A anterior é resolvida fora da trava (a espera e a aplicação a pegam). Voltando para ela, tudo é conferido de
+      // novo: outro clique pode ter criado uma order no meio, e aí é essa que vale.
+      for (let round = 0; round < 3; round++) {
+        // Sob a trava da conta: um Pix não nasce no meio de uma assinatura no cartão sendo criada (CodeRabbit PR #49).
+        const step = await locked(claims, async (ops) => {
+          const sub = await ops.read();
+          if (!sub) throw new ConflictError('Não achamos sua assinatura. Recarregue a página.');
+          if (cardLive(sub)) throw new ConflictError('Sua assinatura é no cartão. Para pagar no Pix, cancele a assinatura no Perfil primeiro.');
+          if (sub.status === 'courtesy') throw new ConflictError('Sua conta já tem o Pro de cortesia.');
+          const open = await ops.openPix();
+          // Já aplicada: gerar de novo é a renovação.
+          if (open && !closed.has(open.orderId) && (await ops.pixState(open.orderId)) !== 'applied') return { open };
+          const order = await callMp(
+            () =>
+              mp.createPixOrder({
+                userId: claims.userId, plan: input.plan, payerEmail: email, idempotencyKey: randomUUID(),
+                // Só no sandbox: o nome APRO faz o Mercado Pago aprovar o Pix de teste sozinho.
+                ...(deps.testPayerEmail ? { payerFirstName: 'APRO' } : {}),
+              }),
+            'Não foi possível gerar o Pix agora. Tente de novo em alguns minutos.',
+          );
+          // Gravada antes de esperar pelo QR, e o prazo conta daqui.
+          const now = deps.clock();
+          await ops.startPix(order.id, input.plan, now);
+          return { order, expiresAt: new Date(now.getTime() + PIX_MINUTES * 60_000).toISOString() };
+        });
+        if (step.open) {
+          const previous = await previousPix(mp, claims.userId, step.open, input.plan);
+          if (previous) return previous;
+          closed.add(step.open.orderId);
+          continue;
         }
+        const { order, expiresAt } = step;
+        const outcome = await resolvePix(mp, order);
+        if (outcome.kind === 'paid') return settlePix(claims.userId, outcome.order);
+        if (outcome.kind !== 'qr') throw new ServiceUnavailableError(UNAVAILABLE);
+        deps.logger.info({ userId: claims.userId, orderId: order.id }, 'Pix anual gerado');
+        return { orderId: order.id, qrCode: outcome.qrCode, qrCodeBase64: outcome.qrCodeBase64, expiresAt };
       }
-      if (outcome.kind !== 'qr') throw new ServiceUnavailableError(UNAVAILABLE);
-      deps.logger.info({ userId: claims.userId, orderId: order.id }, 'Pix anual gerado');
-      return { orderId: order.id, qrCode: outcome.qrCode, qrCodeBase64: outcome.qrCodeBase64, expiresAt };
+      throw new ConflictError(PIX_BUSY);
     },
 
     /**

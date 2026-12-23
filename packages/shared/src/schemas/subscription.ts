@@ -92,6 +92,12 @@ export type SubscriptionDTO = {
 /** QR code do Pix anual (M4). */
 export type PixChargeDTO = { orderId: string; qrCode: string; qrCodeBase64: string; expiresAt: string };
 
+/**
+ * Resposta do `POST /billing/pix` no lugar do QR quando a order já está paga. `approved`: o plano já vale; `pending`: o
+ * aviso do Mercado Pago ainda vai aplicar; `held`: nada vai aplicar sozinho, o acerto é manual (`detail` é o texto para a pessoa).
+ */
+export type PixPaidDTO = { status: 'approved' | 'pending'; attemptId: string } | { status: 'held'; attemptId: string; detail: string };
+
 const plan = z.enum(['essential', 'pro']);
 const cycle = z.enum(['monthly', 'yearly']);
 /** O `card_token` do Brick: uso único, nunca guardado. */
@@ -153,7 +159,7 @@ export type UpgradeInput = z.infer<typeof upgradeSchema>;
 
 /**
  * Resposta do upgrade no cartão: `approved` já virou Pro; `pending` vira com o aviso do Mercado Pago. Também é a resposta
- * do Pix (anual e upgrade), no lugar do QR, quando a order já está paga: aí os dois dizem que o dinheiro entrou.
+ * do Pix do upgrade, no lugar do QR, quando a order já está paga: aí os dois dizem que o dinheiro entrou.
  */
 export type CardUpgradeDTO = { status: 'approved' | 'pending'; attemptId: string };
 
