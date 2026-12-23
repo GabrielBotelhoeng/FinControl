@@ -108,7 +108,14 @@ Entregar um por vez, final e prévia abaixo de 25 MB, e mandar os caminhos com `
 - Gancho C montado, ainda NÃO renderizado: `ia-cozinha.mp4` em `fontes/`, cena `via-cozinha-1`, `ressaca-c.html` e `loop-ressaca-c.jpg` gerados. Os quadros do gancho foram vistos e estão bons.
 - Colab: as duas células terminaram e os dois clipes já foram baixados. Não falta nada lá; a sessão T4 pode ser encerrada. AI Studio: nada pendente.
 
-**Próximo passo (só o gancho C), em `apps/video`**
+**Correções pedidas pelo Orquestrador (fazer ANTES de renderizar o C; ainda não começadas)**
+- (1) Perto dos 20 s, o selo mostra "18% sobrou no mês" e o cartão mostra 25%. O valor em `planos.json` já é 25: o 18% é o contador subindo de 0 a 25 (`conta()` em `gerar.mjs`, 0,7 s).
+  Corrigir para o selo já entrar em 25% (ex.: opção `fixo` no `conta` do plano `sobrou`, sem contagem). Avaliar o mesmo nos outros contadores que têm o valor real no cartão ao lado (534, 567, 126%).
+- (2) Perto dos 7 s (a partir de "O FinControl"), a legenda cai sobre "Patrimônio" no plano herói. Subir ou descer a legenda, ou escurecer o fundo atrás dela, só durante esse plano (de `ini[heroi]` até o plano seguinte), na área segura (y de 290 a 1450).
+- O reel A usa o mesmo corpo e o mesmo `gerar.mjs`, então deve ter os dois problemas: conferir nos quadros do A.
+- Depois: `gerar.mjs`, folha de quadros desses trechos nos três, render do C e novo render do B (e do A, se confirmado, com `--trilha-mixkit` para manter a Thunder). Não sobrescrever o A aprovado: usar outro sufixo e avisar.
+
+**Próximo passo (gancho C, já com as correções), em `apps/video`**
 1. Render em primeiro plano, com 1 processo (cerca de 4 min; em segundo plano foi encerrado por falta de memória):
    `mkdir -p $O/mudos-c; HYPERFRAMES_NO_TELEMETRY=1 npx hyperframes@0.10.62 render -c ressaca-c.html --quality delivery --fps 30 --workers 1 -o $O/mudos-c/ressaca-c.mp4`
 2. `export O PY D; bash $O/entrega.sh c`: mixa com a Thunder, faz a prévia, mede, transcreve e gera a folha `$O/final-c.jpg` (olhar).
