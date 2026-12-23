@@ -108,9 +108,11 @@ export function SubscriptionPanel() {
       </div>
       {upgrading && (
         <Dialog open onOpenChange={(o) => !o && setUpgrading(null)} title="Mudar para o Pro anual" description="Pague a diferença no cartão ou no Pix.">
-          {/* O aviso do painel fica atrás da janela. */}
-          <StaleSubscriptionNotice />
-          <YearlyUpgrade quote={upgrading} onDone={() => setUpgrading(null)} />
+          <div className="grid gap-4">
+            {/* O aviso do painel fica atrás da janela. */}
+            <StaleSubscriptionNotice />
+            <YearlyUpgrade quote={upgrading} onDone={() => setUpgrading(null)} />
+          </div>
         </Dialog>
       )}
       {confirm && (
