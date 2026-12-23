@@ -106,7 +106,9 @@ No T4, o Z-Image precisa de `bfloat16`: em `float16` a imagem sai preta.
 
 | Item | Origem | Licença |
 |---|---|---|
-| Clipes 51602 (monitor), 24839, 8703, 48510, 42133, 8711, 28883, 41638 | `https://assets.mixkit.co/videos/<n>/<n>-1080.mp4` (24839 e 48510 só em 720) | [Mixkit Stock Video Free](https://mixkit.co/license/#videoFree): comercial e anúncios, sem crédito obrigatório |
+| Clipes 51602 (monitor), 42133, 41638, 41241 | `https://assets.mixkit.co/videos/<n>/<n>-1080.mp4` | [Mixkit Stock Video Free](https://mixkit.co/license/#videoFree): comercial e anúncios, sem crédito obrigatório |
+| Clipes 24839 e 48510: **TROCAR antes de publicar** | Mixkit | Mixkit Restricted License: só uso pessoal, não serve para anúncio. Conferir sempre a licença na página de cada clipe |
+| Clipes 8703, 8711, 28883 (versões antigas) | Mixkit | Licença ainda não conferida na página do clipe |
 | Trilha do reel A | `trilha.mjs`, sintetizada por código, sem samples | Própria |
 | Trilha "Thunder" (318), ganchos B e C e versão alternativa do A | `https://assets.mixkit.co/music/318/318.mp3` | [Mixkit Stock Music Free](https://mixkit.co/license/#musicFree): redes sociais e anúncios on-line; não vale para TV e rádio |
 | Efeitos 166, 1491, 1490, 2299, 1143, 1492, 2358, 2364, 1489, 2356, 948, 1993, 1003, 2354, 1992, 2868, 2376, 1939 | `https://assets.mixkit.co/active_storage/sfx/<n>/<n>-preview.mp3` | [Mixkit Sound Effects Free](https://mixkit.co/license/#sfxFree): comercial; não redistribuir avulso |
