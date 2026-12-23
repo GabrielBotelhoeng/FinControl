@@ -135,7 +135,17 @@
    {
     "de": "virada",
     "mais": 0.95,
-    "tipo": "heroi"
+    "tipo": "heroi",
+    "legendas": [
+     [
+      378,
+      378
+     ],
+     [
+      425,
+      480
+     ]
+    ]
    },
    {
     "de": "categorias",
@@ -280,7 +290,8 @@
     "conta": {
      "ate": 25,
      "pos": "%",
-     "sub": "sobrou no mês"
+     "sub": "sobrou no mês",
+     "fixo": true
     },
     "card": {
      "src": "painel",

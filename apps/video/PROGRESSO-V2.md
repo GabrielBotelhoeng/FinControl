@@ -5,6 +5,13 @@ Detalhes e licenças: `reels/README.md`. Atalhos usados abaixo:
 - `S` = C:/Users/botel/AppData/Local/Temp/claude/s/956548005700/scratchpad (temporário: pode sumir)
 - `V` = esta pasta (apps/video). Rodar tudo a partir dela, no Git Bash.
 
+## PONTO DE RETOMADA (22/12, 22h40): LER PRIMEIRO, vale sobre tudo o que está abaixo
+- PRONTOS e conferidos, em `docs/equipe/video/v2/` (cada um com `-previa.mp4`): `ressaca-a-v4-thunder.mp4` (28,1 s), `ressaca-b-v4.mp4` (27,1 s) e `ressaca-c-v4.mp4` (28,2 s). Os `-v3` ficaram como estavam.
+- Correções feitas no corpo comum: `fixo` no `conta` (o selo já entra em 25%) e `legendas` no plano herói (a legenda fica no vão acima do cartão verde e acompanha a câmera). O A tinha os mesmos dois problemas.
+- Ainda contam de 0 até o valor, por não terem sido pedidos: 534, 567 e 126%. Se pedirem, pôr `"fixo": true` nesses planos de `planos.json`.
+- Medidas dos três: -14,0 LUFS, pico até -1,5 dBTP, voz 14,1 dB acima da trilha.
+- Falta: aval do usuário e PR só do código pelo DevOps. Abas do Colab e do AI Studio podem ser fechadas.
+
 ## Estado
 - [x] Roteiro (`reels/roteiro.json`) e planos (`reels/planos.json`): corpo único + ganchos a, b, c.
   - a: "Sexta: só uma cerveja. Segunda: cadê meu dinheiro?" (POV: segunda, 7h da manhã)
@@ -102,7 +109,7 @@ Entregar um por vez, final e prévia abaixo de 25 MB, e mandar os caminhos com `
 - `$PY` = `C:/Users/botel/AppData/Local/Temp/claude/s/956548005700/scratchpad/voz/Scripts/python`. `<mudos>`: pasta no scratchpad da sessão com só o reel da vez.
 - Clipes de origem (fora do git): `docs/equipe/video/v2/fontes/ia-*.mp4`. Plano herói pronto em `assets/clipes/heroi.mp4`.
 
-### PONTO DE RETOMADA (22/12, 22h20): LER PRIMEIRO, vale sobre tudo o que está abaixo
+### Ponto de retomada das 22h20 (já cumprido)
 **Feito**
 - Gancho B v3 entregue ao usuário (o Orquestrador mandou a prévia), antes das correções abaixo: `docs/equipe/video/v2/ressaca-b-v3.mp4` (27,1 s) e `-previa.mp4` (5,7 MB); -14,0 LUFS, -1,6 dBTP, voz 14,1 dB acima da trilha. Commit 794d6e2, sem push.
 - Gancho C montado, ainda NÃO renderizado: `ia-cozinha.mp4` em `fontes/`, cena `via-cozinha-1`, `ressaca-c.html` e `loop-ressaca-c.jpg` gerados. Os quadros do gancho foram vistos e estão bons.

@@ -88,9 +88,10 @@ for (const [nome, t] of Object.entries(T)) {
         dentro += `<div class="conta ${c.ruim ? 'ruim' : ''}" id="${id}-n"><b>${c.pre ?? ''}<u id="${id}-u">${c.ate}</u>${c.pos ?? ''}</b><span>${c.sub}</span></div>`;
         // Preso a uma palavra, o contador só aparece quando ela é falada, para não ficar parado no zero.
         const w = c.palavra && t.palavras.find((x) => x.t === c.palavra);
-        const [ci, cd] = w ? [w.a, Math.min(1.2, w.b - w.a)] : [a + 0.15, 0.7];
+        // `fixo` já entra no valor final, sem contar, quando o cartão ao lado mostra o mesmo número.
+        const [ci, cd] = w ? [w.a, Math.min(1.2, w.b - w.a)] : [a + 0.15, c.fixo ? 0.1 : 0.7];
         js.push(`tl.fromTo('#${id}-n',{y:-70,opacity:0,scale:.8},{y:0,opacity:1,scale:1,duration:.25,ease:'back.out(1.8)'},${n3(w ? ci - 0.05 : a + 0.1)});`);
-        js.push(`conta('#${id}-u',${c.ate},${n3(ci)},${n3(cd)});`);
+        if (!c.fixo) js.push(`conta('#${id}-u',${c.ate},${n3(ci)},${n3(cd)});`);
         som.push([w ? 'caixa' : 'moeda', ci + cd - 0.1]);
       }
     } else {
@@ -135,12 +136,18 @@ for (const [nome, t] of Object.entries(T)) {
   }
   if (at.length) grupos.push(at);
   html.push('<div id="legendas">');
+  // No plano herói, `legendas` dá o centro (y) de cada legenda no começo e no fim dela, para não cobrir os textos do app; o padrão é 1160.
+  const h = ps.findIndex((p) => p.legendas);
+  const alturas = [...(ps[h]?.legendas ?? [])];
   grupos.forEach((gr, k) => {
     const a = k ? Math.max(0, gr[0].a - 0.03) : 0;
     const prox = grupos[k + 1]?.[0].a - 0.03 || fim;
     const b = Math.min(prox, gr.at(-1).b + 0.35);
-    html.push(`<div class="leg" id="l${k}" ${k ? 'style="opacity:0"' : ''}>${gr.map((w, m) => `<span id="l${k}-${m}">${w.t.replace(/^\{|\}$/g, '')}</span>`).join(' ')}</div>`);
+    const [y, yFim] = (h >= 0 && gr.at(-1).a >= ini[h] && gr[0].a < ini[h + 1] && alturas.shift()) || [];
+    const estilo = [k && 'opacity:0', y && `top:${y - 1160}px;bottom:${1160 - y}px`].filter(Boolean).join(';');
+    html.push(`<div class="leg" id="l${k}" ${estilo ? `style="${estilo}"` : ''}>${gr.map((w, m) => `<span id="l${k}-${m}">${w.t.replace(/^\{|\}$/g, '')}</span>`).join(' ')}</div>`);
     js.push(`tl.set('#l${k}',{opacity:1},${n3(a)});tl.set('#l${k}',{opacity:0},${n3(b)});tl.fromTo('#l${k}',{scale:.82},{scale:1,duration:.12,ease:'back.out(2.5)'},${n3(a)});`);
+    if (y !== yFim) js.push(`tl.fromTo('#l${k}',{y:0},{y:${yFim - y},duration:${n3(b - a)},ease:'none'},${n3(a)});`);
     gr.forEach((w, m) => {
       const s = m ? w.a - 0.02 : a;
       js.push(`tl.set('#l${k}-${m}',{backgroundColor:'#c8f24b',color:'#0b0e06',textShadow:'none',webkitTextStroke:'0px #000'},${n3(s)});tl.fromTo('#l${k}-${m}',{scale:.92},{scale:1.06,duration:.09,ease:'power2.out'},${n3(s)});`);
