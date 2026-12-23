@@ -8,8 +8,6 @@ import { foldIntoParents } from '../categories/rollup';
 import type { RecurrencesService } from '../recurrences/recurrences.service';
 import { debtsAt, type DebtsReader } from './debts';
 import { aboveAverage, byDescription, byWeekday, fixedVsVariable, smallExpenses } from './report-analysis';
-import { renderReportPdf } from './report-pdf';
-import { renderReportXlsx } from './report-xlsx';
 import type { CsvRow, ReportsRepository } from './reports.repository';
 
 const TOP_EXPENSES = 10;
@@ -161,7 +159,10 @@ export function createReportsService(deps: ReportsServiceDeps) {
 
     /** R10: o mesmo relatório da tela, em PDF. */
     async pdf(userId: string, from: YearMonth, to: YearMonth): Promise<Uint8Array> {
-      return renderReportPdf(await build(userId, from, to), deps.clock());
+      const report = await build(userId, from, to);
+      // E-014: o pdf-lib (e o exceljs, abaixo) só carrega ao exportar, para não atrasar a partida da função.
+      const { renderReportPdf } = await import('./report-pdf');
+      return renderReportPdf(report, deps.clock());
     },
 
     /** R9: lançamentos do período, pagos e pendentes. As recorrências do período são materializadas antes. */
@@ -196,6 +197,7 @@ export function createReportsService(deps: ReportsServiceDeps) {
               return { month, income: now.income, expense: now.expense, previousIncome: before.income, previousExpense: before.expense };
             })
           : null;
+      const { renderReportXlsx } = await import('./report-xlsx');
       return renderReportXlsx(
         {
           report, rows, yearOverYear,
