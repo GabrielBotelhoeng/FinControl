@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { forgetConversations } from '../assistant/storage';
+import { forgetPayoffPlans } from '../debts/payoff-storage';
 import { forgetThisDevice } from '../push/push-client';
 import { deviceAccount, setDeviceAccount } from './device-account';
 import { sessionKey, type AuthGateway, type AuthSession, type AuthUser } from './gateway';
@@ -21,6 +22,12 @@ type AuthContextValue = {
    */
   signOut: (refusedToken?: string | null) => Promise<void>;
 };
+
+/** O que uma conta deixa no navegador e não pode ficar para a próxima pessoa. `keepUserId`: outra já entrou, e o dela fica. */
+function forgetAccountData(keepUserId?: string) {
+  forgetConversations(keepUserId);
+  forgetPayoffPlans(keepUserId);
+}
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -52,7 +59,7 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
     // A guardada vem primeiro: se outra aba já limpou e registrou a conta nova, não há o que repetir.
     const previous = deviceAccount() ?? lastAccount.current;
     lastAccount.current = userId;
-    forgetConversations(userId);
+    forgetAccountData(userId);
     if (previous === null || previous === userId) return setDeviceAccount(userId);
     // Se o navegador não conseguir cancelar, a anterior continua guardada, e a próxima abertura tenta de novo.
     void forgetThisDevice().then((clean) => {
@@ -64,7 +71,7 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
   const openWithoutSession = useCallback(() => {
     // Sem rede, o Supabase responde "sem sessão" com ela ainda guardada: a pessoa não saiu, e os avisos dela ficam.
     if (hasStoredSession()) return;
-    forgetConversations();
+    forgetAccountData();
     if (deviceAccount() === null) return;
     void forgetThisDevice().then((clean) => {
       if (clean && lastAccount.current === null) setDeviceAccount(null);
@@ -97,7 +104,7 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
     if (!leaving) {
       // Outra aba já encerrou a sessão, e a pessoa pediu para sair nesta: a conversa e os avisos saem mesmo assim.
       if (refusedToken === undefined) {
-        forgetConversations();
+        forgetAccountData();
         if (await forgetThisDevice()) setDeviceAccount(null);
       }
       return;
@@ -117,7 +124,7 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
     }
     // Assistente (A6): a conversa desta conta não fica na aba para a próxima pessoa.
     // Num 401 ela só é apagada depois da última conferência, porque a saída ainda pode ser cancelada.
-    if (refusedToken === undefined) forgetConversations();
+    if (refusedToken === undefined) forgetAccountData();
     // 2. Web Push (sub-projeto 5, Parte B): limpa os avisos antes do logout: a pessoa (e as outras abas) só vê "deslogado" num
     // aparelho já limpo. A inscrição é sempre cancelada, mesmo com outra sessão já no lugar: o pior caso é ela ter de ligar os
     // avisos de novo, e nunca receber os da conta anterior (CodeRabbit, PR #53).
@@ -130,7 +137,7 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
     const clean = await forgetThisDevice(undefined, refusedToken === undefined ? dropOnServer : undefined);
     // De novo, no fim de cada etapa: uma resposta atrasada do assistente pode ter gravado a conversa. A de outra conta que
     // tenha entrado fica.
-    const forgetAgain = () => forgetConversations(replaced() ? latest.current?.user.id : undefined);
+    const forgetAgain = () => forgetAccountData(replaced() ? latest.current?.user.id : undefined);
     // 3. Confere de novo. Num 401, o token pode ter sido renovado durante a limpeza: a sessão vale, e ninguém sai.
     if (refusedToken !== undefined) {
       const now = await gateway.getSession().catch(() => undefined);

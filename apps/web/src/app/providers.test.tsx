@@ -117,6 +117,33 @@ describe('AppProviders: outra conta entra no lugar da atual sem uma saída norma
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 
+  describe('o plano de quitação sai do navegador junto com a conta', () => {
+    const plan = (id: string) => `fincontrol-plano-quitacao:${id}`;
+    const plans = () => Object.keys(localStorage).filter((key) => key.startsWith('fincontrol-plano-quitacao')).sort();
+    const fill = () => ['u1', 'u5', 'u9'].forEach((id) => localStorage.setItem(plan(id), '{"overrides":{}}'));
+
+    it('na saída', async () => {
+      await start();
+      fill();
+      await act(() => auth.signOut());
+      expect(plans()).toEqual([]);
+    });
+
+    it('na troca de conta: só o da atual fica', async () => {
+      const { emit } = await start();
+      fill();
+      act(() => emit(BIA));
+      expect(plans()).toEqual([plan('u9')]);
+    });
+
+    it('com o token só renovado, ele continua', async () => {
+      const { emit } = await start();
+      fill();
+      act(() => emit({ ...signedIn(), accessToken: 'tok-novo' }));
+      expect(plans()).toContain(plan('u1'));
+    });
+  });
+
   describe('a página recarrega no meio da troca (privacidade, item 2)', () => {
     const CHATS = ['fincontrol:assistente:u1', 'fincontrol:assistente:u9'];
     const chats = () => Object.keys(sessionStorage).sort();
