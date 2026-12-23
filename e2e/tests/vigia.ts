@@ -26,13 +26,26 @@ export function vigiar(page: Page, dominios: RegExp = /localhost/): Vigia {
 
 export const SEM_ERROS: Vigia = { console: [], excecoes: [], http4xx: [], http5xx: [], rede: [] };
 
-/** Todos esperam o último chegar e seguem juntos: sem isso, os "simultâneos" se espalham no tempo. */
-export function largada(total: number): () => Promise<void> {
+/**
+ * Todos esperam o último chegar e seguem juntos: sem isso, os "simultâneos" se espalham no tempo. Quem falha chama
+ * `abortar`: os que esperam (e os que ainda vão chegar) param na hora com o motivo, em vez de estourar o tempo do teste.
+ * Depois que todos largaram, abortar não muda nada.
+ */
+export function largada(total: number): { chegar: () => Promise<void>; abortar: (quem: string) => void } {
   let faltam = total;
   let abrir!: () => void;
-  const portao = new Promise<void>((resolve) => (abrir = resolve));
-  return () => {
-    if (--faltam === 0) abrir();
-    return portao;
+  let recusar!: (erro: Error) => void;
+  const portao = new Promise<void>((resolve, reject) => {
+    abrir = resolve;
+    recusar = reject;
+  });
+  // Se ninguém estiver esperando quando alguém abortar, a recusa não vira erro solto.
+  portao.catch(() => {});
+  return {
+    chegar: () => {
+      if (--faltam === 0) abrir();
+      return portao;
+    },
+    abortar: (quem) => recusar(new Error(`parou na largada porque ${quem} falhou antes`)),
   };
 }
