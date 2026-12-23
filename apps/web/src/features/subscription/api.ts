@@ -47,6 +47,15 @@ export function useSubscription(opts: { refetchInterval?: number | false | ((que
   });
 }
 
+/**
+ * E-013: enquanto a assinatura nunca chegou, tenta de novo sozinho, esperando cada vez mais (5, 10, 20, 40 e no máximo 60 s).
+ * Uma falha com a assinatura já na tela não entra aqui: quem avisa é o StaleSubscriptionNotice.
+ */
+export function firstAnswerRetryMs({ state }: Query<SubscriptionDTO>): number | false {
+  if (state.data !== undefined || state.status !== 'error') return false;
+  return Math.min(5_000 * 2 ** (state.errorUpdateCount - 1), 60_000);
+}
+
 /** Com a assinatura desatualizada (a última busca falhou), nenhum pagamento novo é enviado: pode já ter sido pago (CodeRabbit, PR #53). */
 export const STALE_PAYMENT = 'Atualize a sua assinatura antes de pagar.';
 
