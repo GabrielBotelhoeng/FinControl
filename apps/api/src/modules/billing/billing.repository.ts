@@ -13,6 +13,8 @@ type PlanChange = { plan: PaidPlan; cycle: BillingCycle; pendingPlan: PaidPlan |
 /** O que as ações da pessoa fazem dentro da trava da conta (leitura → Mercado Pago → gravação). */
 export type AccountOps = {
   read(): Promise<SubscriptionState | null>;
+  /** De quem é esta assinatura do Mercado Pago, lido na própria transação (sem pedir outra conexão com a trava na mão). */
+  linkOf(providerRef: string): Promise<'mine' | 'other' | 'none'>;
   /** Reserva o teste do e-mail. Falso se o e-mail já testou. */
   claimTrial(emailHash: string, now: Date): Promise<boolean>;
   /** Com `trialEndsAt`, vira `trial`; sem, fica como está até o aviso da primeira cobrança. */
@@ -157,6 +159,11 @@ export function createBillingRepository(db: Db) {
             (await tx.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null, pendingFrom: null } })).count === 1;
           return fn({
             read: () => tx.subscription.findUnique({ where: { userId }, select: SELECT }),
+            linkOf: async (providerRef) => {
+              const owners = await tx.subscription.findMany({ where: { providerRef }, select: { userId: true } });
+              if (owners.some((o) => o.userId !== userId)) return 'other';
+              return owners.length > 0 ? 'mine' : 'none';
+            },
             // P9: `skipDuplicates` + `count`, como na criação da conta.
             claimTrial: async (emailHash, now) => (await tx.trialHistory.createMany({ data: [{ emailHash, usedAt: now }], skipDuplicates: true })).count === 1,
             saveCard: async (data) => {
@@ -309,6 +316,24 @@ export function createBillingRepository(db: Db) {
       await db.billingEvent.createMany({ data: [{ id, type, resourceId, receivedAt: now }], skipDuplicates: true });
       const event = await db.billingEvent.findUnique({ where: { id }, select: { processedAt: true } });
       return event?.processedAt === null;
+    },
+    /** Esta assinatura do Mercado Pago é a de alguma conta? Fora da trava; dentro dela, `linkOf`. */
+    async isLinked(providerRef: string): Promise<boolean> {
+      return (await db.subscription.count({ where: { providerRef } })) > 0;
+    },
+    /**
+     * Cobrança aprovada de uma assinatura que não é a da conta: fica em `billing_events` (`charge-held:<cobrança>`, com
+     * `<conta>:<assinatura>`) para o estorno manual, como `pix-held` e `upgrade-held`. Fora da transação, para ficar
+     * gravada mesmo se o cancelamento falhar. A que já deu acesso (`charge-applied`) não entra: o aviso dela pode se
+     * repetir depois de a pessoa trocar de assinatura, pagar no Pix ou excluir a conta, e o pagamento é válido.
+     */
+    async holdCharge(chargeId: string, userId: string, preapprovalId: string, now: Date): Promise<'held' | 'applied'> {
+      if ((await db.billingEvent.count({ where: { id: `charge-applied:${chargeId}` } })) > 0) return 'applied';
+      await db.billingEvent.createMany({
+        data: [{ id: `charge-held:${chargeId}`, type: 'charge_held', resourceId: `${userId}:${preapprovalId}`, receivedAt: now, processedAt: now }],
+        skipDuplicates: true,
+      });
+      return 'held';
     },
     async finishEvent(id: string, now: Date): Promise<void> {
       await db.billingEvent.update({ where: { id }, data: { processedAt: now } });

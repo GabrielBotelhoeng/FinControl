@@ -47,6 +47,8 @@ export type MpPreapproval = {
   status: string;
   externalReference: string | null;
   nextPaymentDate: Date | null;
+  /** Primeira cobrança pedida ao criar, sem os milissegundos; sem data no pedido, a hora da criação (e só na leitura pelo id: a busca não a traz). */
+  startDate: Date | null;
   amountCents: number | null;
   frequencyMonths: number | null;
 };
@@ -104,8 +106,16 @@ export type MpPayment = { id: string; status: string; statusDetail: string | nul
 export interface MercadoPagoClient {
   createPreapproval(input: CreatePreapprovalInput): Promise<MpPreapproval>;
   getPreapproval(id: string): Promise<MpPreapproval>;
+  /**
+   * Todas as assinaturas não canceladas, de TODAS as contas ou só as deste pagador: quem chama compara o
+   * `externalReference`. O e-mail diferencia maiúsculas: tem de ser o mesmo texto da criação. Lança se não conseguir a
+   * lista inteira.
+   */
+  listLivePreapprovals(payerEmail?: string): Promise<MpPreapproval[]>;
   updatePreapproval(id: string, patch: PreapprovalPatch): Promise<MpPreapproval>;
   getAuthorizedPayment(id: string): Promise<MpAuthorizedPayment>;
+  /** Todas as cobranças de uma assinatura, aprovadas ou não. Lança se não conseguir a lista inteira. */
+  listCharges(preapprovalId: string): Promise<MpAuthorizedPayment[]>;
   createPixOrder(input: CreatePixOrderInput): Promise<MpOrder>;
   createPayment(input: CreatePaymentInput): Promise<MpPayment>;
   getPayment(id: string): Promise<MpPayment>;
@@ -116,6 +126,14 @@ export interface MercadoPagoClient {
 
 /** A documentação usa as duas grafias. */
 export const isCanceledStatus = (status: string): boolean => status === 'cancelled' || status === 'canceled';
+
+const CALL_TIMEOUT_MS = 10_000;
+/** A busca inteira, com todas as páginas: ela roda sob a trava da conta. */
+const SEARCH_TIMEOUT_MS = 8_000;
+const SEARCH_PAGE = 50;
+/** A busca de cobranças recusa `limit=20` ou mais com 400 (sandbox, 2026-12-23); o padrão dela é 12. */
+const CHARGES_PAGE = 10;
+const LIVE_STATUSES = ['pending', 'authorized', 'paused'] as const;
 
 type Raw = Record<string, unknown>;
 const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : typeof v === 'number' ? String(v) : null);
@@ -174,13 +192,24 @@ function toPreapproval(r: Raw): MpPreapproval {
   requireFields(r, 'a assinatura');
   const auto = (r.auto_recurring ?? {}) as Raw;
   const next = text(r.next_payment_date);
+  const start = text(auto.start_date);
   return {
     id: text(r.id) ?? '',
     status: text(r.status) ?? 'unknown',
     externalReference: text(r.external_reference),
     nextPaymentDate: next ? new Date(next) : null,
+    startDate: start ? new Date(start) : null,
     amountCents: centsOf(auto.transaction_amount),
     frequencyMonths: auto.frequency_type === 'months' && typeof auto.frequency === 'number' ? auto.frequency : null,
+  };
+}
+
+function toCharge(r: Raw): MpAuthorizedPayment {
+  requireFields(r, 'a cobrança');
+  const payment = (r.payment ?? {}) as Raw;
+  return {
+    id: text(r.id) ?? '', preapprovalId: text(r.preapproval_id), status: text(r.status) ?? 'unknown', paymentStatus: text(payment.status),
+    amountCents: centsOf(r.transaction_amount),
   };
 }
 
@@ -214,13 +243,13 @@ function toOrder(r: Raw): MpOrder {
 export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: typeof fetch }): MercadoPagoClient {
   const fetchFn = opts.fetchFn ?? fetch;
 
-  async function call(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, extra: Record<string, string> = {}): Promise<Raw> {
+  async function call(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, extra: Record<string, string> = {}, timeoutMs = CALL_TIMEOUT_MS): Promise<Raw> {
     const res = await fetchFn(`${BASE}${path}`, {
       method,
       headers: { Authorization: `Bearer ${opts.accessToken}`, 'Content-Type': 'application/json', Accept: 'application/json', ...extra },
       body: body === undefined ? undefined : JSON.stringify(body),
       // Bem abaixo dos 22 s que o Mercado Pago espera pela resposta do aviso.
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const parsed = (await res.json().catch(() => undefined)) as Raw | undefined;
     // Corpo ilegível só é tolerado ao montar o erro; num 2xx, lança (o aviso vira 500 e o Mercado Pago reenvia).
@@ -237,6 +266,33 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
     if (!SAFE_ID.test(value)) throw new Error('id inválido do Mercado Pago');
     return value;
   };
+
+  /**
+   * Uma busca inteira, página por página, avançando pelo que chegou. Uma lista menor que o total, ou um total que muda
+   * entre as páginas (a lista andou e um item pode ter sido pulado), é erro.
+   */
+  async function searchAll<T extends { id: string }>(path: string, pageSize: number, deadline: number, read: (r: Raw) => T, what: string): Promise<T[]> {
+    const seen = new Map<string, T>();
+    let expected: number | null = null;
+    for (let offset = 0; ; ) {
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error(`Mercado Pago: a busca de ${what} passou do tempo`);
+      const page = await call('GET', `${path}&limit=${pageSize}&offset=${offset}`, undefined, {}, left);
+      const total = (page.paging as Raw | undefined)?.total;
+      const results = page.results;
+      if (typeof total !== 'number' || !Array.isArray(results)) throw new Error(`Mercado Pago respondeu uma busca de ${what} incompleta`);
+      if (expected !== null && total !== expected) throw new Error(`Mercado Pago: a busca de ${what} mudou durante a leitura`);
+      expected = total;
+      for (const raw of results as Raw[]) {
+        const item = read(raw);
+        seen.set(item.id, item);
+      }
+      offset += results.length;
+      if (offset < total && results.length > 0) continue;
+      if (seen.size < total) throw new Error(`Mercado Pago respondeu uma busca de ${what} incompleta`);
+      return [...seen.values()];
+    }
+  }
 
   return {
     async createPreapproval(input) {
@@ -262,6 +318,22 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
     async getPreapproval(preapprovalId) {
       return toPreapproval(await call('GET', `/preapproval/${id(preapprovalId)}`));
     },
+    /**
+     * Conferido no sandbox em 2026-12-23: a busca ignora o filtro `external_reference` (um id inventado devolve tudo) e
+     * aceita um status por vez (a lista com vírgula, que a documentação descreve, devolve zero). Por isso, uma busca por
+     * status, com todas as páginas: "não achei" por engano criaria uma segunda assinatura. Em sequência, na ordem em que
+     * uma assinatura costuma mudar de status, para a que muda no meio ainda ser vista. O filtro `payer_email` funciona,
+     * mas diferencia maiúsculas (o mesmo e-mail em maiúsculas devolve zero, sem erro).
+     */
+    async listLivePreapprovals(payerEmail) {
+      const deadline = Date.now() + SEARCH_TIMEOUT_MS;
+      const live = new Map<string, MpPreapproval>();
+      for (const status of LIVE_STATUSES) {
+        const path = `/preapproval/search?status=${status}${payerEmail ? `&payer_email=${encodeURIComponent(payerEmail)}` : ''}`;
+        for (const pre of await searchAll(path, SEARCH_PAGE, deadline, toPreapproval, 'assinaturas')) live.set(pre.id, pre);
+      }
+      return [...live.values()].filter((p) => !isCanceledStatus(p.status));
+    },
     async updatePreapproval(preapprovalId, patch) {
       const body: Raw = {};
       if (patch.status) body.status = patch.status;
@@ -276,12 +348,10 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
       return toPreapproval(await call('PUT', `/preapproval/${id(preapprovalId)}`, body));
     },
     async getAuthorizedPayment(paymentId) {
-      const r = requireFields(await call('GET', `/authorized_payments/${id(paymentId)}`), 'a cobrança');
-      const payment = (r.payment ?? {}) as Raw;
-      return {
-        id: text(r.id) ?? '', preapprovalId: text(r.preapproval_id), status: text(r.status) ?? 'unknown', paymentStatus: text(payment.status),
-        amountCents: centsOf(r.transaction_amount),
-      };
+      return toCharge(await call('GET', `/authorized_payments/${id(paymentId)}`));
+    },
+    async listCharges(preapprovalId) {
+      return searchAll(`/authorized_payments/search?preapproval_id=${id(preapprovalId)}`, CHARGES_PAGE, Date.now() + SEARCH_TIMEOUT_MS, toCharge, 'cobranças');
     },
     async createPixOrder(input) {
       const amount = reaisText(input.amountCents ?? PLAN_PRICES_CENTS[input.plan].yearly);

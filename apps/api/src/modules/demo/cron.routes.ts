@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { Router, type RequestHandler } from 'express';
 import { UnauthorizedError } from '../../http/errors';
+import type { BillingService } from '../billing/billing.service';
 import type { BankRatesService } from '../bank-rates/bank-rates.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { PushService } from '../push/push.service';
@@ -14,7 +15,7 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 /** Rotas internas chamadas pelo Vercel Cron (GET), com o segredo no header Authorization. */
-export function cronRouter(deps: { secret: string; demo: DemoService; bankRates: BankRatesService; notifications: Pick<NotificationsService, 'purge'>; push: Pick<PushService, 'sendDaily'>; subscriptions: Pick<SubscriptionsService, 'runDaily'> }): Router {
+export function cronRouter(deps: { secret: string; demo: DemoService; bankRates: BankRatesService; notifications: Pick<NotificationsService, 'purge'>; push: Pick<PushService, 'sendDaily'>; subscriptions: Pick<SubscriptionsService, 'runDaily'>; billing: Pick<BillingService, 'sweepStrays'> }): Router {
   const r = Router();
   const guarded =
     (run: () => Promise<unknown>): RequestHandler =>
@@ -34,8 +35,8 @@ export function cronRouter(deps: { secret: string; demo: DemoService; bankRates:
   const sendPush = guarded(() => deps.push.sendDaily());
   r.get('/send-push', sendPush);
   r.post('/send-push', sendPush);
-  // Diário às 06:00 de Brasília (sub-projeto 24): expira e apaga contas sem assinatura.
-  const subscriptions = guarded(() => deps.subscriptions.runDaily());
+  // Diário às 06:00 de Brasília (sub-projeto 24): expira e apaga contas sem assinatura; depois, cancela no Mercado Pago as assinaturas sem conta.
+  const subscriptions = guarded(async () => ({ ...(await deps.subscriptions.runDaily()), strays: await deps.billing.sweepStrays() }));
   r.get('/subscriptions', subscriptions);
   r.post('/subscriptions', subscriptions);
   return r;
