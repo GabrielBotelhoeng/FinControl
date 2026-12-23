@@ -13,3 +13,11 @@ test-results/
 .secrets/
 .vercel/
 e2e/.site-capturas/
+
+# Sub-projeto 27: vídeo de apresentação (o código fica em apps/video; o MP4, fora do git).
+docs/equipe/video/*.mp4
+# Repositório público: os áudios não podem ser redistribuídos avulsos (origem e licença em apps/video/README.md).
+docs/equipe/video/audio/
+apps/video/assets/audio/
+apps/video/.hyperframes/
+apps/video/renders/

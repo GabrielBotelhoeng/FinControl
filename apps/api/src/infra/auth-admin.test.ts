@@ -8,6 +8,29 @@ function authAnswering(status: number, body: unknown) {
   return { fn, admin: createSupabaseAuthAdmin('https://exemplo.supabase.co', 'chave-de-teste', fn as unknown as typeof fetch) };
 }
 
+describe('logins no Supabase Auth (SP29)', () => {
+  const raw = { id: USER_ID, is_anonymous: true, email: '', created_at: '2026-11-01T00:00:00Z' };
+
+  it('lista a página pedida, só com o que a limpeza precisa', async () => {
+    const { fn, admin } = authAnswering(200, { users: [raw] });
+    expect(await admin.listUsers(12, 200)).toEqual([{ id: USER_ID, isAnonymous: true, hasEmail: false, createdAt: new Date('2026-11-01T00:00:00Z') }]);
+    expect(String((fn.mock.calls[0] as unknown[])[0])).toMatch(/\/admin\/users\?page=12&per_page=200/);
+  });
+
+  it('e-mail confirmado ou só pedido (new_email) conta como conta com e-mail; sem is_anonymous não é anônimo', async () => {
+    const { admin } = authAnswering(200, { users: [{ ...raw, email: 'a@b.com' }, { ...raw, new_email: 'a@b.com' }, { ...raw, is_anonymous: undefined }] });
+    const users = await admin.listUsers(1, 200);
+    expect(users.map((u) => u.hasEmail)).toEqual([true, true, false]);
+    expect(users[2]!.isAnonymous).toBe(false);
+  });
+
+  it('listagem que falha lança; login que não existe mais é nulo', async () => {
+    await expect(authAnswering(401, { message: 'Invalid API key' }).admin.listUsers(1, 200)).rejects.toThrow(/listar/);
+    expect(await authAnswering(404, { code: 404, error_code: 'user_not_found', msg: 'User not found' }).admin.getUser(USER_ID)).toBeNull();
+    await expect(authAnswering(500, { message: 'x' }).admin.getUser(USER_ID)).rejects.toThrow(/ler/);
+  });
+});
+
 describe('exclusão no Supabase Auth (E-010)', () => {
   it('apaga o usuário', async () => {
     const { fn, admin } = authAnswering(200, {});
