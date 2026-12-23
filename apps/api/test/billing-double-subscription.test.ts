@@ -49,10 +49,36 @@ describe('nunca duas assinaturas da mesma pessoa no Mercado Pago', () => {
     expect(t.live()).toEqual(['pre_outra', 'pre_1']);
   });
 
-  it('a assinatura só aparece depois da busca: 503, e a nova tentativa cancela a antiga antes de criar outra', async () => {
+  it('a busca demora a mostrar a assinatura: procura de novo e a grava', async () => {
+    const t = setup();
+    const user = await t.freshUser('demora@fincontrol.dev');
+    t.mp.loseCreateResponse({ hidden: 2 });
+    await t.subscribe(user).expect(200);
+    expect(await row(user.id)).toMatchObject({ status: 'trial', providerRef: 'pre_1' });
+    expect(t.live()).toEqual(['pre_1']);
+  });
+
+  it('a busca ainda mostra como viva uma já cancelada: ela nunca é reaproveitada', async () => {
+    const t = setup();
+    const user = await t.freshUser('velha@fincontrol.dev');
+    t.stray('pre_velha', user.id);
+    t.mp.keepInSearch('pre_velha');
+    const real = t.mp.client.createPreapproval;
+    t.mp.client.createPreapproval = async () => {
+      throw new Error('rede');
+    };
+    await t.subscribe(user).expect(503);
+    expect(await row(user.id)).toMatchObject({ status: 'incomplete', providerRef: null });
+    t.mp.client.createPreapproval = real;
+    await t.subscribe(user).expect(200);
+    expect(t.live()).toEqual(['pre_1']);
+    expect((await t.daily().expect(200)).body.strays).toEqual({ canceled: 0, unknown: 0, failed: 0 });
+  });
+
+  it('a assinatura só aparece depois de todas as buscas: 503, e a nova tentativa cancela a antiga antes de criar outra', async () => {
     const t = setup();
     const user = await t.freshUser('atrasada@fincontrol.dev');
-    t.mp.loseCreateResponse({ hidden: true });
+    t.mp.loseCreateResponse({ hidden: 3 });
     await t.subscribe(user).expect(503);
     expect(await row(user.id)).toMatchObject({ status: 'incomplete', providerRef: null });
     await t.subscribe(user, { ...card, plan: 'essential' }).expect(200);
@@ -66,7 +92,7 @@ describe('nunca duas assinaturas da mesma pessoa no Mercado Pago', () => {
     const user = await t.freshUser('fora@fincontrol.dev');
     t.mp.goDown();
     await t.subscribe(user).expect(503);
-    expect(t.mp.searches()).toBe(2);
+    expect(t.mp.searches()).toBe(4);
     await t.subscribe(user).expect(200);
     expect(t.live()).toEqual(['pre_1']);
   });

@@ -18,8 +18,10 @@ export const UPGRADE_FAILED = 'Não conseguimos fazer o pagamento agora, tente d
 export const UPGRADE_HELD_MESSAGE = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
 export const UNAVAILABLE = 'O pagamento está indisponível agora. Tente de novo em alguns minutos.';
 const PIX_MINUTES = 30;
-/** Assinar faz até cinco chamadas ao Mercado Pago sob a trava: duas buscas (8 s cada), dois cancelamentos e a criação (10 s cada). */
-const SUBSCRIBE_TIMEOUT_MS = 60_000;
+/** Assinar faz várias chamadas ao Mercado Pago sob a trava: buscas (8 s cada, no máximo), cancelamentos e a criação (10 s cada). */
+const SUBSCRIBE_TIMEOUT_MS = 90_000;
+/** A busca do Mercado Pago se atualiza com atraso (uns 2 s no sandbox, em 2026-12-23): as esperas antes de cada procura. */
+const RECOVER_DELAYS_MS: readonly number[] = [0, 2_000, 3_000];
 
 export type BillingServiceDeps = {
   repo: BillingRepository;
@@ -35,6 +37,8 @@ export type BillingServiceDeps = {
    * Pago configuradas (CodeRabbit PR #49). Trocar, cancelar, cartão e o aviso seguem, para quem já paga.
    */
   enforced: boolean;
+  /** Esperas antes de cada procura da assinatura cuja resposta se perdeu; os testes usam esperas curtas. */
+  recoverDelaysMs?: readonly number[];
 };
 
 export function createBillingService(deps: BillingServiceDeps) {
@@ -135,6 +139,23 @@ export function createBillingService(deps: BillingServiceDeps) {
     (await mp.listLivePreapprovals()).filter((p) => p.externalReference?.toLowerCase() === userId.toLowerCase());
 
   /**
+   * A assinatura que esta tentativa criou sem a resposta chegar. A busca pode ainda não a mostrar, ou mostrar como viva
+   * uma já cancelada: procura algumas vezes e confere o estado pelo id antes de aceitar.
+   */
+  async function recover(mp: MercadoPagoClient, input: CreatePreapprovalInput): Promise<MpPreapproval | null> {
+    const fits = (p: MpPreapproval) =>
+      p.status === 'authorized' && p.amountCents === PLAN_PRICES_CENTS[input.plan][input.cycle] && p.frequencyMonths === CYCLE_MONTHS[input.cycle];
+    for (const ms of deps.recoverDelaysMs ?? RECOVER_DELAYS_MS) {
+      if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
+      for (const found of (await liveOf(mp, input.userId).catch(() => [])).filter(fits)) {
+        const now = await mp.getPreapproval(found.id).catch(() => null);
+        if (now && fits(now)) return now;
+      }
+    }
+    return null;
+  }
+
+  /**
    * Cria a assinatura sem nunca deixar duas. Antes, cancela a que sobrou de uma tentativa cuja resposta se perdeu; sem
    * conseguir conferir ou cancelar, nada é criado. Depois de um resultado desconhecido (tempo esgotado, rede, 5xx,
    * corpo ilegível), procura a que acabou de nascer. Sob a trava da conta: toda viva desta conta é desta tentativa.
@@ -148,10 +169,7 @@ export function createBillingService(deps: BillingServiceDeps) {
       return await mp.createPreapproval(input);
     } catch (err) {
       if (!(err instanceof MercadoPagoError && err.refused)) {
-        const born = await liveOf(mp, input.userId).catch(() => []);
-        const mine = born.find(
-          (p) => p.status === 'authorized' && p.amountCents === PLAN_PRICES_CENTS[input.plan][input.cycle] && p.frequencyMonths === CYCLE_MONTHS[input.cycle],
-        );
+        const mine = await recover(mp, input);
         if (mine) {
           deps.logger.warn({ userId: input.userId, preapprovalId: mine.id }, 'a resposta do Mercado Pago se perdeu, mas a assinatura foi criada: recuperada pela busca');
           return mine;
@@ -713,6 +731,8 @@ export function createBillingService(deps: BillingServiceDeps) {
       for (const { id: preapprovalId, externalReference } of live) {
         try {
           if (await deps.repo.isLinked(preapprovalId)) continue;
+          // A busca pode mostrar como viva uma já cancelada: vale o estado lido pelo id.
+          if (isCanceledStatus((await mp.getPreapproval(preapprovalId)).status)) continue;
           const known = externalReference && UUID.test(externalReference);
           if (!known) deps.logger.warn({ preapprovalId }, 'assinatura viva sem referência de conta: conferir no painel do Mercado Pago');
           const result = known ? await cancelStray(mp, preapprovalId, externalReference.toLowerCase()) : 'unknown';

@@ -61,30 +61,34 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
 
   describe('assinaturas vivas (a busca do Mercado Pago ignora o external_reference)', () => {
     const item = (n: number, status = 'authorized') => ({ id: `pre_${n}`, status, external_reference: `u${n}`, auto_recurring: { transaction_amount: 19.99, frequency: 1, frequency_type: 'months' } });
-    /** Como o Mercado Pago: 10 por página, qualquer que seja o `limit` pedido. */
-    function paged(items: unknown[], total = items.length) {
+    /**
+     * Como o Mercado Pago no sandbox (2026-12-23): um status por busca; com vírgula, 200 e total 0. Aqui, 10 por página,
+     * qualquer que seja o `limit`. `missing`: itens que o total conta e a lista não traz.
+     */
+    function paged(items: ReturnType<typeof item>[], missing = 0) {
       const urls: URL[] = [];
       const fn = (async (url: string | URL | Request) => {
         const u = new URL(String(url));
         urls.push(u);
         const offset = Number(u.searchParams.get('offset'));
-        return new Response(JSON.stringify({ paging: { offset, limit: 10, total }, results: items.slice(offset, offset + 10) }), { status: 200 });
+        const match = items.filter((x) => x.status === u.searchParams.get('status'));
+        const total = match.length + (match.length ? missing : 0);
+        return new Response(JSON.stringify({ paging: { offset, limit: 10, total }, results: match.slice(offset, offset + 10) }), { status: 200 });
       }) as unknown as typeof fetch;
       return { mp: createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: fn }), urls };
     }
 
-    it('percorre todas as páginas e deixa de fora as canceladas', async () => {
-      const { mp, urls } = paged([...Array.from({ length: 12 }, (_, n) => item(n)), item(12, 'cancelled')]);
+    it('busca um status por vez (o Mercado Pago não entende a lista com vírgula), em todas as páginas, e junta', async () => {
+      const { mp, urls } = paged([...Array.from({ length: 12 }, (_, n) => item(n)), item(12, 'cancelled'), item(13, 'pending'), item(14, 'paused')]);
       const live = await mp.listLivePreapprovals();
-      expect(live.map((p) => p.externalReference)).toEqual(Array.from({ length: 12 }, (_, n) => `u${n}`));
-      expect(live[0]).toMatchObject({ amountCents: 1999, frequencyMonths: 1 });
-      expect(urls.map((u) => u.searchParams.get('offset'))).toEqual(['0', '10']);
-      expect(urls[0]!.pathname).toBe('/preapproval/search');
-      expect(urls[0]!.searchParams.get('status')).toBe('pending,authorized,paused');
+      expect(live.map((p) => p.externalReference).sort()).toEqual([...Array.from({ length: 12 }, (_, n) => `u${n}`), 'u13', 'u14'].sort());
+      expect(live.find((p) => p.id === 'pre_0')).toMatchObject({ amountCents: 1999, frequencyMonths: 1 });
+      expect(urls.map((u) => [u.searchParams.get('status'), u.searchParams.get('offset')])).toEqual([['pending', '0'], ['authorized', '0'], ['authorized', '10'], ['paused', '0']]);
+      expect(urls.every((u) => u.pathname === '/preapproval/search')).toBe(true);
     });
 
     it('lista incompleta ou sem o total é erro, nunca "não achei"', async () => {
-      await expect(paged([item(1)], 5).mp.listLivePreapprovals()).rejects.toThrow(/incompleta/);
+      await expect(paged([item(1)], 4).mp.listLivePreapprovals()).rejects.toThrow(/incompleta/);
       const f = fakeFetch(200, { results: [] });
       await expect(createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).listLivePreapprovals()).rejects.toThrow(/incompleta/);
     });

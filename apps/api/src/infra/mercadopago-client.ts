@@ -124,6 +124,7 @@ const CALL_TIMEOUT_MS = 10_000;
 /** A busca inteira, com todas as páginas: ela roda sob a trava da conta. */
 const SEARCH_TIMEOUT_MS = 8_000;
 const SEARCH_PAGE = 50;
+const LIVE_STATUSES = ['pending', 'authorized', 'paused'] as const;
 
 type Raw = Record<string, unknown>;
 const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : typeof v === 'number' ? String(v) : null);
@@ -268,29 +269,36 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
       return toPreapproval(await call('GET', `/preapproval/${id(preapprovalId)}`));
     },
     /**
-     * A busca ignora o filtro `external_reference` (conferido no sandbox em 2026-12-23: um id inventado devolve tudo) e
-     * pode mandar menos itens por página que o `limit`. Por isso ela percorre todas as páginas, avançando pelo que
-     * chegou, e uma lista menor que o total é erro: "não achei" por engano criaria uma segunda assinatura.
+     * Conferido no sandbox em 2026-12-23: a busca ignora o filtro `external_reference` (um id inventado devolve tudo) e
+     * aceita um status por vez (a lista com vírgula, que a documentação descreve, devolve zero). Por isso, uma busca por
+     * status, todas as páginas, avançando pelo que chegou; uma lista menor que o total é erro: "não achei" por engano
+     * criaria uma segunda assinatura. Em sequência, na ordem em que uma assinatura costuma mudar de status, para a que
+     * muda no meio ainda ser vista.
      */
     async listLivePreapprovals() {
       const deadline = Date.now() + SEARCH_TIMEOUT_MS;
-      const found = new Map<string, MpPreapproval>();
-      for (let offset = 0; ; ) {
-        const left = deadline - Date.now();
-        if (left <= 0) throw new Error('Mercado Pago: a busca de assinaturas passou do tempo');
-        const page = await call('GET', `/preapproval/search?status=pending,authorized,paused&limit=${SEARCH_PAGE}&offset=${offset}`, undefined, {}, left);
-        const total = (page.paging as Raw | undefined)?.total;
-        const results = page.results;
-        if (typeof total !== 'number' || !Array.isArray(results)) throw new Error('Mercado Pago respondeu uma busca de assinaturas incompleta');
-        for (const item of results as Raw[]) {
-          const pre = toPreapproval(item);
-          found.set(pre.id, pre);
+      const live = new Map<string, MpPreapproval>();
+      for (const status of LIVE_STATUSES) {
+        const seen = new Set<string>();
+        for (let offset = 0; ; ) {
+          const left = deadline - Date.now();
+          if (left <= 0) throw new Error('Mercado Pago: a busca de assinaturas passou do tempo');
+          const page = await call('GET', `/preapproval/search?status=${status}&limit=${SEARCH_PAGE}&offset=${offset}`, undefined, {}, left);
+          const total = (page.paging as Raw | undefined)?.total;
+          const results = page.results;
+          if (typeof total !== 'number' || !Array.isArray(results)) throw new Error('Mercado Pago respondeu uma busca de assinaturas incompleta');
+          for (const item of results as Raw[]) {
+            const pre = toPreapproval(item);
+            seen.add(pre.id);
+            live.set(pre.id, pre);
+          }
+          offset += results.length;
+          if (offset < total && results.length > 0) continue;
+          if (seen.size < total) throw new Error('Mercado Pago respondeu uma busca de assinaturas incompleta');
+          break;
         }
-        offset += results.length;
-        if (offset < total && results.length > 0) continue;
-        if (found.size < total) throw new Error('Mercado Pago respondeu uma busca de assinaturas incompleta');
-        return [...found.values()].filter((p) => !isCanceledStatus(p.status));
       }
+      return [...live.values()].filter((p) => !isCanceledStatus(p.status));
     },
     async updatePreapproval(preapprovalId, patch) {
       const body: Raw = {};

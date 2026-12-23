@@ -57,9 +57,11 @@ export function fakeMercadoPago() {
   let failNext: MercadoPagoError | null = null;
   /** A próxima `updatePreapproval` aplica a mudança na hora e só responde depois de `ms` (rede lenta). */
   let slowNext = 0;
-  /** A próxima assinatura é criada, mas a resposta se perde (tempo esgotado). `hidden`: a busca seguinte ainda não a vê. */
-  let loseNext: { hidden: boolean } | null = null;
-  const hidden = new Set<string>();
+  /** A próxima assinatura é criada, mas a resposta se perde (tempo esgotado). `hidden`: quantas buscas ainda não a veem (a busca real se atualiza com atraso). */
+  let loseNext: { hidden: number } | null = null;
+  const hidden = new Map<string, number>();
+  /** Canceladas que a busca ainda mostra como vivas. */
+  const stale = new Set<string>();
   let searchDown = false;
   let searches = 0;
 
@@ -86,7 +88,7 @@ export function fakeMercadoPago() {
       const lost = loseNext;
       loseNext = null;
       if (lost) {
-        if (lost.hidden) hidden.add(p.id);
+        hidden.set(p.id, lost.hidden);
         throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
       }
       return { ...p };
@@ -95,8 +97,8 @@ export function fakeMercadoPago() {
     async listLivePreapprovals() {
       searches += 1;
       if (searchDown) throw new MercadoPagoError(503, null);
-      const live = [...preapprovals.values()].filter((p) => p.status !== 'cancelled' && !hidden.has(p.id)).map((p) => ({ ...p }));
-      hidden.clear();
+      const live = [...preapprovals.values()].filter((p) => (p.status !== 'cancelled' || stale.has(p.id)) && !hidden.get(p.id)).map((p) => ({ ...p, status: stale.has(p.id) ? 'authorized' : p.status }));
+      for (const [id, n] of hidden) hidden.set(id, Math.max(0, n - 1));
       return live;
     },
     async getPreapproval(id) {
@@ -169,8 +171,11 @@ export function fakeMercadoPago() {
     goDown() {
       failNext = new MercadoPagoError(503, null);
     },
-    loseCreateResponse(opts: { hidden?: boolean } = {}) {
-      loseNext = { hidden: opts.hidden ?? false };
+    loseCreateResponse(opts: { hidden?: number } = {}) {
+      loseNext = { hidden: opts.hidden ?? 0 };
+    },
+    keepInSearch(id: string) {
+      stale.add(id);
     },
     setSearchDown(down: boolean) {
       searchDown = down;
