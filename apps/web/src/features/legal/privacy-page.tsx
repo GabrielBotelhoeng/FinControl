@@ -47,6 +47,10 @@ export default function PrivacyPage() {
             guardada pelo FinControl.
           </li>
           <li>
+            <strong>Avisos no celular e no navegador:</strong> se você ligar os avisos, guardamos no nosso servidor a inscrição do
+            aparelho (o endereço técnico do serviço de avisos do seu navegador) até você desligar os avisos ou sair da conta.
+          </li>
+          <li>
             <strong>Modo demonstração:</strong> o botão “Experimentar sem cadastro” cria um usuário anônimo, sem nome real nem e-mail, com
             dados fictícios.
           </li>
@@ -128,7 +132,8 @@ export default function PrivacyPage() {
             <strong>Mercado Pago:</strong> processa os pagamentos da assinatura (cartão e Pix). Os dados do cartão são digitados no
             formulário do próprio Mercado Pago e vão direto para ele; o FinControl não guarda os dados do cartão, só o código da
             assinatura e os 4 últimos dígitos, para mostrar no seu perfil. O Mercado Pago recebe o seu e-mail e trata os dados do
-            pagamento conforme a política de privacidade dele.
+            pagamento conforme a política de privacidade dele. O formulário de pagamento é do Mercado Pago e pode usar armazenamento
+            próprio no seu navegador na hora de pagar, também conforme essa política.
           </li>
           <li>
             <strong>Google:</strong> apenas se você usar o login com Google. Essa etapa acontece nos servidores do Google, que podem ficar
