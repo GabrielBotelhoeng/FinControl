@@ -94,6 +94,42 @@ describe('rotas de pagamento abertas no bloqueio (sub-projeto 25)', () => {
   });
 });
 
+describe('avisos do aparelho na saída da conta bloqueada', () => {
+  beforeEach(resetDb);
+
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/aparelho';
+  const subscribed = (userId: string, id = endpoint) => testDb.pushSubscription.create({ data: { userId, endpoint: id, p256dh: 'p', auth: 'a' } });
+  const endpoints = async () => (await testDb.pushSubscription.findMany({ orderBy: { endpoint: 'asc' } })).map((s) => s.endpoint);
+
+  it.each(['expired', 'trial-ended'] as const)('%s apaga a inscrição deste aparelho, e só ela', async (state) => {
+    const user = await userIn(enforced, state);
+    await subscribed(user.id);
+    await subscribed(user.id, `${endpoint}-outro`);
+    await request(enforced).post('/api/v1/push/unsubscribe').set(user.auth).send({ endpoint }).expect(204);
+    expect(await endpoints()).toEqual([`${endpoint}-outro`]);
+  });
+
+  it('a conta bloqueada não apaga a inscrição de outra conta', async () => {
+    const user = await userIn(enforced, 'expired');
+    const other = await userIn(enforced, 'pro');
+    await subscribed(other.id);
+    await request(enforced).post('/api/v1/push/unsubscribe').set(user.auth).send({ endpoint }).expect(204);
+    expect(await endpoints()).toEqual([endpoint]);
+  });
+
+  it('o resto do push continua bloqueado', async () => {
+    const user = await userIn(enforced, 'expired');
+    await request(enforced).get('/api/v1/push/config').set(user.auth).expect(402);
+    await request(enforced).get('/api/v1/push/unsubscribe').set(user.auth).expect(402);
+    await request(enforced).post('/api/v1/push/subscriptions').set(user.auth).send({ endpoint, keys: { p256dh: 'p', auth: 'a' } }).expect(402);
+    await request(enforced).post('/api/v1/push/test').set(user.auth).expect(402);
+  });
+
+  it('sem login, 401', async () => {
+    await request(enforced).post('/api/v1/push/unsubscribe').send({ endpoint }).expect(401);
+  });
+});
+
 describe('BILLING_ENFORCED desligada (critério 3)', () => {
   beforeEach(resetDb);
 

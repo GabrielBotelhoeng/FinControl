@@ -124,9 +124,21 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     ['credencial inválida', 401, { message: 'invalid access token', error: 'unauthorized', status: 401, cause: [] }, false],
     ['token de cartão desconhecido', 400, { message: 'Card Token not found', cause: [{ code: 2006, description: 'Card Token not found' }] }, false],
     ['fora do ar citando um motivo', 500, { message: 'cc_rejected_other_reason' }, false],
+    // Formato misto: o motivo do cartão no topo e um cause que fala de outra coisa (CodeRabbit PR #55).
+    ['misto: code rejected no topo e cause sem motivo de cartão', 400, { code: 'rejected', message: 'x', cause: [{ code: 2006, description: 'Card Token not found' }] }, true],
+    ['misto: CC_VAL_433 na mensagem do topo e cause sem motivo de cartão', 400, { message: 'CC_VAL_433 Credit card validation has failed', error: 'bad_request', cause: { code: '3034', description: 'x' } }, true],
+    ['misto: motivo no cause e topo genérico', 400, { code: 'bad_request', message: 'x', cause: [{ code: 'cc_rejected_high_risk', description: 'y' }] }, true],
+    ['misto: nem o topo nem o cause falam do cartão', 400, { code: 'bad_request', message: 'Request rejected', cause: [{ code: 2006, description: 'Card Token not found' }] }, false],
+    ['misto: fora do ar com code rejected no topo', 503, { code: 'rejected', cause: [{ code: 2006, description: 'x' }] }, false],
   ])('cardRejected separa a recusa do cartão dos outros erros: %s', async (_name, status, body, expected) => {
     const err = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: fakeFetch(status, body).fn }).getPreapproval('x').catch((e: unknown) => e);
     expect((err as MercadoPagoError).cardRejected).toBe(expected);
+  });
+
+  it('formato misto: o log fica com o motivo do cartão que veio no topo, com as máscaras', async () => {
+    const f = fakeFetch(400, { code: 'rejected', message: 'CC_VAL_433 Credit card validation has failed for a@b.com', cause: [{ code: 2006, description: 'outro' }] });
+    const err = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getPreapproval('x').catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 400, code: 'rejected', detail: 'CC_VAL_433 Credit card validation has failed for [e-mail]' });
   });
 
   it('erro da API de Orders traz o código e o detalhe, sem e-mail', async () => {
