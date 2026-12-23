@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/button';
 import { ApiError } from '../../lib/api-client';
 import { formatBRL, formatDate } from '../../lib/format';
 import { ensureMercadoPago } from '../../lib/mercadopago';
-import { useSubscription } from './api';
+import { STALE_PAYMENT, useSubscription } from './api';
 import { useUpgradeCard } from './billing-api';
 import { CardForm } from './card-form';
 import { UpgradePixCharge } from './pix-charge';
@@ -162,6 +162,8 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
             <CardForm
               amountCents={quote.amountCents}
               onToken={async (cardToken, last4, paymentMethodId) => {
+                // O formulário continua aberto, com o que a pessoa digitou.
+                if (sub.isRefetchError) throw new Error(STALE_PAYMENT);
                 let result;
                 try {
                   setRejected(null);

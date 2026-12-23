@@ -20,7 +20,8 @@ import { upgradeButtonLabel, upgradeExplanation, YearlyUpgrade } from './yearly-
  * app, com o "Sair". Quem já assina no cartão troca de plano aqui (M7).
  */
 export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean }) {
-  // Desatualizada (a busca falhou): nenhum pagamento novo começa antes de atualizar. Um já aberto (o QR do Pix) continua.
+  // Desatualizada (a busca falhou): nenhum pagamento novo começa antes de atualizar. O formulário aberto também não envia (checkout.tsx e
+  // yearly-upgrade.tsx); só o QR do Pix já gerado continua.
   const { data, isRefetchError: stale } = useSubscription();
   const { signOut } = useAuth();
   const navigate = useNavigate();

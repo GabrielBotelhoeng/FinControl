@@ -129,4 +129,71 @@ describe('assinatura que não pôde ser atualizada (CodeRabbit, PR #53)', () => 
     expect(await screen.findByRole('button', RETRY)).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'QR code do Pix' })).toBeInTheDocument();
   });
+
+  describe('pagamento já aberto quando a assinatura fica desatualizada', () => {
+    const PAY = { name: 'Pagar com o cartão de teste' };
+    const PIX = { name: 'Gerar QR code do Pix' };
+    const yearly = async () => userEvent.click(await screen.findByRole('radio', { name: 'Anual' }).catch(() => screen.getByRole('button', { name: 'Anual' })));
+    const openCheckout = async () => {
+      await yearly();
+      await userEvent.click(screen.getByRole('button', { name: 'Escolher Pro' }));
+    };
+    const openUpgrade = async () => userEvent.click(await screen.findByRole('button', { name: /^Mudar para o Pro por/ }));
+
+    const cases = [
+      ['assinatura', <PlansPage />, '/billing/subscribe', '/billing/pix', INCOMPLETE, openCheckout],
+      ['upgrade, na tela de planos', <PlansPage />, '/billing/upgrade', '/billing/upgrade', UPGRADE, openUpgrade],
+      ['upgrade, no Perfil', <SubscriptionPanel />, '/billing/upgrade', '/billing/upgrade', UPGRADE, openUpgrade],
+    ] as const;
+
+    it.each(cases)('%s: o cartão não é enviado até atualizar', async (_name, ui, cardRoute, _pixRoute, initial, open) => {
+      const { api, state } = billingApi(cardRoute, initial);
+      const { queryClient } = renderApp(ui, { api });
+      await open();
+      const pay = await screen.findByRole('button', PAY);
+      state.offline = true;
+      await consult(queryClient);
+      await screen.findByRole('button', RETRY);
+      await userEvent.click(pay);
+      expect(await screen.findByText('Atualize a sua assinatura antes de pagar.')).toBeInTheDocument();
+      expect(api.post).not.toHaveBeenCalled();
+      // O formulário não é recriado (o que a pessoa digitou fica) e volta a valer depois de atualizar.
+      expect(screen.getByRole('button', PAY)).toBe(pay);
+      state.offline = false;
+      await userEvent.click(screen.getByRole('button', RETRY));
+      await waitFor(() => expect(screen.queryByRole('button', RETRY)).not.toBeInTheDocument());
+      await userEvent.click(pay);
+      await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    });
+
+    it.each(cases)('%s: o Pix não é gerado até atualizar', async (_name, ui, _cardRoute, pixRoute, initial, open) => {
+      const { api, state } = billingApi(pixRoute, initial);
+      const { queryClient } = renderApp(ui, { api });
+      await open();
+      await userEvent.click(await screen.findByRole('tab', { name: 'Pix' }));
+      expect(screen.getByRole('button', PIX)).toBeEnabled();
+      state.offline = true;
+      await consult(queryClient);
+      await waitFor(() => expect(screen.getByRole('button', PIX)).toBeDisabled());
+      state.offline = false;
+      await userEvent.click(screen.getByRole('button', RETRY));
+      await waitFor(() => expect(screen.getByRole('button', PIX)).toBeEnabled());
+    });
+
+    it('QR vencido: não gera outro até atualizar', async () => {
+      let offline = false;
+      const api = fakeApi({
+        'GET /me/subscription': () => (offline ? new Error('sem conexão') : INCOMPLETE),
+        'POST /billing/pix': { orderId: 'o1', qrCode: '000201', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2020-01-01T15:30:00.000Z' },
+      });
+      const { queryClient } = renderApp(<PlansPage />, { api });
+      await openCheckout();
+      await userEvent.click(await screen.findByRole('tab', { name: 'Pix' }));
+      await userEvent.click(screen.getByRole('button', PIX));
+      expect(await screen.findByRole('button', { name: 'Gerar outro' })).toBeEnabled();
+      offline = true;
+      await consult(queryClient);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Gerar outro' })).toBeDisabled());
+    });
+  });
 });

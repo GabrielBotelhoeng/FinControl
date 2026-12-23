@@ -2,7 +2,7 @@ import { PLAN_PRICES_CENTS, type BillingCycle, type PaidPlan } from '@fincontrol
 import { useState } from 'react';
 import { Segmented } from '../../components/ui/segmented';
 import { ensureMercadoPago } from '../../lib/mercadopago';
-import { useSubscription } from './api';
+import { STALE_PAYMENT, useSubscription } from './api';
 import { useSubscribe } from './billing-api';
 import { CardForm } from './card-form';
 import { PixCharge } from './pix-charge';
@@ -48,6 +48,8 @@ export function Checkout({ plan, cycle, onDone }: { plan: PaidPlan; cycle: Billi
         <CardForm
           amountCents={PLAN_PRICES_CENTS[plan][cycle]}
           onToken={async (cardToken, last4) => {
+            // O formulário continua aberto, com o que a pessoa digitou.
+            if (sub.isRefetchError) throw new Error(STALE_PAYMENT);
             await subscribe.mutateAsync({ plan, cycle, cardToken, ...(last4 ? { cardLast4: last4 } : {}) });
             onDone();
           }}

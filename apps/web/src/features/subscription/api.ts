@@ -47,6 +47,9 @@ export function useSubscription(opts: { refetchInterval?: number | false | ((que
   });
 }
 
+/** Com a assinatura desatualizada (a última busca falhou), nenhum pagamento novo é enviado: pode já ter sido pago (CodeRabbit, PR #53). */
+export const STALE_PAYMENT = 'Atualize a sua assinatura antes de pagar.';
+
 /** Cadeado do Pro: só no Essencial. Carregando ou com erro, nada de cadeado (a API continua barrando). */
 export function useProLocked(): boolean {
   return useSubscription().data?.plan === 'essential';
