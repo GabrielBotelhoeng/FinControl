@@ -128,6 +128,23 @@ describe('PushSettings (W4)', () => {
     },
   );
 
+  it('erro atrasado da confirmação inicial, com os avisos já ligados de novo: continua mostrando ligado (CodeRabbit, PR #53)', async () => {
+    let failFirst = () => {};
+    let posts = 0;
+    const c = client({ permission: () => 'granted', current: async () => SUB });
+    const a = fakeApi({
+      'GET /push/config': { enabled: true, publicKey: 'BKey' },
+      'POST /push/subscriptions': () => (posts++ === 0 ? new Promise((_, reject) => (failFirst = () => reject(new Error('rede')))) : undefined),
+    });
+    renderApp(<PushSettings isDemo={false} client={c} />, { api: a });
+    await waitFor(() => expect(a.post).toHaveBeenCalledTimes(1));
+    await act(() => forgetThisDevice(c));
+    await userEvent.click(await screen.findByRole('button', { name: 'Receber no celular e no navegador' }));
+    expect(await screen.findByText('Ligado neste aparelho')).toBeInTheDocument();
+    await act(async () => failFirst());
+    expect(screen.getByText('Ligado neste aparelho')).toBeInTheDocument();
+  });
+
   it('avisos limpos enquanto o navegador ainda inscrevia: a inscrição não é ligada à conta no servidor', async () => {
     let subscribed = () => {};
     const c = client({ subscribe: vi.fn(() => new Promise<BrowserSubscription>((resolve) => (subscribed = () => resolve(SUB)))) });

@@ -47,7 +47,7 @@ export function PushSettings({ isDemo, client = browserPushClient }: { isDemo: b
         return 'on' as const;
       })
       .then((next) => alive && forgotten.current === before && setState(next))
-      .catch(() => alive && setState('off'));
+      .catch(() => alive && forgotten.current === before && setState('off'));
     return () => {
       alive = false;
     };
