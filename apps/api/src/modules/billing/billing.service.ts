@@ -76,7 +76,8 @@ export function createBillingService(deps: BillingServiceDeps) {
       deps.logger.warn({ status: err.status, code: err.code, detail: err.detail }, 'Mercado Pago recusou');
       return new UnprocessableError(refusedMessage);
     }
-    deps.logger.error({ status: err instanceof MercadoPagoError ? err.status : undefined, name: err instanceof Error ? err.name : undefined }, 'falha ao falar com o Mercado Pago');
+    const reason = err instanceof MercadoPagoError ? { status: err.status, code: err.code, detail: err.detail } : {};
+    deps.logger.error({ ...reason, name: err instanceof Error ? err.name : undefined }, 'falha ao falar com o Mercado Pago');
     return new ServiceUnavailableError(UNAVAILABLE);
   }
 

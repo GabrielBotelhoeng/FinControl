@@ -60,6 +60,20 @@ describe('4xx do Mercado Pago: só a recusa do cartão diz "Cartão recusado" (Q
     expect(await testDb.trialHistory.count()).toBe(0);
   });
 
+  it('assinar com o Mercado Pago fora do ar (500): 503, o motivo no log, o teste não é gasto e a nova tentativa funciona', async () => {
+    const { app, mp, logged } = setup();
+    const user = await freshUser(app, 'mp500@fincontrol.dev');
+    mp.failWith(new MercadoPagoError(500, 'internal_error', 'Internal server error'));
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(subscribeBody).expect(503);
+    expect(await testDb.subscription.findUnique({ where: { userId: user.id } })).toMatchObject({ status: 'incomplete', providerRef: null });
+    expect(await testDb.trialHistory.count()).toBe(0);
+    expect(logged).toHaveBeenCalledWith(
+      { status: 500, code: 'internal_error', detail: 'Internal server error', name: 'MercadoPagoError' },
+      'falha ao falar com o Mercado Pago',
+    );
+    await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(subscribeBody).expect(200);
+  });
+
   it('trocar o cartão com erro nosso: 503 com a mensagem genérica, e o cartão antigo fica', async () => {
     const { app, mp, logged } = setup();
     const user = await activeCard(app, 'trocaconfig@fincontrol.dev');
