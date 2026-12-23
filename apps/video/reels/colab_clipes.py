@@ -1,5 +1,5 @@
 """Célula do Colab que anima as imagens-chave dos ganchos B e C (Wan 2.2). Colar e rodar DEPOIS de aparecer "PREPARO OK" na célula de imagens/preparo.
-Trocar ESCOLHA pela semente boa de cada imagem (ver a folha). Conferir a licença e os prompts no README."""
+Trocar ESCOLHA pela semente boa de cada imagem (ver a folha). Cada clipe é baixado assim que fica pronto. Conferir a licença e os prompts no README."""
 import glob, os, shutil, subprocess, time, traceback
 from google.colab import files
 
@@ -33,9 +33,9 @@ for nome in MOV:
         q = subprocess.run(['python3', 'inference_video.py', '--multi=2', '--fps=30', f'--video=/content/clipes/{nome}-16.mp4', '--scale=1'], capture_output=True, text=True)
         novo = (set(glob.glob('/content/clipes/*.mp4')) - antes).pop()
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', novo, '-c:v', 'libx264', '-crf', '14', '-pix_fmt', 'yuv420p', '-an', f'/content/clipes/ia-{nome}.mp4'], check=True)
+        files.download(f'/content/clipes/ia-{nome}.mp4')
+        print('PRONTO', nome)
     except Exception:
         traceback.print_exc()
         break
-subprocess.run('cd /content && zip -0 -q -r clipes-bc.zip clipes/ia-*.mp4 chaves', shell=True)
-files.download('/content/clipes-bc.zip')
 print('CLIPES TERMINADOS')

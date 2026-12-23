@@ -106,6 +106,8 @@ Entregar um por vez, final e prévia abaixo de 25 MB, e mandar os caminhos com `
 - FEITO: falas do Gemini de B e C (`takes/gemini-aoede-b` e `-c`), `voz_nativa` + `pausa` (B 26,4 s, C 27,5 s; `voz_nativa.py` agora preserva os outros reels), `planos.json` e `efeitos/roteiro.json` dos dois, cena `v41638-12`.
 - Colab: `Untitled1.ipynb` (reabrir por colab.research.google.com > Recentes), painel Terminal disponível. Z-Image em `float16` dá imagem PRETA no T4: usar `bfloat16`. O download pelo cliente do Hugging Face trava: baixar com `curl -C -` em `/content/zimg`.
 - `beirada-1` aprovada. Depois de "PREPARO OK": rodar `reels/colab_clipes.py` com as sementes em ESCOLHA; baixar; pôr `ia-beirada.mp4` e `ia-cozinha.mp4` em `fontes/`.
+- GANCHO B ENTREGUE (22h15): `docs/equipe/video/v2/ressaca-b-v3.mp4` e `-previa.mp4`. Falta só o C: baixar `ia-cozinha.mp4` pelo painel Arquivos do Colab (clipes/ > botão direito > Fazer download; o automático não dispara).
+- Render com `--workers 1`, em primeiro plano (cerca de 4 min): em segundo plano foi encerrado por falta de memória.
 - Depois, por gancho: `cenas.py ... via-beirada-8` (B) ou `via-cozinha-1` (C), `gerar.mjs`, loop, render, `mixar.py`, prévia, conferir, reportar.
 
 ## Reel A v3 entregue (2026-12-22)

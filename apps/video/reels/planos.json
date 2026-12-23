@@ -57,9 +57,10 @@
       "src": "ia-beirada",
       "ss": 0.8,
       "foco": 0.5,
-      "chip": "-R$ 187",
+      "chip": "-R$ 187,00",
       "sub": "a conta, hoje",
-      "ruim": true
+      "ruim": true,
+      "chipTopo": 1255
      }
     ]
    },

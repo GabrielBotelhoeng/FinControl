@@ -84,7 +84,7 @@ corte a até 55 ms de uma meia batida vai para ela. A música tem quatro partes:
 app (groove, que para no "Estourou") e chamada. O sintetizador é o da skill `motion-reel`, instalada em `~/.claude/skills`; ele não está neste repositório
 porque não traz licença. A semente é fixa: a mesma entrada gera sempre a mesma trilha.
 
-## Clipes por IA (gancho A)
+## Clipes por IA (ganchos A, B e C)
 
 Imagem-chave no Z-Image Turbo (720x1280, 9 passos, guidance 0, semente 1) e animação no Wan 2.2 I2V 14B Q4_K_M com LoRA Lightx2v (6 passos, 16 quadros/s,
 semente 7), no Google Colab gratuito (T4), só por células, com o notebook [wan22_Lightx2v](https://github.com/Isi-dev/Google-Colab_Notebooks/blob/main/wan2_2/wan22_Lightx2v.ipynb).
@@ -97,6 +97,10 @@ Final de todos os prompts de imagem: "Candid documentary photograph, vertical fr
 | `ia-cama` | Early Monday morning, an ordinary Brazilian man in his late twenties with messy dark hair lies hungover on rumpled white bed sheets, one forearm pressed on his forehead, eyes squinting at the smartphone he holds up in his other hand, back of the phone toward the camera. Cold blue daylight through window blinds, a glass of water and blister pack of pills on the nightstand. | The hungover man lies in bed, slowly rubs his forehead and scrolls the phone with his thumb, then sighs with regret, chest rising. Subtle handheld camera, slow push in. Realistic, natural motion. |
 | `ia-bar` | Night at a crowded Brazilian street bar, close view over a wooden table with half empty beer glasses and a bottle in an ice bucket, a hand holds a smartphone with a softly glowing plain green screen above the table toward a small card payment machine, friends blurred in the background, warm red and amber lights. | The hand moves the smartphone closer to the card payment machine and taps it, beer foam settles, friends laugh in the blurred background. Subtle handheld camera. Realistic, natural motion. |
 | `ia-carteira` | Two in the morning, close view of two hands holding open a completely empty worn brown leather wallet over a kitchen table with an open paper delivery bag, crumpled burger wrapper and leftover fries, single dim warm lamp, dark background. | The two hands tilt and shake the empty leather wallet, opening it wider to show that nothing is inside. Subtle handheld camera, slow push in. Realistic, natural motion. |
+| `ia-beirada` (B) | Early Monday morning, an ordinary Brazilian man in his late twenties with messy dark hair and a wrinkled white t-shirt sits on the edge of an unmade bed, one hand gripping his hair, staring in disbelief at the smartphone he holds low near his knees, back of the phone toward the camera. Medium shot, his head in the upper middle of the frame. Cold blue daylight through window blinds, empty beer bottles on the floor. | Em `colab_clipes.py` |
+| `ia-cozinha` (C) | Monday morning in a small Brazilian kitchen, an ordinary Brazilian woman in her late twenties with a messy bun and a wrinkled t-shirt sits at the table, one hand covering her mouth in shock, staring at the smartphone she holds low above the table, back of the phone toward the camera. Medium shot, her head in the upper middle of the frame. Soft window light, a coffee mug and crumpled paper receipts on the table. | Em `colab_clipes.py` |
+
+No T4, o Z-Image precisa de `bfloat16`: em `float16` a imagem sai preta.
 
 ## Licenças (conferidas em 2026-12-22)
 
@@ -118,4 +122,4 @@ Final de todos os prompts de imagem: "Candid documentary photograph, vertical fr
 | Animação | [Wan 2.2 I2V A14B](https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B), [LoRA Lightx2v](https://huggingface.co/lightx2v/Wan2.1-I2V-14B-480P-StepDistill-CfgDistill-Lightx2v) | Apache-2.0. A cópia quantizada usada (`Isi99999/Wan2.2BasedModels`) não declara licença própria; vale a do modelo de origem |
 | Ferramentas no Colab | ComfyUI (fork Isi-dev), Practical-RIFE | GPL-3.0 e MIT; não entram no vídeo. O repositório do notebook não declara licença, por isso não foi copiado para cá |
 
-As telas do app são capturas da demo. O valor "sobrou do fim de semana" e a bateria do monitor no gancho são ilustração, não tela do app.
+As telas do app são capturas da demo. Os valores dos selos dos ganchos ("sobrou do fim de semana", "a conta, hoje") são ilustração, não tela do app.
