@@ -10,7 +10,17 @@ Detalhes e licenças: `reels/README.md`. Atalhos usados abaixo:
 - Correções feitas no corpo comum: `fixo` no `conta` (o selo já entra em 25%) e `legendas` no plano herói (a legenda fica no vão acima do cartão verde e acompanha a câmera). O A tinha os mesmos dois problemas.
 - Medidas dos três: -14,0 LUFS, pico até -1,5 dBTP, voz 14,1 dB acima da trilha.
 - Orquestrador conferiu os três e mandou as prévias ao usuário. Contadores: deixar subindo (decidido). O PR só do código sai pelo DevOps depois do #53.
-- AGORA: nichos "agradar" e "salário". Roteiros em `reels/ROTEIROS-NICHOS.md`; ganchos enviados ao Orquestrador. NÃO gerar clipes antes da aprovação.
+- AGORA: APROVADOS os roteiros de `reels/ROTEIROS-NICHOS.md`. Fazer primeiro o gancho B de cada nicho (`agradar-b` e `salario-b`), corpos como estão, Thunder, voz Aoede; A e C depois. Entregar final e prévia abaixo de 25 MB, sem push.
+
+### Nichos: onde parei (22/12, fim da noite)
+- Cotas gratuitas esgotadas hoje: GPU do Colab (nenhum clipe novo) e voz do AI Studio (parou depois de 10 falas). Não pagar nem trocar de conta: esperar renovar.
+- `agradar-b`: voz COMPLETA e montada (`takes/gemini-aoede-agradar-b`, 22,8 s, em `tempos.json`). Falta `pausa.py agradar-b Fatura 1.6`.
+- `salario-b`: faltam 2 falas no AI Studio (Aoede, mesmo estilo do README): `5-vencer.wav` "Conta que ainda vai vencer? Já tá na lista." e `6-alimentacao.wav` "Alimentação em noventa e um por cento do limite? Ele avisa antes de estourar." As outras estão em `takes/gemini-aoede-salario-b`.
+- Colab: a célula 0 do `Untitled1.ipynb` já baixa o modelo, gera as imagens `pago`, `aperto`, `vazio` e `moedas` (sementes 1 e 2) e prepara o Wan. Rodar, olhar a folha, pôr as sementes em ESCOLHA e rodar `reels/colab_clipes.py`. pago e aperto = gb1 e gb2 do agradar; vazio e moedas = gb1 e gb2 do salario.
+- Mixkit: conferir a licença na página de CADA clipe. "Restricted License" não serve (14839, 8994 e 45727 descartados). 41241 (jantar) é livre e está em `fontes/`. Falta uma cena livre de presente.
+- ATENÇÃO: enquanto `planos.json` não tiver `agradar`, `gerar.mjs` e `cenas.py` falham, porque `tempos.json` já tem `agradar-b`.
+- Próximo: planos e efeitos do `agradar` (telas em `ROTEIROS-NICHOS.md`), quadros, clipes do Colab, render com 1 processo, `mixar.py <mudos> -v1`, prévia, conferir e reportar.
+
 
 ## Estado
 - [x] Roteiro (`reels/roteiro.json`) e planos (`reels/planos.json`): corpo único + ganchos a, b, c.

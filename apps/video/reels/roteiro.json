@@ -117,5 +117,163 @@
     0
    ]
   ]
+ },
+ "agradar": {
+  "rascunho": "pt-BR-AntonioNeural",
+  "ganchos": {
+   "b": [
+    [
+     "gb1",
+     "Deixa que eu pago!",
+     "+14%",
+     "+0Hz",
+     0.3
+    ],
+    [
+     "gb2",
+     "Com que dinheiro?",
+     "+14%",
+     "+0Hz",
+     0.3
+    ]
+   ]
+  },
+  "corpo": [
+   [
+    "presente",
+    "Foi o presente no cartão,",
+    "+14%",
+    "+0Hz",
+    0.12
+   ],
+   [
+    "jantar",
+    "o jantar pra não ficar feio,",
+    "+14%",
+    "+0Hz",
+    0.12
+   ],
+   [
+    "vaquinha",
+    "e a vaquinha que você nem queria.",
+    "+14%",
+    "+0Hz",
+    0.4
+   ],
+   [
+    "virada",
+    "Calma. O {FinControl|Fin Control} mostra a conta real.",
+    "+14%",
+    "+0Hz",
+    0.3
+   ],
+   [
+    "fatura",
+    "Fatura aberta? {R$ 716,|setecentos e dezesseis reais,} compra por compra.",
+    "+14%",
+    "+0Hz",
+    0.3
+   ],
+   [
+    "parcela",
+    "Parcela? Tá na quarta de dez.",
+    "+14%",
+    "+0Hz",
+    0.3
+   ],
+   [
+    "divida",
+    "E se já virou dívida, ele simula a ordem pra quitar.",
+    "+14%",
+    "+0Hz",
+    0.36
+   ],
+   [
+    "cta",
+    "Testa grátis. O link tá na bio!",
+    "+14%",
+    "+0Hz",
+    0
+   ]
+  ]
+ },
+ "salario": {
+  "rascunho": "pt-BR-AntonioNeural",
+  "ganchos": {
+   "b": [
+    [
+     "gb1",
+     "Seu salário não some.",
+     "+14%",
+     "+0Hz",
+     0.25
+    ],
+    [
+     "gb2",
+     "Ele vaza.",
+     "+14%",
+     "+0Hz",
+     0.3
+    ]
+   ]
+  },
+  "corpo": [
+   [
+    "aluguel",
+    "Foi o aluguel, o mercado,",
+    "+14%",
+    "+0Hz",
+    0.12
+   ],
+   [
+    "assinatura",
+    "aquela assinatura que você esqueceu,",
+    "+14%",
+    "+0Hz",
+    0.12
+   ],
+   [
+    "pix",
+    "e um monte de Pix pequenininho.",
+    "+14%",
+    "+0Hz",
+    0.4
+   ],
+   [
+    "virada",
+    "Respira. O {FinControl|Fin Control} mostra o caminho do dinheiro.",
+    "+14%",
+    "+0Hz",
+    0.3
+   ],
+   [
+    "entrou",
+    "Quanto entrou, quanto saiu: tá na tela.",
+    "+14%",
+    "+0Hz",
+    0.3
+   ],
+   [
+    "vencer",
+    "Conta que ainda vai vencer? Já tá na lista.",
+    "+14%",
+    "+0Hz",
+    0.3
+   ],
+   [
+    "alimentacao",
+    "Alimentação em {91%|noventa e um por cento} do limite? Ele avisa antes de estourar.",
+    "+14%",
+    "+0Hz",
+    0.36
+   ],
+   [
+    "cta",
+    "Testa grátis. O link tá na bio!",
+    "+14%",
+    "+0Hz",
+    0
+   ]
+  ]
  }
 }

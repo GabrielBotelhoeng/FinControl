@@ -1,13 +1,15 @@
-"""Célula do Colab que anima as imagens-chave dos ganchos B e C (Wan 2.2). Colar e rodar DEPOIS de aparecer "PREPARO OK" na célula de imagens/preparo.
+"""Célula do Colab que anima as imagens-chave de agradar-b e salario-b (Wan 2.2). Colar e rodar DEPOIS de aparecer "PREPARO OK" na célula de imagens/preparo.
 Trocar ESCOLHA pela semente boa de cada imagem (ver a folha). Cada clipe é baixado assim que fica pronto. Conferir a licença e os prompts no README."""
 import glob, os, shutil, subprocess, time, traceback
 from google.colab import files
 
-ESCOLHA = {'beirada': 1, 'cozinha': 1}
+ESCOLHA = {'pago': 1, 'vazio': 1, 'aperto': 1, 'moedas': 1}
 NEG = 'static, blurry, distorted hands, extra fingers, morphing, text, watermark, subtitles, cartoon, oversaturated, deformed face'
 MOV = {
-    'beirada': 'The man sits on the edge of the bed, scrolls the phone with his thumb, frowns in disbelief and grips his hair, breathing out. Subtle handheld camera, slow push in. Realistic, natural motion.',
-    'cozinha': 'The woman stares at the phone, her eyes widen in shock, she slowly lowers the hand from her mouth and shakes her head. Subtle handheld camera, slow push in. Realistic, natural motion.',
+    'pago': 'The man grins and lifts the blank card higher, friends cheer and raise their glasses around him. Subtle handheld camera, slow push in. Realistic, natural motion.',
+    'vazio': 'The woman shakes the empty wallet upside down, nothing falls out, she looks up puzzled and sighs. Subtle handheld camera, slow push in. Realistic, natural motion.',
+    'aperto': 'The man scrolls the phone with his thumb, his smile fades into worry and he swallows hard, friends keep laughing blurred behind him. Subtle handheld camera, slow push in. Realistic, natural motion.',
+    'moedas': 'Coins keep slipping and falling through the gaps between the fingers, bouncing on the table. Locked camera, slow push in. Realistic, natural motion.',
 }
 
 

@@ -14,6 +14,7 @@ AQUI = Path(__file__).parent
 SAIDA = AQUI.parent / 'assets' / 'audio' / 'reels'
 # Pausa depois de cada fala (s): respiro curto na lista, mais longo antes da virada e do convite.
 PAUSA = {'ga1': 0.22, 'ga2': 0.30, 'gb1': 0.2, 'gb2': 0.3, 'gc1': 0.25, 'gc2': 0.3, 'bar': 0.12, 'balada': 0.12, 'delivery': 0.42,
+         'presente': 0.12, 'jantar': 0.12, 'vaquinha': 0.42, 'aluguel': 0.12, 'assinatura': 0.12, 'pix': 0.42,
          'virada': 0.32, 'categorias': 0.26, 'passeios': 0.28, 'lazer': 0.3, 'sobrou': 0.36, 'cta': 0}
 MAX_DENTRO = 0.24  # maior silêncio dentro de uma fala ("Relaxa. O Fin Control...")
 
@@ -113,7 +114,7 @@ def main():
             if a < c and d < b:
                 print(f'  respiração tirada antes de {marcas[i][2]}: {d - c:.2f}s, {volume(x, c, d) - fala:.0f} dB em relação à fala')
         marcas[i - 1][1], marcas[i][0] = a, b
-        cortes.append((a, b, PAUSA[fim_de_fala[i - 1]] if i - 1 in fim_de_fala else min(b - a, MAX_DENTRO)))
+        cortes.append((a, b, PAUSA.get(fim_de_fala[i - 1], 0.28) if i - 1 in fim_de_fala else min(b - a, MAX_DENTRO)))
     for i, m in enumerate(marcas):  # palavra espremida pelo ajuste: reparte o trecho até a próxima pontuação
         if m[1] - m[0] < 0.08:
             j = next(k for k in range(i, len(marcas)) if marcas[k][2][-1] in '.?!,:' or k in fim_de_fala)
