@@ -45,7 +45,7 @@ export function DocLink({ to, children }: { to: string; children: ReactNode }) {
 export function LegalPage({ path, title, meta, intro, children }: { path: PublicPath; title: string; meta: string; intro: ReactNode; children: ReactNode }) {
   usePublicHead(path);
   return (
-    <div className="aurora min-h-dvh">
+    <div className="aurora min-h-dvh overflow-clip">
       <main className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-10 md:px-8 md:py-16">
         <Link to="/entrar" className="inline-flex w-fit items-center gap-2 text-sm text-muted hover:text-text">
           <ArrowLeft aria-hidden className="h-4 w-4" />

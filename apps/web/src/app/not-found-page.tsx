@@ -6,7 +6,7 @@ import { Logo } from '../components/ui/logo';
  */
 export function NotFoundPage() {
   return (
-    <div className="aurora grid min-h-dvh place-items-center px-4">
+    <div className="aurora grid min-h-dvh overflow-clip place-items-center px-4">
       <main className="flex max-w-md flex-col items-center gap-6 text-center">
         <Logo />
         <h1 className="font-display text-[clamp(2rem,6vw,2.75rem)] font-extrabold leading-tight tracking-[-0.02em]">Página não encontrada</h1>

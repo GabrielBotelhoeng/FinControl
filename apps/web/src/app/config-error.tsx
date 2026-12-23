@@ -1,7 +1,7 @@
 /** Mostrada quando o build não tem as variáveis de ambiente obrigatórias, em vez de uma tela em branco. */
 export function ConfigErrorScreen({ fields }: { fields: string[] }) {
   return (
-    <main className="aurora flex min-h-dvh items-center justify-center px-4">
+    <main className="aurora flex min-h-dvh overflow-clip items-center justify-center px-4">
       <div className="flex max-w-md flex-col gap-4 rounded-[var(--radius-panel)] border border-border bg-surface p-8 shadow-panel">
         <h1 className="font-display text-2xl font-extrabold tracking-tight">O FinControl não está configurado</h1>
         <p className="text-sm leading-relaxed text-muted">
