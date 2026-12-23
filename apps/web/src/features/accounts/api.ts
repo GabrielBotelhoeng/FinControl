@@ -62,14 +62,14 @@ export type AccountInput = {
 export function useSaveAccount() {
   const api = useApi();
   return useFinanceMutation(({ id, ...body }: AccountInput & { id?: string }) =>
-    id ? api.patch<AccountDTO>(`/accounts/${id}`, body) : api.post<AccountDTO>('/accounts', body),
+    id ? api.patch<AccountDTO>(`/accounts/${encodeURIComponent(id)}`, body) : api.post<AccountDTO>('/accounts', body),
   );
 }
 
 export function useArchiveAccount() {
   const api = useApi();
   return useFinanceMutation(({ id, archive }: { id: string; archive: boolean }) =>
-    api.post<AccountDTO>(`/accounts/${id}/${archive ? 'archive' : 'unarchive'}`),
+    api.post<AccountDTO>(`/accounts/${encodeURIComponent(id)}/${archive ? 'archive' : 'unarchive'}`),
   );
 }
 

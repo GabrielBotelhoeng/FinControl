@@ -20,12 +20,12 @@ export function useForecast() {
 
 export function useSetBudget() {
   const api = useApi();
-  return useFinanceMutation(({ categoryId, limit }: { categoryId: string; limit: number }) => api.put(`/budgets/${categoryId}`, { limit }));
+  return useFinanceMutation(({ categoryId, limit }: { categoryId: string; limit: number }) => api.put(`/budgets/${encodeURIComponent(categoryId)}`, { limit }));
 }
 
 export function useRemoveBudget() {
   const api = useApi();
-  return useFinanceMutation((categoryId: string) => api.del(`/budgets/${categoryId}`));
+  return useFinanceMutation((categoryId: string) => api.del(`/budgets/${encodeURIComponent(categoryId)}`));
 }
 
 export const goalsQuery = (api: ApiClient) => ({ queryKey: ['goals'], queryFn: () => api.get<GoalDTO[]>('/goals') });
@@ -36,7 +36,7 @@ export function useGoals() {
 
 export function useGoal(id: string) {
   const api = useApi();
-  return useQuery({ queryKey: ['goals', id], queryFn: () => api.get<GoalDetailDTO>(`/goals/${id}`) });
+  return useQuery({ queryKey: ['goals', id], queryFn: () => api.get<GoalDetailDTO>(`/goals/${encodeURIComponent(id)}`) });
 }
 
 export function useCreateGoal() {
@@ -46,24 +46,24 @@ export function useCreateGoal() {
 
 export function useUpdateGoal() {
   const api = useApi();
-  return useFinanceMutation(({ id, ...input }: UpdateGoalInput & { id: string }) => api.patch<GoalDetailDTO>(`/goals/${id}`, input));
+  return useFinanceMutation(({ id, ...input }: UpdateGoalInput & { id: string }) => api.patch<GoalDetailDTO>(`/goals/${encodeURIComponent(id)}`, input));
 }
 
 export function useDeleteGoal() {
   const api = useApi();
-  return useFinanceMutation((id: string) => api.del(`/goals/${id}`));
+  return useFinanceMutation((id: string) => api.del(`/goals/${encodeURIComponent(id)}`));
 }
 
 export function useAddContribution() {
   const api = useApi();
   return useFinanceMutation(({ goalId, ...input }: ContributionInput & { goalId: string }) =>
-    api.post<GoalContributionDTO>(`/goals/${goalId}/contributions`, input),
+    api.post<GoalContributionDTO>(`/goals/${encodeURIComponent(goalId)}/contributions`, input),
   );
 }
 
 export function useDeleteContribution() {
   const api = useApi();
   return useFinanceMutation(({ goalId, contributionId }: { goalId: string; contributionId: string }) =>
-    api.del(`/goals/${goalId}/contributions/${contributionId}`),
+    api.del(`/goals/${encodeURIComponent(goalId)}/contributions/${encodeURIComponent(contributionId)}`),
   );
 }
