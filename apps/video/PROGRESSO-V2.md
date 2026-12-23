@@ -8,9 +8,9 @@ Detalhes e licenças: `reels/README.md`. Atalhos usados abaixo:
 ## PONTO DE RETOMADA (22/12, 22h40): LER PRIMEIRO, vale sobre tudo o que está abaixo
 - PRONTOS e conferidos, em `docs/equipe/video/v2/` (cada um com `-previa.mp4`): `ressaca-a-v4-thunder.mp4` (28,1 s), `ressaca-b-v4.mp4` (27,1 s) e `ressaca-c-v4.mp4` (28,2 s). Os `-v3` ficaram como estavam.
 - Correções feitas no corpo comum: `fixo` no `conta` (o selo já entra em 25%) e `legendas` no plano herói (a legenda fica no vão acima do cartão verde e acompanha a câmera). O A tinha os mesmos dois problemas.
-- Ainda contam de 0 até o valor, por não terem sido pedidos: 534, 567 e 126%. Se pedirem, pôr `"fixo": true` nesses planos de `planos.json`.
 - Medidas dos três: -14,0 LUFS, pico até -1,5 dBTP, voz 14,1 dB acima da trilha.
-- Falta: aval do usuário e PR só do código pelo DevOps. Abas do Colab e do AI Studio podem ser fechadas.
+- Orquestrador conferiu os três e mandou as prévias ao usuário. Contadores: deixar subindo (decidido). O PR só do código sai pelo DevOps depois do #53.
+- AGORA: nichos "agradar" e "salário". Roteiros em `reels/ROTEIROS-NICHOS.md`; ganchos enviados ao Orquestrador. NÃO gerar clipes antes da aprovação.
 
 ## Estado
 - [x] Roteiro (`reels/roteiro.json`) e planos (`reels/planos.json`): corpo único + ganchos a, b, c.
