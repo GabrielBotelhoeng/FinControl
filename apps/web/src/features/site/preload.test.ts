@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CAPTURES } from './captures';
-import { AUTH_RETURN_PARAMS, SESSION_KEY_PATTERN } from '../../app/home-gate';
+import { AUTH_RETURN_PARAMS } from '../../app/home-gate';
+import { SESSION_KEY_PATTERN } from '../auth/stored-session';
 import { authStorageKey } from '../auth/client';
 import { HERO_IMAGE_SIZES } from './hero';
 

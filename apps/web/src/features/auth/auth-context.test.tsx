@@ -33,8 +33,9 @@ const start = async (initial: AuthSession = signedIn()) => {
 
 describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', () => {
   /** A sessão muda entre o 401 e a conferência da saída. */
-  async function refusedThen(next: AuthSession) {
+  async function refusedThen(next: AuthSession, opened = () => {}) {
     const { gateway, emit } = await start();
+    opened();
     gateway.getSession.mockImplementationOnce(async () => {
       emit(next);
       return next;
@@ -51,8 +52,7 @@ describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', (
   });
 
   it('401, e outra conta entrou: ela fica, com a conversa dela, e os avisos da anterior saem do aparelho', async () => {
-    sessionStorage.setItem('fincontrol:assistente:u9', '[]');
-    const gateway = await refusedThen(OTHER);
+    const gateway = await refusedThen(OTHER, () => sessionStorage.setItem('fincontrol:assistente:u9', '[]'));
     expect(gateway.signOut).not.toHaveBeenCalled();
     expect(auth.user?.id).toBe('u9');
     expect(sessionStorage.getItem('fincontrol:assistente:u9')).toBe('[]');

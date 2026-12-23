@@ -91,18 +91,23 @@ export const PUSH_FORGOTTEN = 'fincontrol:avisos-esquecidos';
  * `dropOnServer`: apaga a assinatura também no servidor, para o caso de o navegador não conseguir cancelar. O endereço é lido
  * antes, porque o cancelamento que falha não o devolve. Sem isso (troca de conta, sem o token da anterior), o servidor
  * descobre a assinatura cancelada no próximo envio (404/410) e a apaga.
+ *
+ * Responde se o navegador ficou limpo; `false` quando não conseguiu cancelar.
  */
-export async function forgetThisDevice(client: PushClient = browserPushClient, dropOnServer?: (endpoint: string) => Promise<void>): Promise<void> {
-  if (client.support() !== 'supported') return;
+export async function forgetThisDevice(client: PushClient = browserPushClient, dropOnServer?: (endpoint: string) => Promise<void>): Promise<boolean> {
+  if (client.support() !== 'supported') return true;
   const endpoint = dropOnServer ? await client.endpoint().catch(() => null) : null;
   const dropped = endpoint && dropOnServer ? withinLimit(dropOnServer(endpoint)) : undefined;
+  let clean = true;
   try {
     await client.unsubscribe();
     window.dispatchEvent(new Event(PUSH_FORGOTTEN));
   } catch {
     // Sem service worker ou sem rede: sair continua valendo.
+    clean = false;
   }
   await dropped;
+  return clean;
 }
 
 const DROP_TIMEOUT_MS = 3_000;

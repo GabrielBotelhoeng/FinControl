@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { forgetConversations } from '../assistant/storage';
 import { forgetThisDevice } from '../push/push-client';
+import { deviceAccount, setDeviceAccount } from './device-account';
 import { sessionKey, type AuthGateway, type AuthSession, type AuthUser } from './gateway';
+import { hasStoredSession } from './stored-session';
 
 type Status = 'loading' | 'signed-in' | 'signed-out';
 
@@ -33,19 +35,40 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined);
   // A última sessão conhecida, para a saída em andamento conferir sem esperar um render.
   const latest = useRef<AuthSession | null>(null);
-  // A última conta deste aparelho que ainda não saiu normalmente. Continua aqui se a sessão só cair (expirou, por exemplo).
+  // A última conta desta aba que ainda não saiu normalmente. Continua aqui se a sessão só cair (expirou, por exemplo).
   const lastAccount = useRef<string | null>(null);
 
   /**
    * Outra conta no lugar da anterior, sem uma saída normal: os avisos e as conversas da anterior saem daqui. Não depende de
-   * um 401, que pode nem vir, e o api-client ignora o de um token que já não é o da sessão (CodeRabbit, PR #53).
+   * um 401, que pode nem vir, e o api-client ignora o de um token que já não é o da sessão (CodeRabbit, PR #53). A conta
+   * anterior também fica guardada no aparelho (device-account.ts), para valer depois de uma recarga.
    */
   const enterAccount = useCallback((userId: string) => {
-    const previous = lastAccount.current;
+    if (lastAccount.current === userId) {
+      // Saiu por outra aba, que apagou o registro, e voltou.
+      if (deviceAccount() === null) setDeviceAccount(userId);
+      return;
+    }
+    // A guardada vem primeiro: se outra aba já limpou e registrou a conta nova, não há o que repetir.
+    const previous = deviceAccount() ?? lastAccount.current;
     lastAccount.current = userId;
-    if (previous === null || previous === userId) return;
     forgetConversations(userId);
-    void forgetThisDevice();
+    if (previous === null || previous === userId) return setDeviceAccount(userId);
+    // Se o navegador não conseguir cancelar, a anterior continua guardada, e a próxima abertura tenta de novo.
+    void forgetThisDevice().then((clean) => {
+      if (clean && lastAccount.current === userId) setDeviceAccount(userId);
+    });
+  }, []);
+
+  /** A página abriu sem sessão: o que ficou de quem usou por último sai daqui, sem esperar outra conta entrar. */
+  const openWithoutSession = useCallback(() => {
+    // Sem rede, o Supabase responde "sem sessão" com ela ainda guardada: a pessoa não saiu, e os avisos dela ficam.
+    if (hasStoredSession()) return;
+    forgetConversations();
+    if (deviceAccount() === null) return;
+    void forgetThisDevice().then((clean) => {
+      if (clean && lastAccount.current === null) setDeviceAccount(null);
+    });
   }, []);
 
   useEffect(() => {
@@ -55,13 +78,17 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
       if (s) enterAccount(s.user.id);
       setSession(s);
     };
-    gateway.getSession().then((s) => active && update(s));
+    gateway.getSession().then((s) => {
+      if (!active) return;
+      update(s);
+      if (!s) openWithoutSession();
+    });
     const unsubscribe = gateway.onChange(update);
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [gateway, enterAccount]);
+  }, [gateway, enterAccount, openWithoutSession]);
 
   const getToken = useCallback(async () => (await gateway.getSession())?.accessToken ?? null, [gateway]);
   const currentUserId = useCallback(() => latest.current?.user.id, []);
@@ -71,7 +98,7 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
       // Outra aba já encerrou a sessão, e a pessoa pediu para sair nesta: a conversa e os avisos saem mesmo assim.
       if (refusedToken === undefined) {
         forgetConversations();
-        await forgetThisDevice();
+        if (await forgetThisDevice()) setDeviceAccount(null);
       }
       return;
     }
@@ -100,7 +127,7 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
       const now = await gateway.getSession().catch(() => null);
       await dropPush?.(endpoint, now?.user.id === leaving.user.id ? now.accessToken : leaving.accessToken);
     };
-    await forgetThisDevice(undefined, refusedToken === undefined ? dropOnServer : undefined);
+    const clean = await forgetThisDevice(undefined, refusedToken === undefined ? dropOnServer : undefined);
     // De novo, no fim de cada etapa: uma resposta atrasada do assistente pode ter gravado a conversa. A de outra conta que
     // tenha entrado fica.
     const forgetAgain = () => forgetConversations(replaced() ? latest.current?.user.id : undefined);
@@ -122,6 +149,8 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
       if (!replaced()) {
         latest.current = null;
         lastAccount.current = null;
+        // Os avisos não saíram do navegador: a conta continua guardada, e a próxima entrada ou abertura tenta de novo.
+        if (clean) setDeviceAccount(null);
         setSession(null);
       }
     }

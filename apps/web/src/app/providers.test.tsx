@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from '../features/auth/auth-context';
 import type { AuthSession } from '../features/auth/gateway';
@@ -115,6 +115,70 @@ describe('AppProviders: outra conta entra no lugar da atual sem uma saída norma
     await act(() => auth.signOut());
     act(() => emit(BIA));
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a página recarrega no meio da troca (privacidade, item 2)', () => {
+    const CHATS = ['fincontrol:assistente:u1', 'fincontrol:assistente:u9'];
+    const chats = () => Object.keys(sessionStorage).sort();
+    const env = { VITE_API_URL: 'http://api', VITE_SUPABASE_URL: 'http://auth', VITE_SUPABASE_ANON_KEY: 'anon' };
+
+    /** A Ana usa o app, `leave` acontece, e a página abre de novo com a sessão `next`. */
+    async function reload(next: AuthSession | null, leave: (emit: (s: AuthSession | null) => void) => void | Promise<void> = () => {}) {
+      const { emit } = await start();
+      await act(async () => leave(emit));
+      cleanup();
+      const before = unsubscribe.mock.calls.length;
+      CHATS.forEach((key) => sessionStorage.setItem(key, '[]'));
+      const again = fakeGateway(next);
+      render(<AppProviders env={env} gateway={again.gateway}><Probe /></AppProviders>);
+      await waitFor(() => expect(auth.status).toBe(next ? 'signed-in' : 'signed-out'));
+      return { emit: again.emit, cleaned: () => unsubscribe.mock.calls.length - before };
+    }
+
+    it('a sessão caiu e a página abre sem sessão: os avisos e as conversas saem na hora, e uma vez só', async () => {
+      const { emit, cleaned } = await reload(null, (e) => e(null));
+      await waitFor(() => expect(cleaned()).toBe(1));
+      expect(chats()).toEqual([]);
+      await act(async () => emit(BIA));
+      expect(cleaned()).toBe(1);
+    });
+
+    it('a página já abre com outra conta: os avisos e as conversas da anterior saem, e a conversa da atual fica', async () => {
+      const { cleaned } = await reload(BIA);
+      expect(cleaned()).toBe(1);
+      expect(chats()).toEqual([CHATS[1]]);
+    });
+
+    it('o navegador não conseguiu cancelar os avisos: tenta de novo na próxima abertura', async () => {
+      const { cleaned } = await reload(BIA, async (e) => {
+        unsubscribe.mockRejectedValueOnce(new Error('sem rede'));
+        e(BIA);
+      });
+      expect(cleaned()).toBe(1);
+    });
+
+    it('a mesma conta, ou outra depois de uma saída normal: os avisos ficam como estão', async () => {
+      expect((await reload(signedIn())).cleaned()).toBe(0);
+      cleanup();
+      expect((await reload(BIA, () => auth.signOut())).cleaned()).toBe(0);
+    });
+
+    it('saiu por outra aba e a mesma conta voltou: ela continua lembrada depois da recarga', async () => {
+      const { cleaned } = await reload(BIA, (e) => {
+        localStorage.removeItem('fincontrol-conta-do-aparelho'); // a outra aba limpou os avisos e saiu
+        e(null);
+        e(signedIn());
+      });
+      expect(cleaned()).toBe(1);
+    });
+
+    it('sem rede, com a sessão ainda guardada no navegador: nada é limpo', async () => {
+      localStorage.setItem('sb-projeto-auth-token', '{}');
+      const { cleaned } = await reload(null);
+      await act(async () => {});
+      expect(cleaned()).toBe(0);
+      expect(chats()).toEqual(CHATS);
+    });
   });
 
   describe('a saída também apaga a inscrição no servidor (privacidade, item 1)', () => {

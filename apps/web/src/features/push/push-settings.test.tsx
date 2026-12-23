@@ -95,7 +95,7 @@ describe('PushSettings (W4)', () => {
     await forgetThisDevice(ok);
     expect(ok.unsubscribe).toHaveBeenCalled();
     const broken = client({ unsubscribe: vi.fn(async () => Promise.reject(new Error('sem rede'))) });
-    await expect(forgetThisDevice(broken)).resolves.toBeUndefined();
+    await expect(forgetThisDevice(broken)).resolves.toBe(false);
     const unsupported = client({ support: () => 'unsupported' });
     await forgetThisDevice(unsupported);
     expect(unsupported.unsubscribe).not.toHaveBeenCalled();
