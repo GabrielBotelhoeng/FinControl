@@ -15,7 +15,6 @@ import { debtQuery, debtsQuery } from '../features/debts/api';
 import { loanQuery, loansQuery } from '../features/loans/api';
 import { netWorthQuery } from '../features/net-worth/api';
 import { budgetMonthQuery, forecastQuery, goalsQuery } from '../features/planning/api';
-import { profileQuery } from '../features/profile/api';
 import { pushConfigQuery } from '../features/push/api';
 import { reportQuery } from '../features/reports/api';
 import { rememberedPlan } from '../features/subscription/plan-memory';
@@ -125,13 +124,8 @@ const PAGES: { path: string; pro?: boolean; load: (c: Context) => void }[] = [
       ask(tagsQuery(api));
     },
   },
-  {
-    path: '/perfil',
-    load: ({ ask, api }) => {
-      ask(profileQuery(api));
-      ask(pushConfigQuery(api));
-    },
-  },
+  // Os dados pessoais (`/me`) esperam o portão: uma conta bloqueada desde a última visita não os recebe (CodeRabbit, PR #53).
+  { path: '/perfil', load: ({ ask, api }) => ask(pushConfigQuery(api)) },
 ];
 
 /**

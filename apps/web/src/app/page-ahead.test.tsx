@@ -32,6 +32,7 @@ async function openApp(route: string) {
 
 const ONLY_SUBSCRIPTION = ['/me/subscription {}'];
 const BELL = '/notifications {}';
+const PROFILE = '/me {}';
 
 describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () => {
   // Os pedaços do app carregados antes: o tempo dos testes não depende da velocidade dos imports.
@@ -52,11 +53,14 @@ describe('dados da página em paralelo com a assinatura (sub-projeto 28)', () =>
     if (route !== '/notificacoes') expect(ahead.length).toBeGreaterThan(1);
     // Ler os avisos grava no banco (a primeira vez que cada um foi visto): só o sino pede, quando monta (CodeRabbit, PR #53).
     expect(ahead).not.toContain(BELL);
+    // Os dados pessoais esperam o portão: uma conta bloqueada não os recebe (CodeRabbit, PR #53).
+    expect(ahead).not.toContain(PROFILE);
     // O portão continua fechado: nada do app aparece antes da resposta.
     expect(screen.queryByRole('navigation', { name: 'Principal' })).not.toBeInTheDocument();
     await app.answer(PRO_SUBSCRIPTION);
     expect(await screen.findByRole('navigation', { name: 'Principal' })).toBeInTheDocument();
-    await waitFor(() => expect(app.asked()).toEqual([...ahead, BELL].sort()));
+    const onMount = route === '/perfil' ? [BELL, PROFILE] : [BELL];
+    await waitFor(() => expect(app.asked()).toEqual([...ahead, ...onMount].sort()));
   }, 15_000);
 
   it('sem lembrança desta conta (primeira visita ou outra pessoa no aparelho), só a assinatura é pedida', async () => {
