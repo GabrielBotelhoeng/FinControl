@@ -31,7 +31,7 @@ export function RouteErrorPage({ reload = reloadPage }: { reload?: () => void })
   // Uma navegação nova para o mesmo endereço limpa o erro do roteador e monta a rota outra vez.
   const retry = () => void navigate(`${location.pathname}${location.search}${location.hash}`, { replace: true });
   return (
-    <div className="aurora grid min-h-dvh place-items-center px-4">
+    <div className="aurora grid min-h-dvh overflow-clip place-items-center px-4">
       <main className="flex max-w-md flex-col items-center gap-6 text-center">
         <Logo />
         <h1 className="font-display text-[clamp(1.75rem,5vw,2.25rem)] font-extrabold leading-tight tracking-[-0.02em]">

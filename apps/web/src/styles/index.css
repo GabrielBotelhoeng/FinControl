@@ -146,7 +146,8 @@
       transparent 112.5px
     );
   }
-  /* Aurora: um brilho radial limão, discreto, atrás dos títulos das telas de detalhe (DESIGN.md). */
+  /* Aurora: um brilho radial limão, discreto, atrás dos títulos das telas de detalhe (DESIGN.md). O brilho passa da caixa de
+     propósito. Numa página de tela cheia, junte `overflow-clip`, senão ele cria rolagem (E-012); no app, o AppShell já corta. */
   .aurora {
     position: relative;
     isolation: isolate;

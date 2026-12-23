@@ -114,3 +114,25 @@ test('rota protegida sem sessão leva para a entrada', async ({ page }) => {
   await page.goto('/lancamentos');
   await expect(page).toHaveURL(/\/entrar/);
 });
+
+// E-012: o brilho do fundo (`.aurora`) cresce com a animação. Medido com ela parada no ponto máximo: no começo não há sobra.
+for (const width of [390, 1440]) {
+  test(`o brilho do fundo não cria rolagem nas páginas públicas a ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    for (const path of ['/privacidade', '/termos', '/404.html']) {
+      await page.goto(path);
+      await expect(page.locator('.aurora')).toBeVisible();
+      const extra = await page.evaluate(() => {
+        const glow = document.getAnimations().filter((a) => (a as CSSAnimation).animationName === 'aurora-breathe');
+        for (const animation of glow) {
+          animation.pause();
+          animation.currentTime = 7_999;
+        }
+        const root = document.documentElement;
+        const end = Math.ceil(document.querySelector('.aurora')!.getBoundingClientRect().bottom + window.scrollY);
+        return { glow: glow.length, side: root.scrollWidth - root.clientWidth, below: Math.max(0, root.scrollHeight - Math.max(root.clientHeight, end)) };
+      });
+      expect(extra, path).toEqual({ glow: 1, side: 0, below: 0 });
+    }
+  });
+}
