@@ -17,6 +17,7 @@ function client(over: Partial<PushClient> = {}): PushClient {
     permission: () => 'default',
     current: async () => null,
     subscribe: vi.fn(async () => SUB),
+    endpoint: vi.fn(async () => SUB.endpoint),
     unsubscribe: vi.fn(async () => SUB.endpoint),
     ...over,
   };

@@ -22,7 +22,14 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-export function AuthProvider({ gateway, children }: { gateway: AuthGateway; children: ReactNode }) {
+type Props = {
+  gateway: AuthGateway;
+  /** Apaga no servidor a inscrição de avisos deste aparelho, com o token de quem está saindo. */
+  dropPush?: (endpoint: string, token: string) => Promise<void>;
+  children: ReactNode;
+};
+
+export function AuthProvider({ gateway, dropPush, children }: Props) {
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined);
   // A última sessão conhecida, para a saída em andamento conferir sem esperar um render.
   const latest = useRef<AuthSession | null>(null);
@@ -87,7 +94,13 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
     // 2. Web Push (sub-projeto 5, Parte B): limpa os avisos antes do logout: a pessoa (e as outras abas) só vê "deslogado" num
     // aparelho já limpo. A inscrição é sempre cancelada, mesmo com outra sessão já no lugar: o pior caso é ela ter de ligar os
     // avisos de novo, e nunca receber os da conta anterior (CodeRabbit, PR #53).
-    await forgetThisDevice();
+    // Na saída pedida, também no servidor, com o token ainda válido; num 401 ele já foi recusado.
+    const dropOnServer = async (endpoint: string) => {
+      // Lido agora, porque o do último render pode ter vencido. De outra conta, não serve.
+      const now = await gateway.getSession().catch(() => null);
+      await dropPush?.(endpoint, now?.user.id === leaving.user.id ? now.accessToken : leaving.accessToken);
+    };
+    await forgetThisDevice(undefined, refusedToken === undefined ? dropOnServer : undefined);
     // De novo, no fim de cada etapa: uma resposta atrasada do assistente pode ter gravado a conversa. A de outra conta que
     // tenha entrado fica.
     const forgetAgain = () => forgetConversations(replaced() ? latest.current?.user.id : undefined);
@@ -112,7 +125,7 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
         setSession(null);
       }
     }
-  }, [gateway]);
+  }, [gateway, dropPush]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

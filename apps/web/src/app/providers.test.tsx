@@ -40,7 +40,7 @@ describe('ClearCacheOnUserChange', () => {
 
 describe('AppProviders: outra conta entra no lugar da atual sem uma saída normal (CodeRabbit, PR #53)', () => {
   const BIA: AuthSession = { accessToken: 'tok-b', user: { id: 'u9', email: 'bia@exemplo.com', isAnonymous: false } };
-  const unsubscribe = vi.spyOn(browserPushClient, 'unsubscribe');
+  let unsubscribe = vi.spyOn(browserPushClient, 'unsubscribe');
   let auth: ReturnType<typeof useAuth>;
   let api: ApiClient;
   function Probe() {
@@ -51,7 +51,7 @@ describe('AppProviders: outra conta entra no lugar da atual sem uma saída norma
 
   beforeEach(() => {
     vi.spyOn(browserPushClient, 'support').mockReturnValue('supported');
-    unsubscribe.mockReset().mockResolvedValue(null);
+    unsubscribe = vi.spyOn(browserPushClient, 'unsubscribe').mockReset().mockResolvedValue(null);
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -115,5 +115,63 @@ describe('AppProviders: outra conta entra no lugar da atual sem uma saída norma
     await act(() => auth.signOut());
     act(() => emit(BIA));
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a saída também apaga a inscrição no servidor (privacidade, item 1)', () => {
+    const ENDPOINT = 'https://push/abc';
+    afterEach(() => {
+      vi.useRealTimers();
+      Reflect.deleteProperty(navigator, 'serviceWorker');
+    });
+
+    /** O navegador inscrito, com o push-client de verdade; cancelar no navegador falha. */
+    function subscribed() {
+      unsubscribe.mockRestore();
+      const cancel = vi.fn(async () => Promise.reject(new Error('sem rede')));
+      const getSubscription = async () => ({ endpoint: ENDPOINT, unsubscribe: cancel });
+      Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription } }) } });
+      return cancel;
+    }
+
+    it('com o token ainda válido, antes do logout, mesmo se o navegador não conseguir cancelar', async () => {
+      const cancel = subscribed();
+      const { gateway, fetchFn, answer } = await start();
+      let leaving = Promise.resolve();
+      act(() => void (leaving = auth.signOut()));
+      await waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(1));
+      const [url, init] = fetchFn.mock.calls[0]!;
+      expect([init?.method, url]).toEqual(['POST', 'http://api/push/unsubscribe']);
+      expect(init?.body).toBe(JSON.stringify({ endpoint: ENDPOINT }));
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer tok');
+      expect(gateway.signOut).not.toHaveBeenCalled();
+      await act(async () => {
+        answer(200);
+        await leaving;
+      });
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(gateway.signOut).toHaveBeenCalledTimes(1);
+      expect(auth.status).toBe('signed-out');
+    });
+
+    it('o servidor recusa (401) ou não responde: a pessoa sai mesmo assim', async () => {
+      subscribed();
+      const refused = await start();
+      let leaving = Promise.resolve();
+      act(() => void (leaving = auth.signOut()));
+      await waitFor(() => expect(refused.fetchFn).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        refused.answer(401);
+        await leaving;
+      });
+      expect(auth.status).toBe('signed-out');
+      expect(refused.gateway.signOut).toHaveBeenCalledTimes(1);
+
+      act(() => refused.emit(signedIn()));
+      vi.useFakeTimers();
+      act(() => void (leaving = auth.signOut()));
+      await act(() => vi.advanceTimersByTimeAsync(3_100));
+      expect(refused.fetchFn).toHaveBeenCalledTimes(2);
+      expect(auth.status).toBe('signed-out');
+    });
   });
 });

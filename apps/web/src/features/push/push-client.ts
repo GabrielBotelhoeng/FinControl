@@ -12,6 +12,8 @@ export type PushClient = {
   current(): Promise<BrowserSubscription | null>;
   /** Pede a permissão (precisa do clique da pessoa) e assina com a chave pública da API. */
   subscribe(publicKey: string): Promise<BrowserSubscription>;
+  /** O endereço da assinatura deste navegador, sem esperar o service worker ficar pronto; ou `null`. */
+  endpoint(): Promise<string | null>;
   unsubscribe(): Promise<string | null>;
 };
 
@@ -63,6 +65,10 @@ export const browserPushClient: PushClient = {
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toKey(publicKey) });
     return toJson(sub);
   },
+  async endpoint() {
+    const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+    return sub?.endpoint ?? null;
+  },
   async unsubscribe() {
     // `getRegistration` responde na hora (sem registro, `undefined`); `controller` é nulo depois de um Shift+F5
     // mesmo com assinatura ativa, então não serve para decidir.
@@ -80,15 +86,26 @@ export const PUSH_FORGOTTEN = 'fincontrol:avisos-esquecidos';
 
 /**
  * Ao sair da conta, este navegador deixa de receber os avisos dela: sem isso, quem entrasse depois no mesmo
- * aparelho veria os avisos (nomes e valores) da pessoa anterior. O servidor descobre a assinatura cancelada no
- * próximo envio (404/410) e a apaga. Nunca impede a saída.
+ * aparelho veria os avisos (nomes e valores) da pessoa anterior. Nunca impede a saída.
+ *
+ * `dropOnServer`: apaga a assinatura também no servidor, para o caso de o navegador não conseguir cancelar. O endereço é lido
+ * antes, porque o cancelamento que falha não o devolve. Sem isso (troca de conta, sem o token da anterior), o servidor
+ * descobre a assinatura cancelada no próximo envio (404/410) e a apaga.
  */
-export async function forgetThisDevice(client: PushClient = browserPushClient): Promise<void> {
+export async function forgetThisDevice(client: PushClient = browserPushClient, dropOnServer?: (endpoint: string) => Promise<void>): Promise<void> {
   if (client.support() !== 'supported') return;
+  const endpoint = dropOnServer ? await client.endpoint().catch(() => null) : null;
+  const dropped = endpoint && dropOnServer ? withinLimit(dropOnServer(endpoint)) : undefined;
   try {
     await client.unsubscribe();
     window.dispatchEvent(new Event(PUSH_FORGOTTEN));
   } catch {
     // Sem service worker ou sem rede: sair continua valendo.
   }
+  await dropped;
 }
+
+const DROP_TIMEOUT_MS = 3_000;
+
+/** Servidor fora do ar ou lento não segura a saída. */
+const withinLimit = (work: Promise<void>) => Promise.race([work.catch(() => undefined), new Promise<void>((resolve) => setTimeout(resolve, DROP_TIMEOUT_MS))]);

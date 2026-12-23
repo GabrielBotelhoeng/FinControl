@@ -199,6 +199,7 @@ describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', (
       permission: () => 'granted',
       current: async () => ({ endpoint: 'https://push/abc', keys: { p256dh: 'p', auth: 'a' } }),
       subscribe: vi.fn(),
+      endpoint: vi.fn(),
       unsubscribe: vi.fn(),
     };
     // A sessão nova abre a tela dos avisos, que tenta passar a inscrição para ela.
