@@ -28,6 +28,8 @@ const marcos = (ps, ini) => {
 const sons = {};
 for (const [nome, t] of Object.entries(T)) {
   const [reel, g] = nome.split(/-(?=[^-]+$)/);
+  // Reel com a voz pronta, mas ainda sem planos.
+  if (!P[reel]?.ganchos[g]) { console.log(nome, 'sem planos: pulado'); continue; }
   const G = P[reel].ganchos[g];
   const ps = [...G.planos, ...P[reel].corpo];
   // Com `bpm` (trilha própria), o corte a até 55 ms de uma meia batida cai exatamente nela.

@@ -106,9 +106,15 @@ No T4, o Z-Image precisa de `bfloat16`: em `float16` a imagem sai preta.
 
 | Item | Origem | Licença |
 |---|---|---|
-| Clipes 51602 (monitor), 42133, 41638, 41241 | `https://assets.mixkit.co/videos/<n>/<n>-1080.mp4` | [Mixkit Stock Video Free](https://mixkit.co/license/#videoFree): comercial e anúncios, sem crédito obrigatório |
-| Clipes 24839 e 48510: **TROCAR antes de publicar** | Mixkit | Mixkit Restricted License: só uso pessoal, não serve para anúncio. Conferir sempre a licença na página de cada clipe |
-| Clipes 8703, 8711, 28883 (versões antigas) | Mixkit | Licença ainda não conferida na página do clipe |
+| Clipe 51602 (monitor) | [página do clipe](https://mixkit.co/free-stock-video/a-young-gamer-in-front-of-a-pc-monitor-with-51602/) | "Free" na página do clipe: [Mixkit Stock Video Free](https://mixkit.co/license/#videoFree), vale para comercial e anúncios on-line, sem crédito obrigatório |
+| Clipe 8703 (gancho do A) | [página do clipe](https://mixkit.co/free-stock-video/opening-a-beer-bottle-close-up-view-8703/) | "Free" na página do clipe: [Mixkit Stock Video Free](https://mixkit.co/license/#videoFree), vale para comercial e anúncios on-line, sem crédito obrigatório |
+| Clipe 46885 (balada) | [página do clipe](https://mixkit.co/free-stock-video/a-boy-and-a-girl-dancing-together-at-a-party-46885/) | "Free" na página do clipe: [Mixkit Stock Video Free](https://mixkit.co/license/#videoFree), vale para comercial e anúncios on-line, sem crédito obrigatório |
+| Clipe 26090 (delivery) | [página do clipe](https://mixkit.co/free-stock-video/table-in-a-living-room-with-fast-food-while-a-26090/) | "Free" na página do clipe: [Mixkit Stock Video Free](https://mixkit.co/license/#videoFree), vale para comercial e anúncios on-line, sem crédito obrigatório |
+| Clipe 41638 (gancho do C) | [página do clipe](https://mixkit.co/free-stock-video/programmer-using-his-cell-phone-while-working-at-his-desk-41638/) | "Free" na página do clipe: [Mixkit Stock Video Free](https://mixkit.co/license/#videoFree), vale para comercial e anúncios on-line, sem crédito obrigatório |
+| Clipe 41241 (jantar, para o "agradar") | [página do clipe](https://mixkit.co/free-stock-video/couple-clinking-her-wine-glasses-during-a-romantic-dinner-41241/) | "Free" na página do clipe: [Mixkit Stock Video Free](https://mixkit.co/license/#videoFree), vale para comercial e anúncios on-line, sem crédito obrigatório |
+| Clipes 24839 e 48510 (até a v4): **não usar** | Mixkit | Mixkit Restricted License: só uso pessoal. Trocados na v5 por 8703 e 46885 |
+| Clipe 42133 (até a v4): **não usar** | Mixkit | Licença livre, mas a tela mostra a Amazon, marca de terceiros. Trocado na v5 pelo 26090 |
+| Clipes 8711 e 28883 (só em versões antigas) | Mixkit | "Free" na página do clipe |
 | Trilha do reel A | `trilha.mjs`, sintetizada por código, sem samples | Própria |
 | Trilha "Thunder" (318), ganchos B e C e versão alternativa do A | `https://assets.mixkit.co/music/318/318.mp3` | [Mixkit Stock Music Free](https://mixkit.co/license/#musicFree): redes sociais e anúncios on-line; não vale para TV e rádio |
 | Efeitos 166, 1491, 1490, 2299, 1143, 1492, 2358, 2364, 1489, 2356, 948, 1993, 1003, 2354, 1992, 2868, 2376, 1939 | `https://assets.mixkit.co/active_storage/sfx/<n>/<n>-preview.mp3` | [Mixkit Sound Effects Free](https://mixkit.co/license/#sfxFree): comercial; não redistribuir avulso |

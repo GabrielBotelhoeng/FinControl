@@ -5,6 +5,14 @@ Detalhes e licenças: `reels/README.md`. Atalhos usados abaixo:
 - `S` = C:/Users/botel/AppData/Local/Temp/claude/s/956548005700/scratchpad (temporário: pode sumir)
 - `V` = esta pasta (apps/video). Rodar tudo a partir dela, no Git Bash.
 
+## v5 (22/12, 23h10): LER PRIMEIRO, vale sobre tudo o que está abaixo
+- Item URGENTE resolvido: A, B e C refeitos em `docs/equipe/video/v2/`: `ressaca-a-v5-thunder.mp4`, `ressaca-b-v5.mp4`, `ressaca-c-v5.mp4`, cada um com `-leve.mp4` (1080p, menos de 25 MB) e `-previa.mp4` (720p).
+- Trocas: 24839 -> 8703, 48510 -> 46885 e 42133 -> 26090 (o 42133 é livre, mas mostrava a Amazon). NÃO publicar v4 nem versões anteriores.
+- Licença: na página do clipe, o campo `copyrightNotice` diz "Free" ou "Mixkit Restricted License". Abrir uma página por vez no navegador: pedidos em lote acionam a verificação do Cloudflare.
+- `gerar.mjs` e `cenas.py` agora pulam reels sem planos (`agradar-b` não atrapalha mais).
+- Render: `--workers 2`, dois reels ao mesmo tempo, cerca de 2 min (sobram 2 GB de memória; não rodar três).
+- PRÓXIMO: `agradar-b` quando a cota do Colab voltar, depois `salario-b` (faltam 2 falas no AI Studio). Passos em "Nichos: onde parei".
+
 ## PONTO DE RETOMADA (22/12, 22h40): LER PRIMEIRO, vale sobre tudo o que está abaixo
 - PRONTOS e conferidos, em `docs/equipe/video/v2/` (cada um com `-previa.mp4`): `ressaca-a-v4-thunder.mp4` (28,1 s), `ressaca-b-v4.mp4` (27,1 s) e `ressaca-c-v4.mp4` (28,2 s). Os `-v3` ficaram como estavam.
 - Correções feitas no corpo comum: `fixo` no `conta` (o selo já entra em 25%) e `legendas` no plano herói (a legenda fica no vão acima do cartão verde e acompanha a câmera). O A tinha os mesmos dois problemas.

@@ -23,6 +23,8 @@ def planos():
     P, T = (json.loads((AQUI / f).read_text('utf8')) for f in ('planos.json', 'tempos.json'))
     for nome, t in T.items():
         reel, g = nome.rsplit('-', 1)
+        if g not in P.get(reel, {}).get('ganchos', {}):  # voz pronta, mas ainda sem planos
+            continue
         ps = P[reel]['ganchos'][g]['planos'] + P[reel]['corpo']
         ini = [0.0 if i == 0 else round((t['falas'][p['de']] + p.get('mais', 0) - 0.066) * FPS) / FPS for i, p in enumerate(ps)]
         fim = round((t['fala'] + 0.75) * FPS) / FPS

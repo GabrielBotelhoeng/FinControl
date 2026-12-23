@@ -13,9 +13,9 @@
      {
       "de": "ga1",
       "tipo": "video",
-      "src": 24839,
-      "ss": 2.1,
-      "foco": 0.45,
+      "src": 8703,
+      "ss": 0.5,
+      "foco": 0.69,
       "chip": "SEXTA",
       "sub": "só uma"
      },
@@ -101,16 +101,16 @@
    {
     "de": "balada",
     "tipo": "video",
-    "src": 48510,
-    "ss": 1.6,
-    "foco": 0.62
+    "src": 46885,
+    "ss": 3.2,
+    "foco": 0.4
    },
    {
     "de": "delivery",
     "tipo": "video",
-    "src": 42133,
+    "src": 26090,
     "ss": 1.0,
-    "foco": 0.5
+    "foco": 0.6
    },
    {
     "de": "delivery",
