@@ -4,12 +4,14 @@ import type {
   CardUpgradeDTO,
   PaidPlan,
   PixChargeDTO,
+  PixPaidDTO,
   SubscribeInput,
   SubscriptionDTO,
   UpgradeInput,
   UpgradePixDTO,
 } from '@fincontrol/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useState } from 'react';
 import { useApi } from '../../lib/api-context';
 import { useAuth } from '../auth/auth-context';
 import { SUBSCRIPTION_KEY, subscriptionAnswered } from './api';
@@ -57,12 +59,28 @@ export function useChangeCard() {
   return useBillingMutation((input: CardInput) => api.post<SubscriptionDTO>('/billing/card', input));
 }
 
-/** M4: QR do Pix anual. Se a order já nasceu paga, a API responde `{ status }`, sem QR: a assinatura é buscada de novo. */
+/** Recebe `true` enquanto trocar de plano, de ciclo ou de forma de pagamento perderia um Pix que pode já estar pago. */
+export type PixLock = (locked: boolean) => void;
+
+/** A trava do Pix nesta tela, repassada também a quem a abriu. */
+export function usePixLock(onLock?: PixLock): [boolean, PixLock] {
+  const [locked, setLocked] = useState(false);
+  const lock = useCallback<PixLock>(
+    (value) => {
+      setLocked(value);
+      onLock?.(value);
+    },
+    [onLock],
+  );
+  return [locked, lock];
+}
+
+/** M4: QR do Pix anual. Se a order já está paga, a API responde `{ status }`, sem QR: a assinatura é buscada de novo. */
 export function usePix() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (plan: PaidPlan) => api.post<PixChargeDTO | CardUpgradeDTO>('/billing/pix', { plan }),
+    mutationFn: (plan: PaidPlan) => api.post<PixChargeDTO | PixPaidDTO>('/billing/pix', { plan }),
     onSuccess: async (result) => {
       if ('status' in result) await qc.invalidateQueries({ queryKey: SUBSCRIPTION_KEY });
     },

@@ -1,8 +1,8 @@
 import type { SubscriptionDTO } from '@fincontrol/shared';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../../app/app-shell';
 import { ApiError } from '../../lib/api-client';
 import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
@@ -232,22 +232,118 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     expect(screen.getByText(/Esperando o pagamento/)).toBeInTheDocument();
   });
 
-  it.each([
-    ['approved', /Bem-vindo ao FinControl/],
-    ['pending', /não precisa pagar de novo/],
-  ])('Pix anual já pago ao gerar (%s): sem QR nem erro, busca a assinatura de novo e termina', async (status, message) => {
-    const success = vi.spyOn(toast, 'success');
-    const onPaid = vi.fn();
-    const getSub = vi.fn(() => INCOMPLETE);
-    renderApp(<PixCharge plan="pro" onPaid={onPaid} />, { api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/pix': () => ({ status, attemptId: 'ORD1' }) }) });
-    await waitFor(() => expect(getSub).toHaveBeenCalled());
-    const before = getSub.mock.calls.length;
-    await userEvent.click(await screen.findByRole('button', { name: 'Gerar QR code do Pix' }));
-    await waitFor(() => expect(onPaid).toHaveBeenCalledTimes(1));
-    expect(getSub.mock.calls.length).toBeGreaterThan(before);
-    expect(success).toHaveBeenCalledWith(expect.stringMatching(message));
-    expect(screen.queryByRole('img', { name: 'QR code do Pix' })).not.toBeInTheDocument();
-    success.mockRestore();
+  describe('Pix anual já pago ao gerar: sem QR', () => {
+    const ACTIVE: SubscriptionDTO = { ...INCOMPLETE, status: 'active', plan: 'pro', billing: { ...BILLING, paymentMethod: 'pix', paidPlan: 'pro', paidPixOrderId: 'ORD1' } };
+    const HELD = 'Recebemos o pagamento, mas não foi possível liberar o plano agora. Vamos acertar e avisar você.';
+    const generate = { name: 'Gerar QR code do Pix' };
+    const again = { name: 'Conferir de novo' };
+    let success = vi.spyOn(toast, 'success');
+    beforeEach(() => {
+      success = vi.spyOn(toast, 'success').mockClear();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+    afterEach(() => {
+      success.mockRestore();
+      vi.useRealTimers();
+    });
+
+    /** Escolhe o Pro anual no Pix e pede o QR; a assinatura responde `state.sub`. */
+    async function pay(answer: unknown, ui = <PlansPage fullScreen />) {
+      const state = { sub: INCOMPLETE };
+      const getSub = vi.fn(() => state.sub);
+      const pix = vi.fn(() => (typeof answer === 'function' ? (answer as (s: typeof state) => unknown)(state) : answer));
+      renderApp(ui, { api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/pix': pix }) });
+      await userEvent.click(await screen.findByRole('radio', { name: 'Anual' }));
+      await userEvent.click(screen.getByRole('button', { name: /Escolher Pro/ }));
+      await userEvent.click(screen.getByRole('tab', { name: 'Pix' }));
+      await userEvent.click(screen.getByRole('button', generate));
+      return { state, getSub, pix };
+    }
+
+    const expectLocked = () => {
+      for (const name of ['Cartão', 'Pix']) expect(screen.getByRole('tab', { name })).toBeDisabled();
+      for (const name of ['Mensal', 'Anual']) expect(screen.getByRole('radio', { name })).toBeDisabled();
+      for (const name of [/Escolher Pro/, /Escolher Essencial/]) expect(screen.getByRole('button', { name })).toBeDisabled();
+      expect(screen.queryByRole('button', generate)).not.toBeInTheDocument();
+      expect(screen.queryByRole('img', { name: 'QR code do Pix' })).not.toBeInTheDocument();
+    };
+
+    it('approved: busca a assinatura de novo e termina', async () => {
+      const onPaid = vi.fn();
+      const getSub = vi.fn(() => INCOMPLETE);
+      renderApp(<PixCharge plan="pro" onPaid={onPaid} />, { api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/pix': { status: 'approved', attemptId: 'ORD1' } }) });
+      await waitFor(() => expect(getSub).toHaveBeenCalled());
+      const before = getSub.mock.calls.length;
+      await userEvent.click(await screen.findByRole('button', generate));
+      await waitFor(() => expect(onPaid).toHaveBeenCalledTimes(1));
+      expect(getSub.mock.calls.length).toBeGreaterThan(before);
+      expect(success).toHaveBeenCalledWith(expect.stringMatching(/Bem-vindo ao FinControl/));
+    });
+
+    it('pending: fica o aviso, com tudo travado, e termina sozinho quando esta order é aplicada', async () => {
+      const { state, pix } = await pay({ status: 'pending', attemptId: 'ORD1' });
+      expect(await screen.findByText(/não precisa pagar de novo/)).toBeInTheDocument();
+      expectLocked();
+      // Um Pix antigo não conta.
+      state.sub = { ...INCOMPLETE, billing: { ...BILLING, paidPixOrderId: 'ORD-ANTIGA' } };
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      expect(success).not.toHaveBeenCalled();
+      state.sub = ACTIVE;
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+      expect(success).toHaveBeenCalledWith(expect.stringMatching(/Bem-vindo ao FinControl/));
+      expect(pix).toHaveBeenCalledTimes(1);
+    });
+
+    it('pending por mais de 5 minutos: para de consultar e oferece "Conferir de novo", sem outro QR', async () => {
+      const { state, getSub, pix } = await pay({ status: 'pending', attemptId: 'ORD1' });
+      await screen.findByText(/não precisa pagar de novo/);
+      expect(screen.queryByRole('button', again)).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000 + 100));
+      expect(screen.getByRole('button', again)).toBeInTheDocument();
+      expect(screen.getByText(/plano ainda não foi liberado/)).toBeInTheDocument();
+      expectLocked();
+      const stopped = getSub.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(getSub.mock.calls.length).toBe(stopped);
+      state.sub = ACTIVE;
+      await userEvent.click(screen.getByRole('button', again));
+      await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+      expect(pix).toHaveBeenCalledTimes(1);
+    });
+
+    it('held: o aviso da API, nunca como sucesso, com tudo travado e sem ficar consultando', async () => {
+      const { getSub } = await pay({ status: 'held', attemptId: 'ORD1', detail: HELD });
+      expect(await screen.findByRole('alert')).toHaveTextContent(HELD);
+      expectLocked();
+      const calls = getSub.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(getSub.mock.calls.length).toBe(calls);
+      expect(success).not.toHaveBeenCalled();
+    });
+
+    it('enquanto o QR é gerado, nada troca; com o QR na tela, a pessoa ainda pode ir para o cartão', async () => {
+      let answer = (_: unknown) => {};
+      await pay(() => new Promise((resolve) => (answer = resolve)));
+      await waitFor(() => expect(screen.getByRole('tab', { name: 'Cartão' })).toBeDisabled());
+      expect(screen.getByRole('radio', { name: 'Mensal' })).toBeDisabled();
+      await act(async () => answer({ orderId: 'ORD1', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }));
+      expect(await screen.findByRole('img', { name: 'QR code do Pix' })).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('tab', { name: 'Cartão' })).toBeEnabled());
+      expect(screen.getByRole('radio', { name: 'Mensal' })).toBeEnabled();
+    });
+
+    it.each([
+      ['a API já responde approved', (s: { sub: SubscriptionDTO }) => ((s.sub = ACTIVE), { status: 'approved', attemptId: 'ORD1' })],
+      ['o pagamento do QR chega na consulta', { orderId: 'ORD1', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }],
+    ])('conta nova, e o app abre assim que o plano chega (%s): as boas-vindas aparecem uma vez', async (_name, answer) => {
+      const { state } = await pay(answer, <AppShell />);
+      state.sub = ACTIVE;
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      expect((await screen.findAllByRole('navigation', { name: 'Principal' })).length).toBeGreaterThan(0);
+      expect(success).toHaveBeenCalledTimes(1);
+      expect(success).toHaveBeenCalledWith(expect.stringMatching(/Bem-vindo ao FinControl/));
+    });
   });
 
   it('renovação no Pix: o ano já pago não conta como pagamento deste QR code (CodeRabbit 11)', async () => {
