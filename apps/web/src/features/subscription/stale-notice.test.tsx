@@ -130,6 +130,19 @@ describe('assinatura que não pôde ser atualizada (CodeRabbit, PR #53)', () => 
     expect(screen.getByRole('img', { name: 'QR code do Pix' })).toBeInTheDocument();
   });
 
+  it('troca agendada: dá para manter o plano atual mesmo com a assinatura desatualizada, e as outras trocas continuam travadas', async () => {
+    const { api, state } = billingApi('/billing/change', { ...ACTIVE, billing: { ...BILLING, pendingPlan: 'essential' } });
+    const { queryClient } = renderApp(<PlansPage />, { api });
+    const keep = await screen.findByRole('button', { name: 'Manter meu plano atual' });
+    state.offline = true;
+    await consult(queryClient);
+    await screen.findByRole('button', RETRY);
+    expect(screen.getByRole('button', { name: 'Mudar para o Essencial' })).toBeDisabled();
+    expect(keep).toBeEnabled();
+    await userEvent.click(keep);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/billing/change', { plan: 'pro', cycle: 'monthly' }));
+  });
+
   describe('pagamento já aberto quando a assinatura fica desatualizada', () => {
     const PAY = { name: 'Pagar com o cartão de teste' };
     const PIX = { name: 'Gerar QR code do Pix' };

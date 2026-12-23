@@ -123,7 +123,8 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
             ) : switching && billing?.paidPlan === plan.id && data?.billingCycle === cycle ? (
               billing.pendingPlan || billing.pendingCycle ? (
                 // Há troca agendada: pedir o plano e o ciclo de hoje desfaz o agendamento na API (M7, CodeRabbit 12).
-                <Button className="mt-auto" variant="secondary" disabled={stale} loading={change.isPending} onClick={keepCurrent}>
+                // Vale mesmo com a assinatura desatualizada: não cobra nada, e a API confere.
+                <Button className="mt-auto" variant="secondary" loading={change.isPending} onClick={keepCurrent}>
                   Manter meu plano atual
                 </Button>
               ) : (
