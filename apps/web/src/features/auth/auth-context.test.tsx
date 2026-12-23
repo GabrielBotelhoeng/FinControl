@@ -60,6 +60,22 @@ describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', (
     sessionStorage.clear();
   });
 
+  it('401, e a leitura da sessão chega atrasada, com uma conta que já não é a de agora: nada da atual é limpo', async () => {
+    const { gateway, emit } = await start();
+    const now: AuthSession = { accessToken: 'tok-c', user: { id: 'u5', email: 'caio@exemplo.com', isAnonymous: false } };
+    gateway.getSession.mockImplementationOnce(async () => {
+      emit(now);
+      sessionStorage.setItem('fincontrol:assistente:u5', '[]');
+      return OTHER;
+    });
+    await act(() => auth.signOut('tok'));
+    expect(auth.user?.id).toBe('u5');
+    expect(sessionStorage.getItem('fincontrol:assistente:u5')).toBe('[]');
+    // Só a limpeza da troca da primeira conta para a atual.
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    sessionStorage.clear();
+  });
+
   it('401, e a sessão não pôde ser lida: ninguém sai e os avisos ficam', async () => {
     const { gateway } = await start();
     gateway.getSession.mockRejectedValueOnce(new Error('sem acesso'));

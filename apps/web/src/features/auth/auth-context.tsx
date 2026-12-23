@@ -77,11 +77,9 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
       const now = await gateway.getSession().catch(() => undefined);
       // Sessão ilegível: ninguém sai por engano (como no api-client.ts).
       if (now === undefined) return;
-      if ((now?.accessToken ?? null) !== refusedToken) {
-        // Com o token só renovado, tudo continua, inclusive os avisos. Com outra conta, os da anterior saem do aparelho.
-        if (now) enterAccount(now.user.id);
-        return;
-      }
+      // Com o token só renovado, tudo continua, inclusive os avisos. Com outra conta, quem limpa os da anterior é a chegada da
+      // sessão nova (`update`): esta leitura pode estar atrasada, e trocar por ela limparia o que é da conta atual.
+      if ((now?.accessToken ?? null) !== refusedToken) return;
     }
     // Assistente (A6): a conversa desta conta não fica na aba para a próxima pessoa.
     // Num 401 ela só é apagada depois da última conferência, porque a saída ainda pode ser cancelada.
@@ -114,7 +112,7 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
         setSession(null);
       }
     }
-  }, [gateway, enterAccount]);
+  }, [gateway]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
