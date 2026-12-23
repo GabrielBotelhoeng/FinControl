@@ -45,7 +45,14 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
   const currentUserId = useCallback(() => latest.current?.user.id, []);
   const signOut = useCallback(async (refusedToken?: string | null) => {
     const leaving = latest.current;
-    if (!leaving) return;
+    if (!leaving) {
+      // Outra aba já encerrou a sessão, e a pessoa pediu para sair nesta: a conversa e os avisos saem mesmo assim.
+      if (refusedToken === undefined) {
+        forgetConversations();
+        await forgetThisDevice();
+      }
+      return;
+    }
     const leavingKey = sessionKey(leaving);
     // Outra sessão entrou (em outra aba, por exemplo). Token renovado é a mesma sessão.
     const replaced = () => latest.current !== null && sessionKey(latest.current) !== leavingKey;

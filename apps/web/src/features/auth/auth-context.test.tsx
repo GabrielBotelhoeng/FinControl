@@ -130,6 +130,23 @@ describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', (
     sessionStorage.clear();
   });
 
+  it('outra aba já encerrou a sessão, e a pessoa pede para sair nesta: a conversa e os avisos são limpos mesmo assim (CodeRabbit, PR #53)', async () => {
+    const { gateway, emit } = await start();
+    act(() => emit(null));
+    sessionStorage.setItem('fincontrol:assistente:u1', '[]');
+    await act(() => auth.signOut());
+    expect(sessionStorage.getItem('fincontrol:assistente:u1')).toBeNull();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(gateway.signOut).not.toHaveBeenCalled();
+  });
+
+  it('401 atrasado, já sem sessão: nada é limpo', async () => {
+    const { emit } = await start();
+    act(() => emit(null));
+    await act(() => auth.signOut('tok'));
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
   it('outra sessão entrou durante a saída e não conseguiu gravar a inscrição no servidor: ela é cancelada mesmo assim (CodeRabbit, PR #53)', async () => {
     vi.spyOn(browserPushClient, 'support').mockReturnValue('supported');
     unsubscribe.mockRestore();
