@@ -90,12 +90,15 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
     // aparelho já limpo. A inscrição é sempre cancelada, mesmo com outra sessão já no lugar: o pior caso é ela ter de ligar os
     // avisos de novo, e nunca receber os da conta anterior (CodeRabbit, PR #53).
     await forgetThisDevice();
+    // De novo, no fim de cada etapa: uma resposta atrasada do assistente pode ter gravado a conversa. A de outra conta que
+    // tenha entrado fica.
+    const forgetAgain = () => forgetConversations(replaced() ? latest.current?.user.id : undefined);
     // 3. Confere de novo. Num 401, o token pode ter sido renovado durante a limpeza: a sessão vale, e ninguém sai.
     if (refusedToken !== undefined) {
       const now = await gateway.getSession().catch(() => undefined);
       if (now === undefined || (now?.accessToken ?? null) !== refusedToken) return;
-      forgetConversations();
     }
+    forgetAgain();
     // Daqui em diante só uma sessão diferente interrompe a saída.
     if (replaced()) return;
     try {
@@ -103,6 +106,7 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
     } catch {
       // Token já inválido: o provedor recusa o logout remoto, mas a sessão local precisa sair mesmo assim.
     } finally {
+      forgetAgain();
       // 4. A sessão que entrou com o logout no ar fica.
       if (!replaced()) {
         latest.current = null;

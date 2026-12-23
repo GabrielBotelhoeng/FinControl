@@ -140,6 +140,26 @@ describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', (
     expect(gateway.signOut).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['durante a limpeza dos avisos', null, []],
+    ['com o logout do provedor no ar', null, []],
+    ['durante a limpeza dos avisos, e outra conta entrou', OTHER, ['fincontrol:assistente:u9']],
+  ])('uma resposta atrasada do assistente grava a conversa de novo %s: ela sai do mesmo jeito', async (moment, next, left) => {
+    const { gateway, emit } = await start();
+    const late = async () => {
+      if (next) {
+        emit(next);
+        sessionStorage.setItem('fincontrol:assistente:u9', '[]');
+      }
+      sessionStorage.setItem('fincontrol:assistente:u1', '[]');
+    };
+    if (moment.startsWith('com o logout')) gateway.signOut.mockImplementationOnce(late);
+    else unsubscribe.mockImplementationOnce(async () => late().then(() => null));
+    await act(() => auth.signOut());
+    expect(Object.keys(sessionStorage)).toEqual(left);
+    sessionStorage.clear();
+  });
+
   it('401 atrasado, já sem sessão: nada é limpo', async () => {
     const { emit } = await start();
     act(() => emit(null));
