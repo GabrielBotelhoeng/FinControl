@@ -27,7 +27,10 @@ export function billingRouter(service: BillingService, subscriptions: Pick<Subsc
     res.json(await subscriptions.summary(authOf(res)));
   });
   r.post('/pix', async (req, res) => {
-    res.json(await service.pix(authOf(res), parse(pixSchema, req.body)));
+    const out = await service.pix(authOf(res), parse(pixSchema, req.body));
+    // Sem QR quando a order já está paga: 200 resolvido (aplicado ou retido), ou 202 com o aviso ainda por aplicar.
+    if ('status' in out) res.status(out.status === 'pending' ? 202 : 200).json(out);
+    else res.json(out);
   });
   // Sub-projeto 26: a diferença do upgrade Essencial anual -> Pro anual. Pix: o QR; cartão: 200 aplicado ou 202 pendente.
   r.post('/upgrade', async (req, res) => {

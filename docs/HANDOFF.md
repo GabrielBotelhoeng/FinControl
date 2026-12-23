@@ -76,6 +76,16 @@ A busca feita ao assinar filtra pelo e-mail do pagador. Se a pessoa trocar de e-
 
 `strays.unknown` maior que zero: há assinatura viva cuja referência não é de nenhuma conta deste banco. A rotina não a cancela; conferir no painel.
 
+## Pix anual: a order aberta de cada conta (`pix-open`)
+
+A última order do Pix anual fica em `billing_events`: `id` = `pix-open:<conta>`, tipo `pix_open_<plano>`, `resource_id` = a order. Enquanto ela pode ser paga, ou foi paga e não aplicada, gerar o Pix de novo volta para ela em vez de criar outra.
+
+Se a pessoa pagou e a API respondeu `held` (conta em cortesia, apagada, ou valor que não bate; o log diz qual), nenhum aviso vai aplicar o pagamento:
+
+1. Estornar pelo painel do Mercado Pago. Com a order estornada, a conta volta a gerar Pix sozinha.
+2. Se o acerto for liberar o plano à mão, sem estornar, apagar também a linha `pix-open:<conta>`, só se ela ainda apontar para a order resolvida: `delete from billing_events where id = 'pix-open:<conta>' and resource_id = '<order>';`. Sem apagar, a renovação no Pix continua respondendo `held`. Se o comando apagar zero linhas, a conta já tem outra order aberta: não mexer nela.
+3. Não apagar `pix-held:<order>` nem `pix-applied:<order>`: elas impedem que um aviso atrasado aplique o mesmo pagamento.
+
 ## Sub-projeto 25: pagamento com Mercado Pago (2026-12-02, branch feat/pagamento-mercado-pago)
 
 - **Spec e plano:** `docs/superpowers/specs/2026-12-02-fincontrol-sp25-pagamento-mercado-pago-design.md` (M1–M11) e `docs/superpowers/plans/2026-12-02-fincontrol-sp25-pagamento-mercado-pago.md`. Terceiro dos quatro sub-projetos da assinatura (backup → planos e acesso → **pagamento** → lançamento). São duas chaves diferentes: **`BILLING_ENFORCED` controla o acesso** (bloqueio por plano, teste, expiração e rotina diária) e também liga a **criação de pagamentos** (assinar no cartão e gerar Pix respondem 503 com ela desligada, mesmo com credenciais, CodeRabbit PR #49); **as credenciais do Mercado Pago (`MP_ACCESS_TOKEN`, `MP_WEBHOOK_SECRET`) ligam o pagamento em si** (sem elas, todas as rotas de pagamento respondem 503 e a web mostra "O pagamento está indisponível agora"). Trocar plano, cancelar, trocar o cartão e o aviso do Mercado Pago seguem com a chave desligada, para quem já paga. Em produção, a chave está **desligada**.

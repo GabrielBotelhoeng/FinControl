@@ -1,0 +1,109 @@
+<!doctype html>
+<!-- Plano herói: celular 3D com a tela real da demo em estúdio escuro. Tudo depende só do tempo do quadro (hf-seek), sem relógio. -->
+<html lang="pt-BR"><head><meta charset="utf-8"/><title>FinControl: plano herói</title>
+<style>
+@font-face { font-family: 'Outfit Site'; src: url('assets/fonts/outfit-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; }
+body { margin: 0; background: #030405; overflow: hidden; }
+#palco { position: relative; width: 1080px; height: 1920px; overflow: hidden; }
+canvas { display: block; width: 1080px; height: 1920px; }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script></head>
+<body><div id="palco" data-composition-id="main" data-no-timeline data-start="0" data-duration="3.7" data-width="1080" data-height="1920"><canvas id="c" width="1080" height="1920"></canvas></div>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const DUR = 3.7, W = 1080, H = 1920, LIMA = 0xc8f24b;
+let semente = 11;
+const rnd = () => { semente = (semente * 16807) % 2147483647; return semente / 2147483647; };
+const suave = (x) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
+const img = (src) => new Promise((ok, erro) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => erro(new Error(src)); i.src = src; });
+
+const pronto = (async () => {
+  await document.fonts.load("800 200px 'Outfit Site'");
+  const [painel, nav, logo] = await Promise.all(['assets/capturas/painel.webp', 'assets/capturas/nav-painel.webp', 'assets/logo.svg'].map(img));
+  const r = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true, preserveDrawingBuffer: true });
+  r.setPixelRatio(1); r.setSize(W, H, false);
+  r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+  const cena = new THREE.Scene(); cena.background = new THREE.Color(0x030405);
+
+  // Estúdio: só tiras de luz num ambiente preto; são elas que desenham o recorte no metal e no vidro.
+  const est = new THREE.Scene();
+  const tira = (cor, f, x, y, z, w, h) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(cor).multiplyScalar(f), side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); est.add(m); };
+  tira(LIMA, 26, -9, 1, -5, 2.2, 14); tira(LIMA, 18, 9, 2, -6, 1.6, 14); tira(0xffffff, 7, 5, 9, 4, 5, 1.2); tira(0x6a4cff, 5, -7, -6, 5, 3, 2);
+  cena.environment = new THREE.PMREMGenerator(r).fromScene(est, 0.02).texture;
+  const luz = (cor, f, x, y, z) => { const l = new THREE.PointLight(cor, f); l.position.set(x, y, z); cena.add(l); };
+  luz(LIMA, 260, -6, 3, -3.5); luz(LIMA, 200, 6, -1, -3.5); luz(0xffffff, 26, 2, 7, 6);
+
+  // Logo grande ao fundo, tom sobre tom.
+  const cv = document.createElement('canvas'); cv.width = 2048; cv.height = 620;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#fff'; g.font = "800 400px 'Outfit Site'"; g.textAlign = 'center'; g.textBaseline = 'middle'; g.letterSpacing = '-14px'; g.fillText('FinControl', 1024, 310);
+  const tLogo = new THREE.CanvasTexture(cv);
+  const fundo = new THREE.Mesh(new THREE.PlaneGeometry(8.3, 2.51), new THREE.MeshBasicMaterial({ color: 0x4c6414, alphaMap: tLogo, transparent: true, depthWrite: false }));
+  cena.add(fundo);
+  const cl = document.createElement('canvas'); cl.width = cl.height = 512; const gl = cl.getContext('2d');
+  const halo = gl.createRadialGradient(256, 256, 10, 256, 256, 256); halo.addColorStop(0, 'rgba(120,160,30,.55)'); halo.addColorStop(1, 'rgba(0,0,0,0)'); gl.fillStyle = halo; gl.fillRect(0, 0, 512, 512);
+  const brilho = new THREE.Mesh(new THREE.PlaneGeometry(22, 26), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cl), transparent: true, depthWrite: false })); brilho.position.set(0, 0, -9); cena.add(brilho);
+
+  // Celular: corpo com chanfro, tela (captura real) e vidro com varredura de luz.
+  const ret = (w, h, k) => { const s = new THREE.Shape(), x = -w / 2, y = -h / 2; s.moveTo(x + k, y); s.lineTo(x + w - k, y); s.absarc(x + w - k, y + k, k, -Math.PI / 2, 0); s.lineTo(x + w, y + h - k); s.absarc(x + w - k, y + h - k, k, 0, Math.PI / 2); s.lineTo(x + k, y + h); s.absarc(x + k, y + h - k, k, Math.PI / 2, Math.PI); s.lineTo(x, y + k); s.absarc(x + k, y + k, k, Math.PI, 1.5 * Math.PI); return s; };
+  const fone = new THREE.Group(); cena.add(fone);
+  const corpo = new THREE.ExtrudeGeometry(ret(3.98, 8.38, 0.6), { depth: 0.26, bevelEnabled: true, bevelSize: 0.09, bevelThickness: 0.09, bevelSegments: 8, curveSegments: 40 }); corpo.translate(0, 0, -0.35);
+  fone.add(new THREE.Mesh(corpo, new THREE.MeshPhysicalMaterial({ color: 0x15181a, metalness: 1, roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 1.5 })));
+  const TW = 3.86, TH = TW * 844 / 390;
+  const ct = document.createElement('canvas'); ct.width = 1170; ct.height = 2532; const gt = ct.getContext('2d');
+  gt.fillStyle = '#f5f6f0'; gt.fillRect(0, 0, 1170, 2532);
+  gt.drawImage(painel, 0, 0, 1170, painel.height * 1170 / painel.width); gt.drawImage(nav, 0, 2232, 1170, 300);
+  const tTela = new THREE.CanvasTexture(ct); tTela.colorSpace = THREE.SRGBColorSpace; tTela.anisotropy = 16;
+  const uv = (geo) => { const p = geo.attributes.position, u = geo.attributes.uv; for (let i = 0; i < p.count; i++) u.setXY(i, p.getX(i) / TW + 0.5, p.getY(i) / TH + 0.5); return geo; };
+  const tela = new THREE.Mesh(uv(new THREE.ShapeGeometry(ret(TW, TH, 0.52), 40)), new THREE.MeshBasicMaterial({ map: tTela, color: 0xb4b8ac })); tela.position.z = 0.012; fone.add(tela);
+  const vidro = new THREE.Mesh(uv(new THREE.ShapeGeometry(ret(TW, TH, 0.52), 40)), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { p: { value: 0 } },
+    vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: 'varying vec2 v; uniform float p; void main(){ float d=v.x*.55+v.y-p; float f=exp(-d*d*260.)*.75+exp(-pow(d+.13,2.)*2200.)*.4+exp(-d*d*18.)*.12; gl_FragColor=vec4(vec3(.92,1.,.72)*f,1.); }' })); vidro.position.z = 0.03; fone.add(vidro);
+
+  // Moedas em câmera lenta e poeira no ar.
+  const mo = new THREE.CylinderGeometry(0.36, 0.36, 0.07, 48); const ouro = new THREE.MeshPhysicalMaterial({ color: 0xffc23c, metalness: 1, roughness: 0.22, envMapIntensity: 1.7, clearcoat: 0.6 });
+  const aro = new THREE.TorusGeometry(0.3, 0.025, 10, 48); aro.rotateX(Math.PI / 2);
+  const moedas = Array.from({ length: 24 }, (_, i) => { const m = new THREE.Group(); m.add(new THREE.Mesh(mo, ouro)); [0.036, -0.036].forEach((y) => { const a = new THREE.Mesh(aro, ouro); a.position.y = y; m.add(a); }); cena.add(m);
+    const frente = i % 4 === 0; const lado = i % 2 ? 1 : -1;
+    return { m, x: lado * (frente ? 1.6 + rnd() * 1.2 : 2.7 + rnd() * 2.2), y: -7 + rnd() * 15, z: frente ? 3 + rnd() * 2 : -4 + rnd() * 4.5, v: 0.75 + rnd() * 0.6, a: rnd() * 6.3, b: rnd() * 6.3, w: 0.8 + rnd() * 1.3 }; });
+  const N = 420, base = new Float32Array(N * 3), pos = new Float32Array(N * 3); for (let i = 0; i < N; i++) { base[i * 3] = rnd() * 14 - 7; base[i * 3 + 1] = rnd() * 18 - 9; base[i * 3 + 2] = rnd() * 13 - 6; }
+  const gp = new THREE.BufferGeometry(); gp.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const cp = document.createElement('canvas'); cp.width = cp.height = 64; const gg = cp.getContext('2d'); const gr = gg.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(1, 'rgba(255,255,255,0)'); gg.fillStyle = gr; gg.fillRect(0, 0, 64, 64);
+  cena.add(new THREE.Points(gp, new THREE.PointsMaterial({ color: 0xdcf58c, size: 0.065, map: new THREE.CanvasTexture(cp), transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending })));
+
+  const cam = new THREE.PerspectiveCamera(30, W / H, 0.1, 80);
+  const comp = new EffectComposer(r, new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 }));
+  comp.addPass(new RenderPass(cena, cam));
+  const bokeh = new BokehPass(cena, cam, { focus: 10, aperture: 0.0011, maxblur: 0.009 }); comp.addPass(bokeh);
+  comp.addPass(new UnrealBloomPass(new THREE.Vector2(W / 2, H / 2), 0.32, 0.6, 0.82));
+  comp.addPass(new OutputPass());
+
+  return (t) => {
+    const k = suave(t / DUR), l = t / DUR;
+    // Começa macro na borda e no saldo, gira devagar e recua até o celular inteiro.
+    const ang = THREE.MathUtils.lerp(-0.92, 0.42, k * 0.75 + l * 0.25), dist = THREE.MathUtils.lerp(8.2, 21.5, suave(l * 1.12));
+    const alvo = new THREE.Vector3(0, THREE.MathUtils.lerp(1.15, 0.35, k), 0);
+    cam.position.set(Math.sin(ang) * dist, alvo.y + THREE.MathUtils.lerp(-0.9, 1.1, k), Math.cos(ang) * dist); cam.lookAt(alvo);
+    // O logo acompanha a órbita com um pouco de atraso: termina inteiro, atrás do topo do celular.
+    const af = ang * 0.93; fundo.position.set(-Math.sin(af) * 7, 5.35, -Math.cos(af) * 7); fundo.lookAt(cam.position.x, 5.35, cam.position.z);
+    fone.rotation.set(0.03 * Math.sin(t), 0, 0.05 - 0.05 * k); fone.position.y = 0.08 * Math.sin(t * 1.3);
+    vidro.material.uniforms.p.value = -0.25 + 2.1 * suave((t - 0.5) / 2.3);
+    for (const c of moedas) { c.m.position.set(c.x, ((c.y - c.v * t + 9) % 18 + 18) % 18 - 9, c.z); c.m.rotation.set(c.a + c.w * t, c.b, c.a * 0.5 + c.w * 0.6 * t); }
+    for (let i = 0; i < N; i++) { pos[i * 3] = base[i * 3] + 0.12 * Math.sin(t * 0.7 + i); pos[i * 3 + 1] = base[i * 3 + 1] - 0.16 * t; pos[i * 3 + 2] = base[i * 3 + 2]; } gp.attributes.position.needsUpdate = true;
+    bokeh.uniforms.focus.value = cam.position.distanceTo(alvo);
+    comp.render();
+  };
+})();
+pronto.catch((e) => console.error('herói:', e.message));
+let fila = pronto;
+const quadro = (t) => { fila = fila.then(async () => { (await pronto)(Math.min(t, DUR)); }); return fila; };
+window.addEventListener('hf-seek', (e) => { e.detail.waitUntil(quadro(e.detail.time)); });
+window.quadroHeroi = quadro;
+quadro(0);
+</script></body></html>

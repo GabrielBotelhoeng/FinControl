@@ -3,14 +3,23 @@ import { useState } from 'react';
 import { Segmented } from '../../components/ui/segmented';
 import { ensureMercadoPago } from '../../lib/mercadopago';
 import { STALE_PAYMENT, useSubscription } from './api';
-import { useSubscribe } from './billing-api';
+import { usePixLock, useSubscribe, type PixLock } from './billing-api';
 import { CardForm } from './card-form';
 import { PixCharge } from './pix-charge';
 
 type Method = 'card' | 'pix';
 
+type CheckoutProps = {
+  plan: PaidPlan;
+  cycle: BillingCycle;
+  onDone: () => void;
+  onLock?: PixLock;
+};
+
 /** Pagamento do plano escolhido: cartão (mensal ou anual, M3) ou Pix (só anual, M4). */
-export function Checkout({ plan, cycle, onDone }: { plan: PaidPlan; cycle: BillingCycle; onDone: () => void }) {
+export function Checkout({ plan, cycle, onDone, onLock }: CheckoutProps) {
+  // Com um Pix que pode já estar pago, ir para o cartão abriria um segundo pagamento.
+  const [locked, lock] = usePixLock(onLock);
   const sub = useSubscription();
   const subscribe = useSubscribe();
   const [method, setMethod] = useState<Method>('card');
@@ -18,7 +27,7 @@ export function Checkout({ plan, cycle, onDone }: { plan: PaidPlan; cycle: Billi
   const showPix = cycle === 'yearly';
   const current: Method = showPix ? method : 'card';
 
-  if (!available) {
+  if (!available && !locked) {
     return (
       <p role="status" className="rounded-[var(--radius-control)] bg-banana-soft px-4 py-3 text-sm font-semibold">
         O pagamento está indisponível agora. Tente de novo em alguns minutos.
@@ -36,8 +45,9 @@ export function Checkout({ plan, cycle, onDone }: { plan: PaidPlan; cycle: Billi
               role="tab"
               type="button"
               aria-selected={current === m}
+              disabled={locked}
               onClick={() => setMethod(m)}
-              className="rounded-full px-4 py-2 text-sm font-semibold aria-selected:bg-brand aria-selected:text-brand-fg"
+              className="rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-60 aria-selected:bg-brand aria-selected:text-brand-fg"
             >
               {m === 'card' ? 'Cartão' : 'Pix'}
             </button>
@@ -55,18 +65,19 @@ export function Checkout({ plan, cycle, onDone }: { plan: PaidPlan; cycle: Billi
           }}
         />
       ) : (
-        <PixCharge plan={plan} onPaid={onDone} />
+        <PixCharge plan={plan} onPaid={onDone} onLock={lock} />
       )}
     </div>
   );
 }
 
-export function CycleSwitch({ value, onChange }: { value: BillingCycle; onChange: (c: BillingCycle) => void }) {
+export function CycleSwitch({ value, onChange, disabled }: { value: BillingCycle; onChange: (c: BillingCycle) => void; disabled?: boolean }) {
   return (
     <Segmented
       label="Cobrança"
       value={value}
       onChange={onChange}
+      disabled={disabled}
       options={[
         { value: 'monthly', label: 'Mensal' },
         { value: 'yearly', label: 'Anual' },

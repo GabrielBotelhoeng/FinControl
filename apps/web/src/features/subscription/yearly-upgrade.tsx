@@ -6,7 +6,7 @@ import { ApiError } from '../../lib/api-client';
 import { formatBRL, formatDate } from '../../lib/format';
 import { ensureMercadoPago } from '../../lib/mercadopago';
 import { STALE_PAYMENT, useSubscription } from './api';
-import { useUpgradeCard } from './billing-api';
+import { usePixLock, useUpgradeCard, type PixLock } from './billing-api';
 import { CardForm } from './card-form';
 import { UpgradePixCharge } from './pix-charge';
 
@@ -40,7 +40,8 @@ function upgradePollMs(data: SubscriptionDTO | undefined, watched: string | null
 const HELD_FALLBACK ='Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
 const REJECTED_FALLBACK = 'Cartão recusado. Confira os dados ou use outro cartão.';
 
-export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDone: () => void }) {
+export function YearlyUpgrade({ quote, onDone, onLock }: { quote: YearlyUpgradeDTO; onDone: () => void; onLock?: PixLock }) {
+  const [locked, lock] = usePixLock(onLock);
   const [method, setMethod] = useState<Method>('card');
   // A tentativa do cartão em análise (202): só o status dessa tentativa (attemptId) encerra a espera.
   const [attempt, setAttempt] = useState<string | null>(null);
@@ -120,7 +121,7 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
         <p role="alert" className="rounded-[var(--radius-control)] bg-banana-soft px-4 py-3 text-sm font-semibold">
           {held}
         </p>
-      ) : !available ? (
+      ) : !available && !locked ? (
         <p role="status" className="rounded-[var(--radius-control)] bg-banana-soft px-4 py-3 text-sm font-semibold">
           O pagamento está indisponível agora. Tente de novo em alguns minutos.
         </p>
@@ -151,8 +152,9 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
                 role="tab"
                 type="button"
                 aria-selected={method === m}
+                disabled={locked}
                 onClick={() => setMethod(m)}
-                className="rounded-full px-4 py-2 text-sm font-semibold aria-selected:bg-brand aria-selected:text-brand-fg"
+                className="rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-60 aria-selected:bg-brand aria-selected:text-brand-fg"
               >
                 {m === 'card' ? 'Cartão' : 'Pix'}
               </button>
@@ -200,7 +202,7 @@ export function YearlyUpgrade({ quote, onDone }: { quote: YearlyUpgradeDTO; onDo
               }}
             />
           ) : (
-            <UpgradePixCharge amountCents={quote.amountCents} onPaid={onDone} />
+            <UpgradePixCharge amountCents={quote.amountCents} onPaid={onDone} onLock={lock} />
           )}
         </>
       )}

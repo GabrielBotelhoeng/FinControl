@@ -38,6 +38,9 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
   // precisa continuar montado até o aviso de sucesso e o redirecionamento (CodeRabbit PR #50).
   const [upgrading, setUpgrading] = useState<YearlyUpgradeDTO | null>(null);
 
+  // Pix sendo gerado, ou pago e ainda sem o plano: nada aqui pode trocar o pagamento nem começar outro.
+  const [locked, setLocked] = useState(false);
+
   function keepCurrent() {
     if (!billing?.paidPlan || !data?.billingCycle) return;
     change.mutate(
@@ -90,7 +93,7 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
         </p>
       )}
       <StaleSubscriptionNotice />
-      <CycleSwitch value={cycle} onChange={setPicked} />
+      <CycleSwitch value={cycle} onChange={setPicked} disabled={locked} />
       <ul className="grid gap-4 md:grid-cols-2">
         {APP_PLANS.map((plan) => (
           <li
@@ -118,13 +121,13 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
               // Sub-projeto 26 (U8): do Essencial anual para o Pro anual, paga-se só a diferença dos dias que faltam.
               <div className="mt-auto grid gap-2">
                 <p className="text-sm text-muted">{upgradeExplanation(upgrade)}</p>
-                <Button disabled={stale} onClick={() => setUpgrading(upgrade)}>{upgradeButtonLabel(upgrade)}</Button>
+                <Button disabled={stale || locked} onClick={() => setUpgrading(upgrade)}>{upgradeButtonLabel(upgrade)}</Button>
               </div>
             ) : switching && billing?.paidPlan === plan.id && data?.billingCycle === cycle ? (
               billing.pendingPlan || billing.pendingCycle ? (
                 // Há troca agendada: pedir o plano e o ciclo de hoje desfaz o agendamento na API (M7, CodeRabbit 12).
                 // Vale mesmo com a assinatura desatualizada: não cobra nada, e a API confere.
-                <Button className="mt-auto" variant="secondary" loading={change.isPending} onClick={keepCurrent}>
+                <Button className="mt-auto" variant="secondary" disabled={locked} loading={change.isPending} onClick={keepCurrent}>
                   Manter meu plano atual
                 </Button>
               ) : (
@@ -134,7 +137,7 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
                 </Button>
               )
             ) : (
-              <Button className="mt-auto" disabled={stale} loading={change.isPending && change.variables?.plan === plan.id} onClick={() => pick(plan.id)}>
+              <Button className="mt-auto" disabled={stale || locked} loading={change.isPending && change.variables?.plan === plan.id} onClick={() => pick(plan.id)}>
                 {switching ? `Mudar para o ${plan.name}` : `Escolher ${plan.name}`}
               </Button>
             )}
@@ -144,7 +147,7 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
       {upgrading && (
         <section aria-label="Pagamento da diferença" className="grid gap-4 rounded-[var(--radius-card)] border border-border bg-surface p-6 shadow-panel">
           <h2 className="font-display text-lg font-bold">Pagamento da diferença para o Pro</h2>
-          <YearlyUpgrade quote={upgrading} onDone={() => navigate('/perfil')} />
+          <YearlyUpgrade quote={upgrading} onDone={() => navigate('/perfil')} onLock={setLocked} />
         </section>
       )}
       {chosen && !switching && (
@@ -154,6 +157,7 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
             key={`${chosen}-${cycle}`}
             plan={chosen}
             cycle={cycle}
+            onLock={setLocked}
             onDone={() => {
               // Pago: o formulário fecha mesmo se esta tela continuar (a assinatura nova ainda não chegou).
               setChosen(null);

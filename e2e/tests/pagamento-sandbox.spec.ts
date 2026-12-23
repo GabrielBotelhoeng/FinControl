@@ -60,8 +60,28 @@ async function avisar(orderId: string) {
   return { status: r.status, corpo: (await r.json()) as { result?: string } };
 }
 
+/**
+ * Cancela pela API, sem depender da tela que pode ter falhado. 409 é "sua conta não tem assinatura no cartão".
+ * Devolve o que aconteceu, em vez de lançar, para não esconder a falha original.
+ */
+async function cancelarNaApi(page: Page): Promise<string> {
+  try {
+    const status = await page.evaluate(async (api) => {
+      const chave = Object.keys(localStorage).find((k) => /^sb-.+-auth-token$/.test(k))!;
+      const { access_token } = JSON.parse(localStorage.getItem(chave)!) as { access_token: string };
+      const r = await fetch(`${api}/billing/cancel`, { method: 'POST', headers: { Authorization: `Bearer ${access_token}` }, signal: AbortSignal.timeout(20_000) });
+      return r.status;
+    }, API);
+    if (status < 300) return 'assinatura de teste cancelada';
+    if (status === 409) return 'nada a cancelar, a API não registrou assinatura';
+    return `NÃO cancelou, a API respondeu ${status}: conferir no sandbox`;
+  } catch (erro) {
+    return `NÃO cancelou (${erro instanceof Error ? erro.message : String(erro)}): conferir no sandbox`;
+  }
+}
+
 test('três pessoas assinam ao mesmo tempo no sandbox e cada uma fica no plano certo', async ({ browser }, info) => {
-  test.skip(!MP_ACCESS_TOKEN || !MP_WEBHOOK_SECRET || !VITE_MP_PUBLIC_KEY || !E2E_MP_CARD || !E2E_MP_DOC, 'Sem as credenciais de teste do Mercado Pago');
+  test.skip(!MP_ACCESS_TOKEN || !MP_WEBHOOK_SECRET || !MP_TEST_PAYER_EMAIL || !VITE_MP_PUBLIC_KEY || !E2E_MP_CARD || !E2E_MP_DOC, 'Sem as credenciais de teste do Mercado Pago');
   test.setTimeout(300_000);
   const antesDePagar = largada(PESSOAS.length);
   const estados: Record<string, unknown> = {};
@@ -70,6 +90,8 @@ test('três pessoas assinam ao mesmo tempo no sandbox e cada uma fica no plano c
     const contexto = await browser.newContext({ viewport: { width: p.largura, height: p.altura } });
     const page = await contexto.newPage();
     const vigia = vigiar(page);
+    // Do clique em Pagar até o cancelamento confirmado: a assinatura pode existir mesmo se a resposta não chegou.
+    let podeTerAssinatura = false;
     try {
       await signUp(page, { name: p.nome, email: p.email, keepIncomplete: true });
       await page.getByRole('radio', { name: p.ciclo }).click();
@@ -78,11 +100,11 @@ test('três pessoas assinam ao mesmo tempo no sandbox e cada uma fica no plano c
       else await page.getByRole('tab', { name: 'Pix' }).click();
       await info.attach(`${p.nome}-antes`, { body: await page.screenshot({ mask: [page.locator('iframe'), page.locator('input')] }), contentType: 'image/png' });
 
-      // Se alguém travar antes daqui, os outros não esperam para sempre: o limite do teste acusa.
-      await antesDePagar();
+      await antesDePagar.chegar();
       const inicio = Date.now();
       let aviso: unknown = null;
       if (p.meio === 'cartao') {
+        podeTerAssinatura = true;
         const [resposta] = await Promise.all([
           page.waitForResponse((r) => r.url().endsWith('/billing/subscribe') && r.request().method() === 'POST', { timeout: 60_000 }),
           page.getByRole('button', { name: /Pagar/ }).click(),
@@ -131,15 +153,18 @@ test('três pessoas assinam ao mesmo tempo no sandbox e cada uma fica no plano c
         await page.getByRole('button', { name: 'Cancelar assinatura' }).click();
         await page.getByRole('dialog', { name: 'Cancelar a assinatura?' }).getByRole('button', { name: 'Sim, cancelar' }).click();
         await expect(page.getByText(/Assinatura cancelada\. Seu acesso vai até/)).toBeVisible({ timeout: 30_000 });
+        podeTerAssinatura = false;
       }
       // O SDK do Mercado Pago escreve no console por conta própria: vai para o relatório, sem reprovar.
       const nossos = vigia.console.filter((m) => !/mercadopago|mercadolibre|mlstatic|Content Security Policy/i.test(m));
       console.log(`${p.nome}: console do SDK do Mercado Pago: ${JSON.stringify(vigia.console.filter((m) => !nossos.includes(m)))}`);
       expect({ ...vigia, console: nossos }, `erros de ${p.nome}`).toEqual({ console: [], excecoes: [], http4xx: [], http5xx: [], rede: [] });
     } catch (erro) {
+      antesDePagar.abortar(p.nome);
       await page.screenshot({ path: info.outputPath(`falha-${p.nome}.png`), mask: [page.locator('iframe'), page.locator('input')] });
       throw new Error(`${p.nome}: ${erro instanceof Error ? erro.message : String(erro)}\nVigia: ${JSON.stringify(vigia, null, 1)}`, { cause: erro });
     } finally {
+      if (podeTerAssinatura) console.log(`limpeza de ${p.nome}: ${await cancelarNaApi(page)}`);
       await contexto.close();
     }
   };

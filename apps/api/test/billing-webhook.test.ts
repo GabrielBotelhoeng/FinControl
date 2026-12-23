@@ -373,10 +373,12 @@ describe('Pix anual pelo aviso da order (critério 2, Review Focus 2)', () => {
   it('duas orders pagas somam dois anos', async () => {
     const { app, mp, notify } = setup();
     const { user, orderId } = await pixUser(app, 'doispix@fincontrol.dev');
-    const second = (await request(app).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'pro' }).expect(200)).body.orderId as string;
-    for (const id of [orderId, second]) mp.orders.get(id)!.status = 'processed';
+    mp.orders.get(orderId)!.status = 'processed';
     await notify('order', orderId, 'ev12').expect(200);
-    // A segunda vem depois que a conta já está active: soma a partir do fim do período.
+    // A segunda só nasce com a primeira já aplicada (uma order aberta por conta): soma a partir do fim do período.
+    const second = (await request(app).post('/api/v1/billing/pix').set(user.auth).send({ plan: 'pro' }).expect(200)).body.orderId as string;
+    expect(second).not.toBe(orderId);
+    mp.orders.get(second)!.status = 'processed';
     await notify('order', second, 'ev13').expect(200);
     expect(await row(user.id)).toMatchObject({ currentPeriodEnd: new Date('2028-11-11T15:00:00Z') });
   });
