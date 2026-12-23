@@ -16,6 +16,10 @@ const CARD_REJECTION = /\b(cc_rejected_\w+|CC_VAL_433)\b/i;
  */
 const CARD_REJECTED_CODE = 'rejected';
 
+type ErrorReason = { code: string | null; detail: string | null };
+const isCardReason = ({ code, detail }: ErrorReason): boolean =>
+  code === CARD_REJECTED_CODE || CARD_REJECTION.test(code ?? '') || CARD_REJECTION.test(detail ?? '');
+
 /** Erro do Mercado Pago: o status, o código e um detalhe curto sem e-mails; nunca o corpo inteiro (ele pode ecoar dados do pagador). */
 export class MercadoPagoError extends Error {
   constructor(
@@ -34,7 +38,7 @@ export class MercadoPagoError extends Error {
 
   /** Só a recusa do cartão: a pessoa resolve trocando o cartão ou conferindo os dados dele. */
   get cardRejected(): boolean {
-    return this.refused && (this.code === CARD_REJECTED_CODE || CARD_REJECTION.test(this.code ?? '') || CARD_REJECTION.test(this.detail ?? ''));
+    return this.refused && isCardReason(this);
   }
 }
 
@@ -135,9 +139,10 @@ function safeDetail(v: unknown): string | null {
 
 /**
  * A de Orders responde `errors[]` com `code` e `details`; a de assinaturas (preapproval) responde
- * `{ message, error, status, cause }`, com `cause` em lista ou objeto e às vezes vazio. Tudo passa pelas máscaras.
+ * `{ message, error, status, cause }`, com `cause` em lista ou objeto e às vezes vazio. O `cause` é o mais específico,
+ * mas o topo vale quando só ele traz a recusa do cartão (CodeRabbit PR #55). Tudo passa pelas máscaras.
  */
-function errorOf(data: Raw): { code: string | null; detail: string | null } {
+function errorOf(data: Raw): ErrorReason {
   const first = (key: string): Raw | undefined => {
     const v = data[key];
     if (Array.isArray(v)) return v.find((item): item is Raw => typeof item === 'object' && item !== null);
@@ -146,10 +151,9 @@ function errorOf(data: Raw): { code: string | null; detail: string | null } {
   const order = first('errors');
   if (order) return { code: safeDetail(order.code), detail: safeDetail(order.details) ?? safeDetail(order.message) };
   const cause = first('cause');
-  return {
-    code: safeDetail(cause?.code) ?? safeDetail(data.code) ?? safeDetail(data.error),
-    detail: safeDetail(cause?.description) ?? safeDetail(data.message),
-  };
+  const top: ErrorReason = { code: safeDetail(data.code) ?? safeDetail(data.error), detail: safeDetail(data.message) };
+  const specific: ErrorReason = { code: safeDetail(cause?.code) ?? top.code, detail: safeDetail(cause?.description) ?? top.detail };
+  return !isCardReason(specific) && isCardReason(top) ? top : specific;
 }
 
 /**
