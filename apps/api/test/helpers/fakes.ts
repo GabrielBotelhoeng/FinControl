@@ -143,6 +143,10 @@ export function fakeMercadoPago() {
     refuseCard() {
       failNext = new MercadoPagoError(400, 'cc_rejected_other_reason');
     },
+    /** A próxima chamada falha com este erro (uma vez). */
+    failWith(error: MercadoPagoError) {
+      failNext = error;
+    },
     goDown() {
       failNext = new MercadoPagoError(503, null);
     },

@@ -4,7 +4,7 @@ import type { Logger } from '../../infra/logger';
 import type { Notifier } from '../../infra/notifier';
 import type { AuthClaims } from '../../infra/token-verifier';
 import type { ProfileService } from '../profile/profile.service';
-import { REFUSED, UPGRADE_HELD_MESSAGE } from '../billing/billing.service';
+import { REFUSED, UPGRADE_FAILED, UPGRADE_HELD_MESSAGE } from '../billing/billing.service';
 import type { SubscriptionsRepository } from './subscriptions.repository';
 
 export type SubscriptionsServiceDeps = {
@@ -67,6 +67,8 @@ export function createSubscriptionsService(deps: SubscriptionsServiceDeps) {
     if (!attempt || attempt.status === 'applied') return null;
     const { method, attemptId } = attempt;
     if (attempt.status === 'rejected') return { method, status: 'rejected', detail: REFUSED, attemptId, resumable: false };
+    // Para a web é o mesmo caso (encerra a espera e volta o formulário); só o motivo muda.
+    if (attempt.status === 'failed') return { method, status: 'rejected', detail: UPGRADE_FAILED, attemptId, resumable: false };
     if (attempt.status === 'held') return { method, status: 'held', detail: UPGRADE_HELD_MESSAGE, attemptId, resumable: false };
     if (attempt.method === 'pix' && now.getTime() - attempt.createdAt.getTime() >= PIX_UPGRADE_MINUTES * 60_000) return null;
     return { method, status: 'pending', detail: null, attemptId, resumable: method === 'card' && attempt.paymentId === null };
