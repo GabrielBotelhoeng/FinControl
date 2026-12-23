@@ -23,9 +23,18 @@ aqui = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(aqui, "..", "roteiro.js"), encoding="utf-8") as f:
     falas = json.loads(re.search(r"window\.ROTEIRO = (\[.*\]);", f.read(), re.S).group(1))
 
-cache = os.path.expanduser("~/.cache/hyperframes")
-modelo = glob.glob(cache + "/**/*.onnx", recursive=True)[0]
-vozes = next(v for v in glob.glob(cache + "/**/*voices*", recursive=True) if os.path.isfile(v))
+cache = os.path.expanduser("~/.cache/hyperframes/tts")
+
+
+def unico(padrao):
+    """O único arquivo que casa com o padrão dentro de tts/; com zero ou vários, para em vez de adivinhar."""
+    achados = [a for a in glob.glob(f"{cache}/**/{padrao}", recursive=True) if os.path.isfile(a)]
+    if len(achados) != 1:
+        raise SystemExit(f"Esperava 1 arquivo {padrao} em {cache}, achei {len(achados)}: {achados}")
+    return achados[0]
+
+
+modelo, vozes = unico("*.onnx"), unico("*voices*")
 kokoro = Kokoro(modelo, vozes)
 
 taxa = 24000

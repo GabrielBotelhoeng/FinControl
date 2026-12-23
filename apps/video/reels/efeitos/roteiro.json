@@ -1,0 +1,52 @@
+{
+ "_formato": "Cada efeito entra na palavra (+ mais s) e sai em `ate`. x, y, larg em px do quadro de 1080x1920. Valores das notificações são ilustrativos.",
+ "ressaca-a": [
+  {"efeito": "emoji", "palavra": "cerveja.", "src": "cerveja", "x": 650, "y": 800, "larg": 240, "ate": {"palavra": "Segunda:", "mais": -0.07}},
+  {"efeito": "lottie", "palavra": "dinheiro?", "src": "1fae0", "ini": 2.0, "x": 90, "y": 820, "larg": 220, "ate": {"palavra": "Foi", "mais": -0.07}},
+  {"efeito": "pix", "palavra": "Pix", "src": "brinde", "txt": "Bar da esquina · R$ 38,00", "hora": "sex 22:41", "ate": {"palavra": "delivery", "mais": 0.6}},
+  {"efeito": "pix", "palavra": "balada,", "src": "globo", "txt": "Balada · R$ 60,00", "hora": "sáb 00:58", "ate": {"palavra": "delivery", "mais": 0.6}},
+  {"efeito": "pix", "palavra": "delivery", "src": "burger", "txt": "Delivery · R$ 54,90", "hora": "sáb 02:14", "ate": {"palavra": "delivery", "mais": 0.6}},
+  {"efeito": "emoji", "palavra": "Relaxa.", "src": "alivio", "x": 650, "y": 820, "larg": 220, "ate": {"palavra": "FinControl", "mais": -0.08}},
+  {"efeito": "lupa", "palavra": "R$ 567.", "src": "relatorios", "cx": 318, "cy": 2125, "z": 3.5, "x": 590, "y": 700, "larg": 330, "ate": {"palavra": "Lazer?", "mais": -0.07}},
+  {"efeito": "lottie", "palavra": "R$ 567.", "mais": 0.75, "src": "1f92f", "x": 90, "y": 850, "larg": 190, "ini": 0.25, "ate": {"palavra": "Lazer?", "mais": -0.07}},
+  {"efeito": "barra", "palavra": "Lazer?", "limite": 1.26, "x": 130, "y": 960, "ate": {"palavra": "Estourou."}},
+  {"efeito": "alerta", "palavra": "Estourou.", "txt": "LAZER ESTOUROU", "x": 120, "y": 930, "ate": {"palavra": "E", "vez": 1}},
+  {"efeito": "dividida", "palavra": "ele", "mais": -0.06, "sem": "cadê meu dinheiro?", "src": "planejamento", "y": 330, "ate": {"palavra": "E", "vez": 2, "mais": -0.07}},
+  {"efeito": "seta", "palavra": "ainda", "x": 420, "y": 800, "larg": 260, "ate": {"palavra": "sobrou", "mais": 0.08}},
+  {"efeito": "chuva", "palavra": "alguma", "src": ["voando", "moeda"], "n": 20, "semente": 7},
+  {"efeito": "lottie", "palavra": "guardar.", "src": "1f911", "ini": 1.45, "x": 390, "y": 800, "larg": 250, "ate": {"palavra": "Testa", "mais": -0.07}}
+ ],
+ "ressaca-b": [
+  {"efeito": "lottie", "palavra": "ressaca...", "src": "1fae0", "ini": 2.0, "x": 670, "y": 830, "larg": 220, "ate": {"palavra": "e", "mais": -0.07}},
+  {"efeito": "lottie", "palavra": "pior?", "mais": -0.1, "src": "1f480", "ini": 0.3, "x": 90, "y": 830, "larg": 220, "ate": {"palavra": "Foi", "mais": -0.07}},
+  {"efeito": "pix", "palavra": "Pix", "src": "brinde", "txt": "Bar da esquina · R$ 38,00", "hora": "sex 22:41", "ate": {"palavra": "delivery", "mais": 0.6}},
+  {"efeito": "pix", "palavra": "balada,", "src": "globo", "txt": "Balada · R$ 60,00", "hora": "sáb 00:58", "ate": {"palavra": "delivery", "mais": 0.6}},
+  {"efeito": "pix", "palavra": "delivery", "src": "burger", "txt": "Delivery · R$ 54,90", "hora": "sáb 02:14", "ate": {"palavra": "delivery", "mais": 0.6}},
+  {"efeito": "emoji", "palavra": "Relaxa.", "src": "alivio", "x": 650, "y": 820, "larg": 220, "ate": {"palavra": "FinControl", "mais": -0.08}},
+  {"efeito": "lupa", "palavra": "R$ 567.", "src": "relatorios", "cx": 318, "cy": 2125, "z": 3.5, "x": 590, "y": 700, "larg": 330, "ate": {"palavra": "Lazer?", "mais": -0.07}},
+  {"efeito": "lottie", "palavra": "R$ 567.", "mais": 0.75, "src": "1f92f", "x": 90, "y": 850, "larg": 190, "ini": 0.25, "ate": {"palavra": "Lazer?", "mais": -0.07}},
+  {"efeito": "barra", "palavra": "Lazer?", "limite": 1.26, "x": 130, "y": 960, "ate": {"palavra": "Estourou."}},
+  {"efeito": "alerta", "palavra": "Estourou.", "txt": "LAZER ESTOUROU", "x": 120, "y": 930, "ate": {"palavra": "E", "vez": 1}},
+  {"efeito": "dividida", "palavra": "ele", "mais": -0.06, "sem": "cadê meu dinheiro?", "src": "planejamento", "y": 330, "ate": {"palavra": "E", "vez": 2, "mais": -0.07}},
+  {"efeito": "seta", "palavra": "ainda", "x": 420, "y": 800, "larg": 260, "ate": {"palavra": "sobrou", "mais": 0.08}},
+  {"efeito": "chuva", "palavra": "alguma", "src": ["voando", "moeda"], "n": 20, "semente": 7},
+  {"efeito": "lottie", "palavra": "guardar.", "src": "1f911", "ini": 1.45, "x": 390, "y": 800, "larg": 250, "ate": {"palavra": "Testa", "mais": -0.07}}
+ ],
+ "ressaca-c": [
+  {"efeito": "emoji", "palavra": "gastou", "src": "voando", "x": 660, "y": 810, "larg": 230, "ate": {"palavra": "Pois", "mais": -0.07}},
+  {"efeito": "emoji", "palavra": "Pois", "src": "olhos", "x": 90, "y": 830, "larg": 210, "ate": {"palavra": "Nem", "mais": -0.05}},
+  {"efeito": "lottie", "palavra": "Nem", "src": "1f605", "ini": 0.4, "x": 90, "y": 830, "larg": 220, "ate": {"palavra": "Foi", "mais": -0.07}},
+  {"efeito": "pix", "palavra": "Pix", "src": "brinde", "txt": "Bar da esquina · R$ 38,00", "hora": "sex 22:41", "ate": {"palavra": "delivery", "mais": 0.6}},
+  {"efeito": "pix", "palavra": "balada,", "src": "globo", "txt": "Balada · R$ 60,00", "hora": "sáb 00:58", "ate": {"palavra": "delivery", "mais": 0.6}},
+  {"efeito": "pix", "palavra": "delivery", "src": "burger", "txt": "Delivery · R$ 54,90", "hora": "sáb 02:14", "ate": {"palavra": "delivery", "mais": 0.6}},
+  {"efeito": "emoji", "palavra": "Relaxa.", "src": "alivio", "x": 650, "y": 820, "larg": 220, "ate": {"palavra": "FinControl", "mais": -0.08}},
+  {"efeito": "lupa", "palavra": "R$ 567.", "src": "relatorios", "cx": 318, "cy": 2125, "z": 3.5, "x": 590, "y": 700, "larg": 330, "ate": {"palavra": "Lazer?", "mais": -0.07}},
+  {"efeito": "lottie", "palavra": "R$ 567.", "mais": 0.75, "src": "1f92f", "x": 90, "y": 850, "larg": 190, "ini": 0.25, "ate": {"palavra": "Lazer?", "mais": -0.07}},
+  {"efeito": "barra", "palavra": "Lazer?", "limite": 1.26, "x": 130, "y": 960, "ate": {"palavra": "Estourou."}},
+  {"efeito": "alerta", "palavra": "Estourou.", "txt": "LAZER ESTOUROU", "x": 120, "y": 930, "ate": {"palavra": "E", "vez": 1}},
+  {"efeito": "dividida", "palavra": "ele", "mais": -0.06, "sem": "cadê meu dinheiro?", "src": "planejamento", "y": 330, "ate": {"palavra": "E", "vez": 2, "mais": -0.07}},
+  {"efeito": "seta", "palavra": "ainda", "x": 420, "y": 800, "larg": 260, "ate": {"palavra": "sobrou", "mais": 0.08}},
+  {"efeito": "chuva", "palavra": "alguma", "src": ["voando", "moeda"], "n": 20, "semente": 7},
+  {"efeito": "lottie", "palavra": "guardar.", "src": "1f911", "ini": 1.45, "x": 390, "y": 800, "larg": 250, "ate": {"palavra": "Testa", "mais": -0.07}}
+ ]
+}
