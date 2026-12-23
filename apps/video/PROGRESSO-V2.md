@@ -102,6 +102,12 @@ Entregar um por vez, final e prévia abaixo de 25 MB, e mandar os caminhos com `
 - `$PY` = `C:/Users/botel/AppData/Local/Temp/claude/s/956548005700/scratchpad/voz/Scripts/python`. `<mudos>`: pasta no scratchpad da sessão com só o reel da vez.
 - Clipes de origem (fora do git): `docs/equipe/video/v2/fontes/ia-*.mp4`. Plano herói pronto em `assets/clipes/heroi.mp4`.
 
+### Atualização das 21h20 (vale sobre o "estado ao parar" acima)
+- FEITO: falas do Gemini de B e C (`takes/gemini-aoede-b` e `-c`), `voz_nativa` + `pausa` (B 26,4 s, C 27,5 s; `voz_nativa.py` agora preserva os outros reels), `planos.json` e `efeitos/roteiro.json` dos dois, cena `v41638-12`.
+- Colab: `Untitled1.ipynb` (reabrir por colab.research.google.com > Recentes), painel Terminal disponível. Z-Image em `float16` dá imagem PRETA no T4: usar `bfloat16`. O download pelo cliente do Hugging Face trava: baixar com `curl -C -` em `/content/zimg`.
+- `beirada-1` aprovada. Depois de "PREPARO OK": rodar `reels/colab_clipes.py` com as sementes em ESCOLHA; baixar; pôr `ia-beirada.mp4` e `ia-cozinha.mp4` em `fontes/`.
+- Depois, por gancho: `cenas.py ... via-beirada-8` (B) ou `via-cozinha-1` (C), `gerar.mjs`, loop, render, `mixar.py`, prévia, conferir, reportar.
+
 ## Reel A v3 entregue (2026-12-22)
 
 - `docs/equipe/video/v2/ressaca-a-v3.mp4` (28,07 s, 1080x1920) e `ressaca-a-v3-previa.mp4` (6 MB): três clipes por IA, efeitos, plano herói e trilha própria a 139 BPM.

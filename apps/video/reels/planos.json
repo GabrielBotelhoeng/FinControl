@@ -42,21 +42,24 @@
      {
       "de": "gb1",
       "tipo": "video",
-      "src": 28883,
-      "ss": 0.6,
-      "foco": 0.47,
-      "treme": true,
-      "chip": "7:00",
-      "sub": "segunda-feira",
-      "ruim": true
+      "src": "ia-cama",
+      "ss": 0.2,
+      "foco": 0.5,
+      "chip": "SEGUNDA",
+      "sub": "7h da manhã",
+      "ruim": true,
+      "zoom": 1.2,
+      "chipTopo": 488
      },
      {
       "de": "gb2",
-      "tipo": "monitor",
-      "tela": "bateria",
-      "ss": 0.4,
-      "tom": "roxo",
-      "flip": true
+      "tipo": "video",
+      "src": "ia-beirada",
+      "ss": 0.8,
+      "foco": 0.5,
+      "chip": "-R$ 187",
+      "sub": "a conta, hoje",
+      "ruim": true
      }
     ]
    },
@@ -68,11 +71,10 @@
     "planos": [
      {
       "de": "gc1",
-      "tipo": "monitor",
-      "tela": "saldo",
-      "ss": 0.4,
-      "tom": "roxo",
-      "flip": true
+      "tipo": "video",
+      "src": "ia-cozinha",
+      "ss": 0.1,
+      "foco": 0.5
      },
      {
       "de": "gc2",

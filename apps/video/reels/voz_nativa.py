@@ -1,7 +1,7 @@
 """Monta a narração a partir de frases gravadas fora daqui (Gemini TTS, no Google AI Studio), uma por arquivo.
 
 Iguala o volume das frases, acha o tempo de cada palavra com o faster-whisper e ajusta os silêncios para a pausa pedida, sem cortar
-palavra. Escreve reels/tempos.json só com o reel pedido e assets/audio/reels/<reel>-voz.wav, no formato que cenas.py, gerar.mjs e
+palavra. Atualiza o reel pedido em reels/tempos.json (os outros ficam como estão) e escreve assets/audio/reels/<reel>-voz.wav, no formato que cenas.py, gerar.mjs e
 mixar.py já leem. Os arquivos se chamam <ordem>-<falas>.wav (ex.: 1-ga1+ga2.wav).
 Uso, em apps/video: python reels/voz_nativa.py ressaca-a assets/audio/reels/takes/gemini-aoede [velocidade]
 """
@@ -158,7 +158,9 @@ def main():
     res['fala'] = round(len(y) / SR, 3)
     SAIDA.mkdir(parents=True, exist_ok=True)
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', str(SAIDA / f'{nome}-voz.wav')], input=y.tobytes(), check=True)
-    (AQUI / 'tempos.json').write_text(json.dumps({nome: res}, ensure_ascii=False, indent=1) + '\n', 'utf8')
+    arq = AQUI / 'tempos.json'
+    todos = json.loads(arq.read_text('utf8')) if arq.exists() else {}
+    arq.write_text(json.dumps({**todos, nome: res}, ensure_ascii=False, indent=1) + '\n', 'utf8')
     print(nome, fonte, f"original {len(x) / SR:.1f}s, final {res['fala']}s", res['falas'])
 
 
