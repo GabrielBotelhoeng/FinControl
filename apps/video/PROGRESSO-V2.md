@@ -5,13 +5,21 @@ Detalhes e licenças: `reels/README.md`. Atalhos usados abaixo:
 - `S` = C:/Users/botel/AppData/Local/Temp/claude/s/956548005700/scratchpad (temporário: pode sumir)
 - `V` = esta pasta (apps/video). Rodar tudo a partir dela, no Git Bash.
 
-## v5 (22/12, 23h10): LER PRIMEIRO, vale sobre tudo o que está abaixo
+## PAUSADO (23/12, decisão do usuário): LER PRIMEIRO, vale sobre tudo o que está abaixo
+- `agradar-b` e `salario-b` ficam para depois; os três da ressaca (v5) bastam por enquanto. NÃO tentar o Colab nem retomar sem novo aviso do Orquestrador.
+- As VOZES dos dois estão prontas (Aoede, 7 falas cada), em `V/assets/audio/reels/takes/`. Estão fora do git: só existem neste computador, não apagar.
+  - `gemini-aoede-agradar-b/`: já montada em `assets/audio/reels/agradar-b-voz.wav` (22,8 s). Falta `pausa.py agradar-b Fatura 1.6`.
+  - `gemini-aoede-salario-b/`: as 2 últimas falas (`5-vencer.wav`, `6-alimentacao.wav`) saíram em 23/12 e foram conferidas pela transcrição. Falta montar: `voz_nativa.py salario-b <pasta> 1.08`.
+- Se retomar, falta: clipes `pago` e `aperto` (agradar) e `vazio` e `moedas` (salário) na GPU do Colab, recusada por limite de uso até 23/12, 9h10; uma cena livre de presente; planos, efeitos, render e mixagem. A célula 0 do `Untitled1.ipynb` está salva e pronta para rodar. Passos em "Nichos: onde parei".
+- O navegador da extensão é o Brave do usuário: antes de usar, ver se o mouse está parado, e usar só abas novas.
+
+## v5 (22/12, 23h10): entregas atuais
 - Item URGENTE resolvido: A, B e C refeitos em `docs/equipe/video/v2/`: `ressaca-a-v5-thunder.mp4`, `ressaca-b-v5.mp4`, `ressaca-c-v5.mp4`, cada um com `-leve.mp4` (1080p, menos de 25 MB) e `-previa.mp4` (720p).
 - Trocas: 24839 -> 8703, 48510 -> 46885 e 42133 -> 26090 (o 42133 é livre, mas mostrava a Amazon). NÃO publicar v4 nem versões anteriores.
 - Licença: na página do clipe, o campo `copyrightNotice` diz "Free" ou "Mixkit Restricted License". Abrir uma página por vez no navegador: pedidos em lote acionam a verificação do Cloudflare.
 - `gerar.mjs` e `cenas.py` agora pulam reels sem planos (`agradar-b` não atrapalha mais).
 - Render: `--workers 2`, dois reels ao mesmo tempo, cerca de 2 min (sobram 2 GB de memória; não rodar três).
-- PRÓXIMO: `agradar-b` quando a cota do Colab voltar, depois `salario-b` (faltam 2 falas no AI Studio). Passos em "Nichos: onde parei".
+- PRÓXIMO: nada por enquanto (ver "PAUSADO").
 
 ## PONTO DE RETOMADA (22/12, 22h40): LER PRIMEIRO, vale sobre tudo o que está abaixo
 - PRONTOS e conferidos, em `docs/equipe/video/v2/` (cada um com `-previa.mp4`): `ressaca-a-v4-thunder.mp4` (28,1 s), `ressaca-b-v4.mp4` (27,1 s) e `ressaca-c-v4.mp4` (28,2 s). Os `-v3` ficaram como estavam.
@@ -33,7 +41,7 @@ Detalhes e licenças: `reels/README.md`. Atalhos usados abaixo:
 ### Nichos: onde parei (22/12, fim da noite)
 - Cotas gratuitas esgotadas hoje: GPU do Colab (nenhum clipe novo) e voz do AI Studio (parou depois de 10 falas). Não pagar nem trocar de conta: esperar renovar.
 - `agradar-b`: voz COMPLETA e montada (`takes/gemini-aoede-agradar-b`, 22,8 s, em `tempos.json`). Falta `pausa.py agradar-b Fatura 1.6`.
-- `salario-b`: faltam 2 falas no AI Studio (Aoede, mesmo estilo do README): `5-vencer.wav` "Conta que ainda vai vencer? Já tá na lista." e `6-alimentacao.wav` "Alimentação em noventa e um por cento do limite? Ele avisa antes de estourar." As outras estão em `takes/gemini-aoede-salario-b`.
+- `salario-b`: voz COMPLETA desde 23/12 em `takes/gemini-aoede-salario-b`; falta montar.
 - Colab: a célula 0 do `Untitled1.ipynb` já baixa o modelo, gera as imagens `pago`, `aperto`, `vazio` e `moedas` (sementes 1 e 2) e prepara o Wan. Rodar, olhar a folha, pôr as sementes em ESCOLHA e rodar `reels/colab_clipes.py`. pago e aperto = gb1 e gb2 do agradar; vazio e moedas = gb1 e gb2 do salario.
 - Mixkit: conferir a licença na página de CADA clipe. "Restricted License" não serve (14839, 8994 e 45727 descartados). 41241 (jantar) é livre e está em `fontes/`. Falta uma cena livre de presente.
 - ATENÇÃO: enquanto `planos.json` não tiver `agradar`, `gerar.mjs` e `cenas.py` falham, porque `tempos.json` já tem `agradar-b`.
