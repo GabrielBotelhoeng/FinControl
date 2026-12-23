@@ -97,7 +97,9 @@ export const PUSH_FORGOTTEN = 'fincontrol:avisos-esquecidos';
 export async function forgetThisDevice(client: PushClient = browserPushClient, dropOnServer?: (endpoint: string) => Promise<void>): Promise<boolean> {
   if (client.support() !== 'supported') return true;
   const endpoint = dropOnServer ? await client.endpoint().catch(() => null) : null;
-  const dropped = endpoint && dropOnServer ? withinLimit(dropOnServer(endpoint)) : undefined;
+  // O servidor primeiro: cancelar no navegador é o último passo, para uma inscrição feita durante a espera (o Perfil continua
+  // aberto) não sobreviver à saída (CodeRabbit, PR #59).
+  if (endpoint && dropOnServer) await withinLimit(dropOnServer(endpoint));
   let clean = true;
   try {
     await client.unsubscribe();
@@ -106,7 +108,6 @@ export async function forgetThisDevice(client: PushClient = browserPushClient, d
     // Sem service worker ou sem rede: sair continua valendo.
     clean = false;
   }
-  await dropped;
   return clean;
 }
 
