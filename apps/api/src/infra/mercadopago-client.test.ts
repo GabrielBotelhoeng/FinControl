@@ -112,6 +112,23 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     expect(err).toMatchObject({ status: 400, code: 'bad_request', detail: 'Card rejected for [e-mail], document [número]' });
   });
 
+  it.each([
+    ['motivo de recusa no cause', 400, { message: 'x', cause: [{ code: 'cc_rejected_insufficient_amount', description: 'y' }] }, true],
+    ['motivo de recusa só na mensagem', 400, { message: 'cc_rejected_high_risk', status: 400 }, true],
+    ['validação do cartão recusada na assinatura', 401, { message: 'CC_VAL_433 Credit card validation has failed', status: 401 }, true],
+    ['recusa do sandbox: code rejected com CC_VAL_433', 400, { code: 'rejected', message: 'CC_VAL_433 Credit card validation has failed', status: 400 }, true],
+    ['code rejected com outro texto', 400, { code: 'rejected', message: 'The card could not be validated', status: 400 }, true],
+    ['"rejected" só no meio da mensagem', 400, { message: 'Request rejected: invalid start_date', status: 400 }, false],
+    ['fora do ar com code rejected', 503, { code: 'rejected' }, false],
+    ['back_url recusado', 400, { message: 'Invalid value for back_url, must be a valid URL', status: 400 }, false],
+    ['credencial inválida', 401, { message: 'invalid access token', error: 'unauthorized', status: 401, cause: [] }, false],
+    ['token de cartão desconhecido', 400, { message: 'Card Token not found', cause: [{ code: 2006, description: 'Card Token not found' }] }, false],
+    ['fora do ar citando um motivo', 500, { message: 'cc_rejected_other_reason' }, false],
+  ])('cardRejected separa a recusa do cartão dos outros erros: %s', async (_name, status, body, expected) => {
+    const err = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: fakeFetch(status, body).fn }).getPreapproval('x').catch((e: unknown) => e);
+    expect((err as MercadoPagoError).cardRejected).toBe(expected);
+  });
+
   it('erro da API de Orders traz o código e o detalhe, sem e-mail', async () => {
     const f = fakeFetch(400, { errors: [{ code: 'invalid_properties', message: 'x', details: ['payer.email a@b.com is invalid'] }] });
     const err = await createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: f.fn }).getOrder('ORD1').catch((e: unknown) => e);

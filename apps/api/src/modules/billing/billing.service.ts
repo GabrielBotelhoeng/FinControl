@@ -10,6 +10,10 @@ import { emailHash } from '../subscriptions/subscriptions.repository';
 import type { AccountOps, BillingRepository } from './billing.repository';
 
 export const REFUSED = 'Cartão recusado. Confira os dados ou use outro cartão.';
+/** 4xx do Mercado Pago que não é recusa do cartão (configuração ou validação nossa): a causa fica só no log. */
+export const SUBSCRIBE_FAILED = 'Não conseguimos iniciar a assinatura agora, tente de novo em instantes.';
+export const CARD_FAILED = 'Não conseguimos trocar o cartão agora, tente de novo em instantes.';
+export const UPGRADE_FAILED = 'Não conseguimos fazer o pagamento agora, tente de novo em instantes.';
 /** Sub-projeto 26: cartão ou Pix pago que não virou Pro; o acerto é manual (o resumo mostra o mesmo texto). */
 export const UPGRADE_HELD_MESSAGE = 'Recebemos o pagamento, mas não foi possível aplicar o Pro agora. Vamos acertar e avisar você.';
 export const UNAVAILABLE = 'O pagamento está indisponível agora. Tente de novo em alguns minutos.';
@@ -51,6 +55,15 @@ export function createBillingService(deps: BillingServiceDeps) {
     }
     deps.logger.error({ status: err instanceof MercadoPagoError ? err.status : undefined, name: err instanceof Error ? err.name : undefined }, 'falha ao falar com o Mercado Pago');
     return new ServiceUnavailableError(UNAVAILABLE);
+  }
+
+  /** Para o que envia um cartão: "Cartão recusado" só na recusa dele; outro 4xx é erro nosso, com `failedMessage`. */
+  function translateCard(err: unknown, failedMessage: string): Error {
+    if (err instanceof MercadoPagoError && err.refused && !err.cardRejected) {
+      deps.logger.error({ status: err.status, code: err.code, detail: err.detail }, 'Mercado Pago recusou o pedido por configuração ou validação nossa, não pelo cartão');
+      return new ServiceUnavailableError(failedMessage);
+    }
+    return translate(err, REFUSED);
   }
 
   async function callMp<T>(fn: () => Promise<T>, refusedMessage: string): Promise<T> {
@@ -156,7 +169,7 @@ export function createBillingService(deps: BillingServiceDeps) {
    */
   async function previousAttempt(ops: AccountOps, mp: MercadoPagoClient, method: 'pix' | 'card'): Promise<Previous> {
     const open = await ops.openUpgrade();
-    if (!open || open.status === 'applied' || open.status === 'rejected') return { kind: 'none' };
+    if (!open || open.status === 'applied' || open.status === 'rejected' || open.status === 'failed') return { kind: 'none' };
     if (open.status === 'held') throw heldError();
     const now = deps.clock().getTime();
     const fresh = open.createdAt.getTime() + PIX_MINUTES * 60_000 > now;
@@ -424,13 +437,13 @@ export function createBillingService(deps: BillingServiceDeps) {
         }
         const trial = sub.status === 'incomplete' && (hash === null || (await ops.claimTrial(hash, now)));
         const startDate = trial ? trialEndFrom(now) : null;
-        const pre = await callMp(
-          () =>
-            mp.createPreapproval({
-              userId: claims.userId, plan: input.plan, cycle: input.cycle, cardTokenId: input.cardToken, payerEmail: email, startDate, backUrl: `${deps.webOrigin}/perfil`,
-            }),
-          REFUSED,
-        );
+        const pre = await mp
+          .createPreapproval({
+            userId: claims.userId, plan: input.plan, cycle: input.cycle, cardTokenId: input.cardToken, payerEmail: email, startDate, backUrl: `${deps.webOrigin}/perfil`,
+          })
+          .catch((err: unknown) => {
+            throw translateCard(err, SUBSCRIBE_FAILED);
+          });
         created = pre.id;
         await ops.saveCard({ trialEndsAt: startDate, plan: input.plan, cycle: input.cycle, providerRef: pre.id, cardLast4: input.cardLast4 ?? null });
         return { preapprovalId: pre.id, trial };
@@ -556,9 +569,9 @@ export function createBillingService(deps: BillingServiceDeps) {
             externalReference: `${ref}_${key}`, description: 'FinControl: upgrade para o Pro anual', idempotencyKey: key,
           });
         } catch (err) {
-          // Recusa clara (4xx): nada foi cobrado e a próxima tentativa usa uma chave nova. Resultado desconhecido (5xx,
+          // 4xx (recusa do cartão ou erro nosso): nada foi cobrado e a próxima tentativa usa uma chave nova. Resultado desconhecido (5xx,
           // rede): a tentativa fica, com a mesma chave.
-          if (err instanceof MercadoPagoError && err.refused) await ops.settleCardAttempt(key, 'rejected', null, now);
+          if (err instanceof MercadoPagoError && err.refused) await ops.settleCardAttempt(key, err.cardRejected ? 'rejected' : 'failed', null, now);
           return { kind: 'error' as const, err };
         }
         if (payment.status === 'rejected' || payment.status === 'cancelled') {
@@ -595,7 +608,7 @@ export function createBillingService(deps: BillingServiceDeps) {
       if (second.kind === 'held') throw heldError();
       if (second.kind === 'unavailable') throw new ConflictError(UPGRADE_UNAVAILABLE);
       if (second.kind === 'refused') throw new UnprocessableError(REFUSED);
-      throw translate(second.err, REFUSED);
+      throw translateCard(second.err, UPGRADE_FAILED);
     },
 
     async change(claims: AuthClaims, input: ChangePlanInput): Promise<void> {
@@ -664,7 +677,9 @@ export function createBillingService(deps: BillingServiceDeps) {
       const mp = client();
       await locked(claims, async (ops) => {
         const sub = liveCard(await ops.read());
-        await callMp(() => mp.updatePreapproval(sub.providerRef, { cardTokenId: input.cardToken }), REFUSED);
+        await mp.updatePreapproval(sub.providerRef, { cardTokenId: input.cardToken }).catch((err: unknown) => {
+          throw translateCard(err, CARD_FAILED);
+        });
         await ops.setCard(sub.providerRef, input.cardLast4 ?? null);
       });
     },

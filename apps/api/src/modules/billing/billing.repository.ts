@@ -72,7 +72,8 @@ export type AccountOps = {
  */
 export type UpgradeAttempt = {
   method: 'pix' | 'card';
-  status: 'pending' | 'rejected' | 'held' | 'applied';
+  /** `rejected`: o cartão foi recusado; `failed`: a cobrança não foi criada por um erro nosso (nada foi cobrado). */
+  status: 'pending' | 'rejected' | 'failed' | 'held' | 'applied';
   /** Id estável da tentativa: a chave no cartão, a order no Pix. */
   attemptId: string;
   /** O pagamento (ou a order) no Mercado Pago; nulo na tentativa de cartão ainda sem resposta. */
@@ -80,7 +81,7 @@ export type UpgradeAttempt = {
   createdAt: Date;
 };
 
-const ATTEMPT_TYPE = /^upgrade_(pix|card)_(pending|rejected|held|applied|open)$/;
+const ATTEMPT_TYPE = /^upgrade_(pix|card)_(pending|rejected|failed|held|applied|open)$/;
 
 /** Lê `card:<chave>[:<pagamento>]`; os formatos anteriores (`key:<chave>`, o pagamento puro) também valem. */
 function parseResource(method: UpgradeAttempt['method'], resource: string): { attemptId: string; paymentId: string | null } {

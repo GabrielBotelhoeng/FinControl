@@ -318,7 +318,7 @@ describe('upgrade Essencial anual -> Pro anual com a diferença proporcional (su
       if (keys.length === 1) throw new MercadoPagoError(400, 'invalid_token');
       return realCreate(input);
     };
-    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(422);
+    await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(503);
     await request(app).post('/api/v1/billing/upgrade').set(user.auth).send(card).expect(200);
     expect(keys).toHaveLength(2);
     expect(keys[1]).not.toBe(keys[0]);
