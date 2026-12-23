@@ -51,6 +51,9 @@ export function fakeMercadoPago() {
   const authorized = new Map<string, MpAuthorizedPayment>();
   const orders = new Map<string, MpOrder>();
   const payments = new Map<string, MpPayment>();
+  /** Como a próxima order do Pix nasce, e o que muda nela a cada consulta (a order assíncrona do Mercado Pago). */
+  let nextOrder: { born: Partial<MpOrder>; reads: Partial<MpOrder>[] } | null = null;
+  const orderReads = new Map<string, Partial<MpOrder>[]>();
   /** Como o próximo pagamento avulso no cartão sai (sub-projeto 26). */
   let nextPaymentStatus: 'approved' | 'rejected' | 'in_process' = 'approved';
   const calls: { op: string; args: unknown[] }[] = [];
@@ -104,13 +107,23 @@ export function fakeMercadoPago() {
       const o: MpOrder = {
         id: `ORD${++seq}`, status: 'action_required', statusDetail: 'waiting_transfer', externalReference: input.externalReference ?? `pix_${input.userId}_${input.plan}`,
         totalCents: input.amountCents ?? PLAN_PRICES_CENTS[input.plan].yearly, qrCode: '00020126580014br.gov.bcb.pix', qrCodeBase64: 'iVBORw0KGgo=',
+        ...nextOrder?.born,
       };
+      if (nextOrder) orderReads.set(o.id, [...nextOrder.reads]);
+      nextOrder = null;
       orders.set(o.id, o);
       return { ...o };
     },
     async getOrder(id) {
       step('getOrder', [id]);
-      return { ...found(orders, id) };
+      return { ...Object.assign(found(orders, id), orderReads.get(id)?.shift()) };
+    },
+    /** Como a documentação: só `created` e `action_required` podem ser canceladas; o resto dá 409. */
+    async cancelOrder(id) {
+      step('cancelOrder', [id]);
+      const o = found(orders, id);
+      if (o.status !== 'created' && o.status !== 'action_required') throw new MercadoPagoError(409, 'cannot_cancel_order');
+      return { ...Object.assign(o, { status: 'canceled', statusDetail: 'canceled_transaction' }) };
     },
     async createPayment(input) {
       step('createPayment', [input]);
@@ -139,6 +152,10 @@ export function fakeMercadoPago() {
     /** O próximo pagamento avulso sai recusado ou pendente (uma vez). */
     nextPayment(status: 'rejected' | 'in_process') {
       nextPaymentStatus = status;
+    },
+    /** A próxima order do Pix nasce assim (uma vez); cada item de `reads` muda a order numa consulta, em ordem. */
+    nextPixOrder(born: Partial<MpOrder>, reads: Partial<MpOrder>[] = []) {
+      nextOrder = { born, reads };
     },
     refuseCard() {
       failNext = new MercadoPagoError(400, 'cc_rejected_other_reason');

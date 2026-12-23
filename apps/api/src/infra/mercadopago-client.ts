@@ -110,6 +110,8 @@ export interface MercadoPagoClient {
   createPayment(input: CreatePaymentInput): Promise<MpPayment>;
   getPayment(id: string): Promise<MpPayment>;
   getOrder(id: string): Promise<MpOrder>;
+  /** Só `created` e `action_required` podem ser canceladas; nos outros estados o Mercado Pago responde 409. */
+  cancelOrder(id: string): Promise<MpOrder>;
 }
 
 /** A documentação usa as duas grafias. */
@@ -129,6 +131,9 @@ const EMAIL = /[^\s'"@,;<>()]+@[^\s'"@,;<>()]+/g;
 const NUMBER_RUN = /\(?\d[\d.\-/() ]*\d/g;
 /** CPF, telefone e cartão somam 11 dígitos ou mais; datas e valores curtos ficam. */
 const maskLongNumbers = (s: string): string => s.replace(NUMBER_RUN, (run) => (run.replace(/\D/g, '').length >= 11 ? '[número]' : run));
+
+/** Um texto do Mercado Pago pronto para o log: curto, sem e-mails nem números longos. */
+export const maskForLog = (v: string | null): string | null => safeDetail(v);
 
 /** Primeiro detalhe do erro, curto e sem e-mails nem números longos, para o log dizer qual campo o Mercado Pago recusou. */
 function safeDetail(v: unknown): string | null {
@@ -320,6 +325,10 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
     },
     async getOrder(orderId) {
       return toOrder(await call('GET', `/v1/orders/${id(orderId)}`));
+    },
+    async cancelOrder(orderId) {
+      // Sem corpo; a chave é a própria order, para uma repetição não virar outro pedido.
+      return toOrder(await call('POST', `/v1/orders/${id(orderId)}/cancel`, undefined, { 'X-Idempotency-Key': `cancel-${orderId}` }));
     },
   };
 }

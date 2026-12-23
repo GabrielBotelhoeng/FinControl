@@ -61,6 +61,7 @@ export function buildContainer(deps: AppDeps) {
   // O `deps.fetchFn` é do Banco Central e não é reaproveitado: um teste do BCB nunca fala com o Mercado Pago.
   const mercadoPago = deps.mercadoPago ?? (MP_ACCESS_TOKEN ? createMercadoPagoClient({ accessToken: MP_ACCESS_TOKEN }) : null);
   const billing = createBillingService({
+    pixWaitsMs: deps.config.NODE_ENV === 'test' ? [1, 1, 1] : undefined,
     repo: createBillingRepository(deps.db), mp: mercadoPago, clock: deps.clock, logger: deps.logger, webOrigin: deps.config.WEB_ORIGIN,
     testPayerEmail: MP_TEST_PAYER_EMAIL ?? null, webhookSecret: MP_WEBHOOK_SECRET ?? null, enforced: deps.config.BILLING_ENFORCED,
   });
