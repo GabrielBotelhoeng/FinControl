@@ -50,4 +50,12 @@ describe('PrivacyPage', () => {
     expect(vercel).toHaveTextContent(/Estados Unidos/);
     expect(screen.getByRole('link', { name: 'Termos de Uso' })).toHaveAttribute('href', '/termos');
   });
+
+  it('diz quando a inscrição dos avisos pode continuar no servidor depois da saída (CodeRabbit, PR #59)', async () => {
+    renderApp(<PrivacyPage />, { route: '/privacidade', path: '/privacidade' });
+    const server = (await screen.findAllByText(/Avisos no celular e no navegador:/))[0]!.closest('li');
+    expect(server).toHaveTextContent(/sessão expirar/);
+    expect(server).toHaveTextContent(/pedido para apagá-la falhar/);
+    expect(server).toHaveTextContent(/até o próximo envio de aviso falhar, e então é apagada/);
+  });
 });
