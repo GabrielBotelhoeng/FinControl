@@ -183,7 +183,8 @@ describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', (
         found();
         await leaving;
       });
-      expect(cancel).toHaveBeenCalledTimes(1);
+      // A saída e a troca de conta cancelam, cada uma por si.
+      expect(cancel).toHaveBeenCalled();
       expect(auth.user?.id).toBe('u9');
     } finally {
       Reflect.deleteProperty(navigator, 'serviceWorker');

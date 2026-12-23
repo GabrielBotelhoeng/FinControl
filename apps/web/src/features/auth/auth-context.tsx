@@ -26,11 +26,26 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined);
   // A última sessão conhecida, para a saída em andamento conferir sem esperar um render.
   const latest = useRef<AuthSession | null>(null);
+  // A última conta deste aparelho que ainda não saiu normalmente. Continua aqui se a sessão só cair (expirou, por exemplo).
+  const lastAccount = useRef<string | null>(null);
+
+  /**
+   * Outra conta no lugar da anterior, sem uma saída normal: os avisos e as conversas da anterior saem daqui. Não depende de
+   * um 401, que pode nem vir, e o api-client ignora o de um token que já não é o da sessão (CodeRabbit, PR #53).
+   */
+  const enterAccount = useCallback((userId: string) => {
+    const previous = lastAccount.current;
+    lastAccount.current = userId;
+    if (previous === null || previous === userId) return;
+    forgetConversations(userId);
+    void forgetThisDevice();
+  }, []);
 
   useEffect(() => {
     let active = true;
     const update = (s: AuthSession | null) => {
       latest.current = s;
+      if (s) enterAccount(s.user.id);
       setSession(s);
     };
     gateway.getSession().then((s) => active && update(s));
@@ -39,7 +54,7 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
       active = false;
       unsubscribe();
     };
-  }, [gateway]);
+  }, [gateway, enterAccount]);
 
   const getToken = useCallback(async () => (await gateway.getSession())?.accessToken ?? null, [gateway]);
   const currentUserId = useCallback(() => latest.current?.user.id, []);
@@ -64,7 +79,7 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
       if (now === undefined) return;
       if ((now?.accessToken ?? null) !== refusedToken) {
         // Com o token só renovado, tudo continua, inclusive os avisos. Com outra conta, os da anterior saem do aparelho.
-        if (now && now.user.id !== leaving.user.id) await forgetThisDevice();
+        if (now) enterAccount(now.user.id);
         return;
       }
     }
@@ -91,10 +106,11 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
       // 4. A sessão que entrou com o logout no ar fica.
       if (!replaced()) {
         latest.current = null;
+        lastAccount.current = null;
         setSession(null);
       }
     }
-  }, [gateway]);
+  }, [gateway, enterAccount]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

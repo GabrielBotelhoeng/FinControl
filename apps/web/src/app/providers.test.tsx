@@ -1,9 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { AuthProvider } from '../features/auth/auth-context';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthProvider, useAuth } from '../features/auth/auth-context';
+import type { AuthSession } from '../features/auth/gateway';
+import { browserPushClient } from '../features/push/push-client';
+import type { ApiClient } from '../lib/api-client';
+import { useApi } from '../lib/api-context';
 import { fakeGateway, signedIn } from '../test/fakes';
-import { ClearCacheOnUserChange } from './providers';
+import { AppProviders, ClearCacheOnUserChange } from './providers';
 
 describe('ClearCacheOnUserChange', () => {
   it('limpa o cache quando a pessoa sai ou quando entra outra conta, para nada de um usuário aparecer para o próximo', async () => {
@@ -31,5 +35,85 @@ describe('ClearCacheOnUserChange', () => {
     queryClient.setQueryData(['loans'], [{ id: 'l1' }]);
     act(() => emit({ accessToken: 't2', user: { id: 'u9', email: 'bia@exemplo.com', isAnonymous: false } }));
     await waitFor(() => expect(queryClient.getQueryData(['loans'])).toBeUndefined());
+  });
+});
+
+describe('AppProviders: outra conta entra no lugar da atual sem uma saída normal (CodeRabbit, PR #53)', () => {
+  const BIA: AuthSession = { accessToken: 'tok-b', user: { id: 'u9', email: 'bia@exemplo.com', isAnonymous: false } };
+  const unsubscribe = vi.spyOn(browserPushClient, 'unsubscribe');
+  let auth: ReturnType<typeof useAuth>;
+  let api: ApiClient;
+  function Probe() {
+    auth = useAuth();
+    api = useApi();
+    return null;
+  }
+
+  beforeEach(() => {
+    vi.spyOn(browserPushClient, 'support').mockReturnValue('supported');
+    unsubscribe.mockReset().mockResolvedValue(null);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+  });
+
+  /** O api-client e o AuthProvider de verdade, ligados como no app; só a rede e o provedor de identidade são falsos. */
+  async function start() {
+    let answer = (_res: Response) => {};
+    const fetchFn = vi.fn((..._args: Parameters<typeof fetch>) => new Promise<Response>((resolve) => (answer = resolve)));
+    vi.stubGlobal('fetch', fetchFn);
+    const { gateway, emit } = fakeGateway(signedIn());
+    const env = { VITE_API_URL: 'http://api', VITE_SUPABASE_URL: 'http://auth', VITE_SUPABASE_ANON_KEY: 'anon' };
+    render(<AppProviders env={env} gateway={gateway}><Probe /></AppProviders>);
+    await waitFor(() => expect(auth.status).toBe('signed-in'));
+    return { gateway, emit, fetchFn, answer: (status: number) => answer(new Response('{}', { status })) };
+  }
+
+  it.each([
+    ['direto', [BIA]],
+    ['depois de a sessão anterior cair', [null, BIA]],
+  ])('%s: o 401 atrasado da anterior não derruba a nova, e os avisos da anterior saem do aparelho', async (_name, changes) => {
+    const { gateway, emit, fetchFn, answer } = await start();
+    const late = api.get('/accounts').catch((err: unknown) => err);
+    await waitFor(() => expect(fetchFn).toHaveBeenCalled());
+    expect(new Headers(fetchFn.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer tok');
+    for (const next of changes) act(() => emit(next));
+    await act(async () => {
+      answer(401);
+      expect(await late).toMatchObject({ status: 401 });
+    });
+    expect(auth.user?.id).toBe('u9');
+    expect(gateway.signOut).not.toHaveBeenCalled();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('sem nenhum 401: os avisos da anterior saem do aparelho do mesmo jeito', async () => {
+    const { emit } = await start();
+    act(() => emit(BIA));
+    expect(auth.user?.id).toBe('u9');
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('as conversas do assistente das outras contas saem da aba, e a da conta atual fica', async () => {
+    const { emit } = await start();
+    for (const key of ['fincontrol:assistente:u1', 'fincontrol:assistente:u5', 'fincontrol:assistente:u9', 'outra-coisa']) sessionStorage.setItem(key, '[]');
+    act(() => emit(BIA));
+    expect(Object.keys(sessionStorage).sort()).toEqual(['fincontrol:assistente:u9', 'outra-coisa']);
+  });
+
+  it('a mesma conta com o token renovado: os avisos e a conversa ficam', async () => {
+    const { emit } = await start();
+    sessionStorage.setItem('fincontrol:assistente:u1', '[]');
+    act(() => emit({ ...signedIn(), accessToken: 'tok-novo' }));
+    expect(unsubscribe).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem('fincontrol:assistente:u1')).toBe('[]');
+  });
+
+  it('entrar depois de uma saída normal não mexe de novo nos avisos', async () => {
+    const { emit } = await start();
+    await act(() => auth.signOut());
+    act(() => emit(BIA));
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 });
