@@ -56,12 +56,14 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
       if (deviceAccount() === null) setDeviceAccount(userId);
       return;
     }
-    // A guardada vem primeiro: se outra aba já limpou e registrou a conta nova, não há o que repetir.
-    const previous = deviceAccount() ?? lastAccount.current;
+    // Vale a guardada e a desta aba: com A, B e A de novo, a guardada ainda é A se os avisos não saíram na entrada de B, e quem
+    // pode ter deixado avisos é B (CodeRabbit, PR #59).
+    const previous = [deviceAccount(), lastAccount.current].find((id) => id !== null && id !== userId);
     lastAccount.current = userId;
     forgetAccountData(userId);
-    if (previous === null || previous === userId) return setDeviceAccount(userId);
-    // Se o navegador não conseguir cancelar, a anterior continua guardada, e a próxima abertura tenta de novo.
+    if (!previous) return setDeviceAccount(userId);
+    // Se o navegador não conseguir cancelar, a anterior fica guardada, e a próxima abertura tenta de novo.
+    setDeviceAccount(previous);
     void forgetThisDevice().then((clean) => {
       if (clean && lastAccount.current === userId) setDeviceAccount(userId);
     });
@@ -105,7 +107,8 @@ export function AuthProvider({ gateway, dropPush, children }: Props) {
       // Outra aba já encerrou a sessão, e a pessoa pediu para sair nesta: a conversa e os avisos saem mesmo assim.
       if (refusedToken === undefined) {
         forgetAccountData();
-        if (await forgetThisDevice()) setDeviceAccount(null);
+        // Outra conta pode ter entrado durante a espera: o registro já é dela.
+        if ((await forgetThisDevice()) && latest.current === null) setDeviceAccount(null);
       }
       return;
     }

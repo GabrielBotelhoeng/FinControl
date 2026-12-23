@@ -95,6 +95,32 @@ describe('AppProviders: outra conta entra no lugar da atual sem uma saída norma
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 
+  it('Ana, Bia e Ana de novo, e o navegador não cancelou na entrada da Bia: os avisos dela saem na volta da Ana (CodeRabbit, PR #59)', async () => {
+    const { emit } = await start();
+    unsubscribe.mockRejectedValueOnce(new Error('sem rede'));
+    await act(async () => emit(BIA));
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    await act(async () => emit(signedIn()));
+    expect(unsubscribe).toHaveBeenCalledTimes(2);
+    expect(localStorage.getItem('fincontrol-conta-do-aparelho')).toBe('u1');
+  });
+
+  it('outra conta entra enquanto uma saída sem sessão limpa os avisos: ela continua registrada no aparelho (CodeRabbit, PR #59)', async () => {
+    const { emit } = await start();
+    act(() => emit(null));
+    let cleaned = () => {};
+    unsubscribe.mockImplementationOnce(() => new Promise((resolve) => (cleaned = () => resolve(null))));
+    let leaving = Promise.resolve();
+    act(() => void (leaving = auth.signOut()));
+    await act(async () => emit(BIA));
+    await act(async () => {
+      cleaned();
+      await leaving;
+    });
+    expect(auth.user?.id).toBe('u9');
+    expect(localStorage.getItem('fincontrol-conta-do-aparelho')).toBe('u9');
+  });
+
   it('as conversas do assistente das outras contas saem da aba, e a da conta atual fica', async () => {
     const { emit } = await start();
     for (const key of ['fincontrol:assistente:u1', 'fincontrol:assistente:u5', 'fincontrol:assistente:u9', 'outra-coisa']) sessionStorage.setItem(key, '[]');
@@ -180,6 +206,17 @@ describe('AppProviders: outra conta entra no lugar da atual sem uma saída norma
       const { cleaned } = await reload(BIA, async (e) => {
         unsubscribe.mockRejectedValueOnce(new Error('sem rede'));
         e(BIA);
+      });
+      expect(cleaned()).toBe(1);
+    });
+
+    it('Ana, Bia e Ana de novo, sem conseguir cancelar em nenhuma troca: os avisos da Bia saem na próxima abertura (CodeRabbit, PR #59)', async () => {
+      const { cleaned } = await reload(signedIn(), async (e) => {
+        unsubscribe.mockRejectedValue(new Error('sem rede'));
+        e(BIA);
+        e(signedIn());
+        await new Promise((r) => setTimeout(r, 0));
+        unsubscribe.mockResolvedValue(null);
       });
       expect(cleaned()).toBe(1);
     });
