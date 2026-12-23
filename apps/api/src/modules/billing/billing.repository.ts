@@ -28,7 +28,8 @@ export type AccountOps = {
    * Cobrança do cartão aprovada (CodeRabbit PR #49): `active` e o período até a próxima cobrança, nunca para trás. O
    * plano e o ciclo vêm do que foi cobrado (`charged`): se batem com o que a conta espera (a troca agendada, ou o plano
    * de agora), entram e a troca sai; se não batem, houve uma mudança depois desta cobrança (ex.: upgrade na hora), e ela
-   * fica. Cada cobrança vale uma vez (`charge-applied:<id>`). Só a assinatura que é a da conta.
+   * fica. Cada cobrança vale uma vez (`charge-applied:<id>`). Só a assinatura que é a da conta. A cobrança que estava na
+   * lista de estorno (`charge-held:<id>`: chegou durante uma exclusão de conta que falhou) sai dela.
    */
   activateCharge(
     providerRef: string,
@@ -191,6 +192,7 @@ export function createBillingRepository(db: Db) {
                 select: { currentPeriodEnd: true, plan: true, billingCycle: true, pendingPlan: true, pendingCycle: true },
               });
               if (!sub) return 'other';
+              await tx.billingEvent.deleteMany({ where: { id: `charge-held:${chargeId}` } });
               const first = await tx.billingEvent.createMany({
                 data: [{ id: `charge-applied:${chargeId}`, type: 'charge_applied', resourceId: chargeId, receivedAt: now, processedAt: now }],
                 skipDuplicates: true,

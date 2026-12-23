@@ -61,20 +61,26 @@ Saída do comando: `0` = pronto (ou feito), `1` = bloqueado (veja `reason`), `2`
 
 ### Cobrança de uma assinatura que sobrou (`charge_held`)
 
-Se a resposta da criação se perde, a assinatura pode existir no Mercado Pago sem estar em nenhuma conta. A API a recupera ou cancela na tentativa seguinte, no aviso e na rotina diária (`strays` na resposta do cron). Se ela já tiver cobrado, a cobrança vai para `billing_events` (`id` = `charge-held:<cobrança>`, `resource_id` = `<conta>:<assinatura>`), e o log diz "estornar pelo painel". Uma cobrança que já deu acesso (`charge-applied:<cobrança>`) nunca entra aqui.
+Se a resposta da criação se perde, a assinatura pode existir no Mercado Pago sem estar em nenhuma conta. A API a recupera ou cancela na tentativa seguinte, no aviso e na rotina diária (`strays` na resposta do cron). Se ela já tiver cobrado, a cobrança vai para `billing_events` (`id` = `charge-held:<cobrança>`, `resource_id` = `<conta>:<assinatura>`), e o log diz "estornar pelo painel". Uma cobrança que já deu acesso (`charge-applied:<cobrança>`) não entra aqui; se ela entrou antes (chegou durante uma exclusão de conta que falhou), a linha `charge-held` sai quando a cobrança é aplicada, mas o log antigo continua dizendo "estornar pelo painel".
 
-**O registro depende de uma destas duas coisas:** o aviso da cobrança (`subscription_authorized_payment`) ser processado, ou a rotina diária cancelar a sobra e conseguir ler as cobranças dela. Ele **não** é feito quando a sobra é cancelada pela tentativa seguinte ou pelo aviso da assinatura e o aviso da cobrança nunca chega. Nos casos abaixo, abrir a assinatura no painel do Mercado Pago e procurar cobranças aprovadas:
+**Não estornar se existir `charge-applied:<cobrança>`**: a pessoa recebeu o acesso por ela. Conferir sempre antes, também quando o pedido de estorno vier do log e não da lista.
 
-- log "assinatura que sobrou de uma tentativa anterior cancelada" ou "assinatura sem conta cancelada no Mercado Pago", sem a linha `charge-held` correspondente;
-- log "não foi possível registrar as cobranças dela" (a rotina cancelou, mas a leitura falhou; ela conta em `strays.failed` e não se repete no dia seguinte).
+**O registro é feito** pelo aviso da cobrança (`subscription_authorized_payment`) e por quem cancela a sobra (a tentativa seguinte, o aviso ou a rotina diária), que lê as cobranças dela logo depois. Nos casos abaixo ele pode faltar: abrir a assinatura no painel do Mercado Pago e procurar cobranças aprovadas:
+
+- log "não foi possível registrar as cobranças dela": a leitura falhou e pode não se repetir (na rotina, conta em `strays.failed`);
+- log "assinatura sem conta cancelada no Mercado Pago" logo depois de um erro ao assinar, sem a linha `charge-held`: a assinatura foi criada, não foi gravada e foi cancelada na mesma tentativa; a cobrança dela só é registrada pelo aviso.
+
+**Cobrança sem referência:** o log "cobrança aprovada que não bate com nenhuma conta ou preço" (com `chargeId` e `preapprovalId`) aparece quando a assinatura não traz a conta na referência, ou quando o valor não é o de nenhum plano. Nada é aplicado, cancelado nem registrado em `billing_events`: o log é o único rastro. Abrir a assinatura no painel, descobrir de quem é (pagador e valor) e decidir à mão entre estornar e liberar o plano; se for de outra integração da mesma conta do Mercado Pago, não mexer.
 
 Cobrança de uma assinatura cuja referência é de uma conta desconhecida, ou que está ligada a outra conta, **não** vai para `charge_held` nem cancela nada: fica só o log "cobrança aprovada de uma assinatura que não é a da conta".
 
 A busca feita ao assinar filtra pelo e-mail do pagador. Se a pessoa trocar de e-mail depois de uma resposta perdida, a sobra só é achada pelo aviso ou pela rotina diária, que olha todas as assinaturas.
 
 1. Listar (só leitura): `select id, resource_id, received_at from billing_events where type = 'charge_held' order by received_at desc;`
-2. No painel do Mercado Pago, abrir a assinatura do `resource_id`, conferir que está cancelada e estornar a cobrança.
-3. Não apagar a linha: ela é o histórico. O `billing:settle-upgrade` não trata este caso (ele só acerta upgrade retido).
+2. Conferir que a cobrança não deu acesso (só leitura): `select id from billing_events where id = 'charge-applied:<cobrança>';`. Se voltar uma linha, **não estornar**.
+3. No painel do Mercado Pago, abrir a assinatura do `resource_id`. Se ela ainda estiver viva (o cancelamento falhou), conferir que não é a de nenhuma conta: `select user_id from subscriptions where provider_ref = '<assinatura>';`. Zero linhas: cancelar no painel **antes** de estornar, senão ela cobra de novo. Com uma linha, ela é a assinatura em uso: não cancelar nem estornar, e avisar o Backend.
+4. Estornar a cobrança.
+5. Não apagar a linha: ela é o histórico. O `billing:settle-upgrade` não trata este caso (ele só acerta upgrade retido).
 
 `strays.unknown` maior que zero: há assinatura viva cuja referência não é de nenhuma conta deste banco. A rotina não a cancela; conferir no painel.
 
@@ -85,7 +91,7 @@ A última order do Pix anual fica em `billing_events`: `id` = `pix-open:<conta>`
 Se a pessoa pagou e a API respondeu `held` (conta em cortesia, apagada, ou valor que não bate; o log diz qual), nenhum aviso vai aplicar o pagamento:
 
 1. Estornar pelo painel do Mercado Pago. Com a order estornada, a conta volta a gerar Pix sozinha.
-2. Se o acerto for liberar o plano à mão, sem estornar, apagar também a linha `pix-open:<conta>`, só se ela ainda apontar para a order resolvida: `delete from billing_events where id = 'pix-open:<conta>' and resource_id = '<order>';`. Sem apagar, a renovação no Pix continua respondendo `held`. Se o comando apagar zero linhas, a conta já tem outra order aberta: não mexer nela.
+2. Se o acerto for liberar o plano à mão, sem estornar, apagar também a linha `pix-open:<conta>`, só se ela ainda apontar para a order resolvida: `delete from billing_events where id = 'pix-open:<conta>' and resource_id = '<order>';`. Sem apagar, a renovação no Pix continua respondendo `held`. Se o comando apagar zero linhas, não repetir sem a condição da order. Ver o que há: `select type, resource_id, received_at from billing_events where id = 'pix-open:<conta>';`. Outra order: a conta já gerou um Pix novo, não mexer nela. Nenhuma linha: já foi apagada, nada a fazer. A mesma order: o comando foi escrito com a conta ou a order erradas, conferir.
 3. Não apagar `pix-held:<order>` nem `pix-applied:<order>`: elas impedem que um aviso atrasado aplique o mesmo pagamento.
 
 ## Sub-projeto 25: pagamento com Mercado Pago (2026-12-02, branch feat/pagamento-mercado-pago)
