@@ -12,8 +12,7 @@ export type PushClient = {
   current(): Promise<BrowserSubscription | null>;
   /** Pede a permissão (precisa do clique da pessoa) e assina com a chave pública da API. */
   subscribe(publicKey: string): Promise<BrowserSubscription>;
-  /** `keep` é conferido na última hora, com a inscrição na mão: `true` a deixa como está. */
-  unsubscribe(keep?: () => boolean): Promise<string | null>;
+  unsubscribe(): Promise<string | null>;
 };
 
 const READY_TIMEOUT_MS = 5_000;
@@ -64,40 +63,17 @@ export const browserPushClient: PushClient = {
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toKey(publicKey) });
     return toJson(sub);
   },
-  async unsubscribe(keep) {
+  async unsubscribe() {
     // `getRegistration` responde na hora (sem registro, `undefined`); `controller` é nulo depois de um Shift+F5
     // mesmo com assinatura ativa, então não serve para decidir.
     const reg = await navigator.serviceWorker.getRegistration();
     const sub = await reg?.pushManager.getSubscription();
-    if (!sub || keep?.()) return null;
+    if (!sub) return null;
     const { endpoint } = sub;
     await sub.unsubscribe();
     return endpoint;
   },
 };
-
-const OWNER_KEY = 'fincontrol-avisos-sessao';
-
-/**
- * De qual sessão é a inscrição deste navegador (há uma só por aparelho). Gravada antes de ela ir para o servidor: na dúvida,
- * a saída dessa sessão cancela.
- */
-export function rememberPushOwner(sessionKey: string | undefined): void {
-  try {
-    if (sessionKey) localStorage.setItem(OWNER_KEY, sessionKey);
-    else localStorage.removeItem(OWNER_KEY);
-  } catch {
-    // Sem armazenamento: dono desconhecido, e qualquer saída cancela a inscrição.
-  }
-}
-
-export function pushOwner(): string | null {
-  try {
-    return localStorage.getItem(OWNER_KEY);
-  } catch {
-    return null;
-  }
-}
 
 /** Este navegador deixou de receber avisos sem passar pela tela deles (push-settings.tsx), que precisa se acertar. */
 export const PUSH_FORGOTTEN = 'fincontrol:avisos-esquecidos';
@@ -106,15 +82,11 @@ export const PUSH_FORGOTTEN = 'fincontrol:avisos-esquecidos';
  * Ao sair da conta, este navegador deixa de receber os avisos dela: sem isso, quem entrasse depois no mesmo
  * aparelho veria os avisos (nomes e valores) da pessoa anterior. O servidor descobre a assinatura cancelada no
  * próximo envio (404/410) e a apaga. Nunca impede a saída.
- * `keep`: a inscrição já é de outra sessão, que entrou enquanto esta saía.
  */
-export async function forgetThisDevice(client: PushClient = browserPushClient, keep: () => boolean = () => false): Promise<void> {
+export async function forgetThisDevice(client: PushClient = browserPushClient): Promise<void> {
   if (client.support() !== 'supported') return;
   try {
-    let kept = false;
-    await client.unsubscribe(() => (kept = keep()));
-    if (kept) return;
-    rememberPushOwner(undefined);
+    await client.unsubscribe();
     window.dispatchEvent(new Event(PUSH_FORGOTTEN));
   } catch {
     // Sem service worker ou sem rede: sair continua valendo.

@@ -5,9 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { useApi } from '../../lib/api-context';
-import { useAuth } from '../auth/auth-context';
 import { pushConfigQuery } from './api';
-import { browserPushClient, PUSH_FORGOTTEN, rememberPushOwner, type PushClient } from './push-client';
+import { browserPushClient, PUSH_FORGOTTEN, type PushClient } from './push-client';
 
 type State = 'loading' | 'off' | 'on';
 
@@ -17,7 +16,6 @@ type State = 'loading' | 'off' | 'on';
  */
 export function PushSettings({ isDemo, client = browserPushClient }: { isDemo: boolean; client?: PushClient }) {
   const api = useApi();
-  const { currentSession } = useAuth();
   const config = useQuery(pushConfigQuery(api));
   const support = client.support();
   const [state, setState] = useState<State>('loading');
@@ -45,7 +43,6 @@ export function PushSettings({ isDemo, client = browserPushClient }: { isDemo: b
       .current()
       .then(async (sub) => {
         if (!sub || forgotten.current !== before || client.permission() !== 'granted') return 'off' as const;
-        rememberPushOwner(currentSession());
         await api.post('/push/subscriptions', sub);
         return 'on' as const;
       })
@@ -54,7 +51,7 @@ export function PushSettings({ isDemo, client = browserPushClient }: { isDemo: b
     return () => {
       alive = false;
     };
-  }, [usable, client, api, currentSession]);
+  }, [usable, client, api]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -73,7 +70,6 @@ export function PushSettings({ isDemo, client = browserPushClient }: { isDemo: b
       const sub = await client.subscribe(config.data!.publicKey!);
       // Limpos enquanto o navegador inscrevia: sem ir para o servidor, a inscrição não recebe aviso de conta nenhuma.
       if (forgotten.current !== before) return;
-      rememberPushOwner(currentSession());
       await api.post('/push/subscriptions', sub);
       if (forgotten.current !== before) return;
       setState('on');

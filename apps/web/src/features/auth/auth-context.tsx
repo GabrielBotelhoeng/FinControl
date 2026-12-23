@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { forgetConversations } from '../assistant/storage';
-import { forgetThisDevice, pushOwner } from '../push/push-client';
+import { forgetThisDevice } from '../push/push-client';
 import { sessionKey, type AuthGateway, type AuthSession, type AuthUser } from './gateway';
 
 type Status = 'loading' | 'signed-in' | 'signed-out';
@@ -13,8 +13,6 @@ type AuthContextValue = {
   getToken: () => Promise<string | null>;
   /** A conta de agora, e não a do último render: para uma resposta atrasada conferir se ainda é da mesma conta. */
   currentUserId: () => string | undefined;
-  /** A identidade da sessão de agora (`sessionKey`): muda num login novo, mesmo na mesma conta, e não numa renovação. */
-  currentSession: () => string | undefined;
   /**
    * Sai da conta; termina com os avisos do aparelho limpos. `refusedToken`: a saída veio de um 401 com esse token, e é
    * cancelada se ele já foi renovado. Uma sessão nova que entre enquanto a saída acontece fica.
@@ -45,16 +43,12 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
 
   const getToken = useCallback(async () => (await gateway.getSession())?.accessToken ?? null, [gateway]);
   const currentUserId = useCallback(() => latest.current?.user.id, []);
-  const currentSession = useCallback(() => (latest.current ? sessionKey(latest.current) : undefined), []);
   const signOut = useCallback(async (refusedToken?: string | null) => {
     const leaving = latest.current;
     if (!leaving) return;
     const leavingKey = sessionKey(leaving);
     // Outra sessão entrou (em outra aba, por exemplo). Token renovado é a mesma sessão.
     const replaced = () => latest.current !== null && sessionKey(latest.current) !== leavingKey;
-    // Web Push (sub-projeto 5, Parte B): os avisos desta conta não ficam neste aparelho para a próxima pessoa. Só não cancela
-    // a inscrição que a sessão nova já tomou para ela.
-    const forgetPush = () => forgetThisDevice(undefined, () => replaced() && pushOwner() === currentSession());
 
     // 1. Decide, antes de desfazer qualquer coisa. Num 401, só sai se o token recusado ainda for o da sessão.
     if (refusedToken !== undefined) {
@@ -63,15 +57,24 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
       if (now === undefined) return;
       if ((now?.accessToken ?? null) !== refusedToken) {
         // Com o token só renovado, tudo continua, inclusive os avisos. Com outra conta, os da anterior saem do aparelho.
-        if (now && now.user.id !== leaving.user.id) await forgetPush();
+        if (now && now.user.id !== leaving.user.id) await forgetThisDevice();
         return;
       }
     }
     // Assistente (A6): a conversa desta conta não fica na aba para a próxima pessoa.
-    forgetConversations();
-    // 2. Limpa os avisos antes do logout: a pessoa (e as outras abas) só vê "deslogado" num aparelho já limpo.
-    await forgetPush();
-    // 3. Confere de novo: daqui em diante só uma sessão diferente interrompe a saída.
+    // Num 401 ela só é apagada depois da última conferência, porque a saída ainda pode ser cancelada.
+    if (refusedToken === undefined) forgetConversations();
+    // 2. Web Push (sub-projeto 5, Parte B): limpa os avisos antes do logout: a pessoa (e as outras abas) só vê "deslogado" num
+    // aparelho já limpo. A inscrição é sempre cancelada, mesmo com outra sessão já no lugar: o pior caso é ela ter de ligar os
+    // avisos de novo, e nunca receber os da conta anterior (CodeRabbit, PR #53).
+    await forgetThisDevice();
+    // 3. Confere de novo. Num 401, o token pode ter sido renovado durante a limpeza: a sessão vale, e ninguém sai.
+    if (refusedToken !== undefined) {
+      const now = await gateway.getSession().catch(() => undefined);
+      if (now === undefined || (now?.accessToken ?? null) !== refusedToken) return;
+      forgetConversations();
+    }
+    // Daqui em diante só uma sessão diferente interrompe a saída.
     if (replaced()) return;
     try {
       await gateway.signOut();
@@ -84,7 +87,7 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
         setSession(null);
       }
     }
-  }, [gateway, currentSession]);
+  }, [gateway]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -94,10 +97,9 @@ export function AuthProvider({ gateway, children }: { gateway: AuthGateway; chil
       gateway,
       getToken,
       currentUserId,
-      currentSession,
       signOut,
     }),
-    [session, gateway, getToken, currentUserId, currentSession, signOut],
+    [session, gateway, getToken, currentUserId, signOut],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

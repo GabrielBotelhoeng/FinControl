@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeApi } from '../../test/fakes';
 import { renderApp } from '../../test/render';
-import { forgetThisDevice, pushOwner, type BrowserSubscription, type PushClient } from './push-client';
+import { forgetThisDevice, type BrowserSubscription, type PushClient } from './push-client';
 import { PushSettings } from './push-settings';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -127,15 +127,6 @@ describe('PushSettings (W4)', () => {
       expect(toast.success).not.toHaveBeenCalled();
     },
   );
-
-  it('a inscrição fica marcada como desta sessão antes de ir para o servidor', async () => {
-    let owner: string | null = null;
-    const c = client({ permission: () => 'granted', current: async () => SUB });
-    const a = fakeApi({ 'GET /push/config': { enabled: true, publicKey: 'BKey' }, 'POST /push/subscriptions': () => void (owner = pushOwner()) });
-    renderApp(<PushSettings isDemo={false} client={c} />, { api: a });
-    expect(await screen.findByText('Ligado neste aparelho')).toBeInTheDocument();
-    expect(owner).toBe('u1');
-  });
 
   it('avisos limpos enquanto o navegador ainda inscrevia: a inscrição não é ligada à conta no servidor', async () => {
     let subscribed = () => {};

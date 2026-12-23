@@ -1,9 +1,11 @@
 import { act, render, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fakeGateway, signedIn } from '../../test/fakes';
+import { describe, expect, it, vi } from 'vitest';
+import { fakeApi, fakeGateway, signedIn } from '../../test/fakes';
+import { renderApp } from '../../test/render';
 import { AuthProvider, useAuth } from './auth-context';
 import type { AuthSession } from './gateway';
-import { browserPushClient, rememberPushOwner } from '../push/push-client';
+import { browserPushClient, type PushClient } from '../push/push-client';
+import { PushSettings } from '../push/push-settings';
 
 // Espiões, e não vi.mock: o test/setup.ts já carregou o auth-context, com o push-client de verdade.
 let unsubscribe = vi.spyOn(browserPushClient, 'unsubscribe');
@@ -110,44 +112,66 @@ describe('AuthProvider: a sessão muda durante a saída (CodeRabbit, PR #53)', (
     if (moment === moments[0]) expect(gateway.signOut).toHaveBeenCalledTimes(stays ? 0 : 1);
   });
 
-  describe('a inscrição de avisos do navegador', () => {
-    afterEach(() => Reflect.deleteProperty(navigator, 'serviceWorker'));
+  it.each([
+    ['o token foi renovado', async () => RENEWED],
+    ['a sessão não pôde ser lida', async () => Promise.reject(new Error('sem acesso'))],
+  ])('401, e durante a limpeza dos avisos %s: a saída é cancelada, e a sessão fica com a conversa dela', async (_name, read) => {
+    sessionStorage.setItem('fincontrol:assistente:u1', '[]');
+    const { gateway } = await start();
+    unsubscribe.mockImplementationOnce(async () => {
+      gateway.getSession.mockImplementation(read);
+      return null;
+    });
+    await act(() => auth.signOut('tok'));
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(gateway.signOut).not.toHaveBeenCalled();
+    expect(auth.status).toBe('signed-in');
+    expect(sessionStorage.getItem('fincontrol:assistente:u1')).toBe('[]');
+    sessionStorage.clear();
+  });
 
-    /** O navegador de verdade por baixo do push-client; `whileReading` acontece enquanto ele procura a inscrição. */
-    async function leave(owner: string | null, whileReading: (emit: (s: AuthSession | null) => void) => void) {
-      const { emit } = await start(session('s1', 1));
-      unsubscribe.mockRestore();
-      if (owner) rememberPushOwner(owner);
-      const cancel = vi.fn(async () => true);
-      const getSubscription = async () => {
-        whileReading(emit);
-        return { endpoint: 'https://push/abc', unsubscribe: cancel };
-      };
-      Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription } }) } });
-      await act(() => auth.signOut());
-      unsubscribe = vi.spyOn(browserPushClient, 'unsubscribe');
-      return cancel;
+  it('outra sessão entrou durante a saída e não conseguiu gravar a inscrição no servidor: ela é cancelada mesmo assim (CodeRabbit, PR #53)', async () => {
+    vi.spyOn(browserPushClient, 'support').mockReturnValue('supported');
+    unsubscribe.mockRestore();
+    const cancel = vi.fn(async () => true);
+    let found = () => {};
+    const searching = new Promise<void>((resolve) => (found = resolve));
+    const getSubscription = async () => {
+      await searching;
+      return { endpoint: 'https://push/abc', unsubscribe: cancel };
+    };
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription } }) } });
+    const client: PushClient = {
+      support: () => 'supported',
+      permission: () => 'granted',
+      current: async () => ({ endpoint: 'https://push/abc', keys: { p256dh: 'p', auth: 'a' } }),
+      subscribe: vi.fn(),
+      unsubscribe: vi.fn(),
+    };
+    // A sessão nova abre a tela dos avisos, que tenta passar a inscrição para ela.
+    function App() {
+      auth = useAuth();
+      return auth.user?.id === 'u9' ? <PushSettings isDemo={false} client={client} /> : null;
     }
-
-    it('já é da sessão que acabou de entrar: não é cancelada', async () => {
-      const cancel = await leave('s1', (emit) => {
-        emit(session('s2', 1));
-        rememberPushOwner('s2');
+    const { gateway, emit } = fakeGateway(session('s1', 1));
+    const api = fakeApi({ 'GET /push/config': { enabled: true, publicKey: 'BKey' }, 'POST /push/subscriptions': () => new Error('rede') });
+    try {
+      renderApp(<App />, { gateway, api });
+      await waitFor(() => expect(auth.status).toBe('signed-in'));
+      let leaving = Promise.resolve();
+      act(() => void (leaving = auth.signOut()));
+      act(() => emit(OTHER));
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith('/push/subscriptions', expect.anything()));
+      await act(async () => {
+        found();
+        await leaving;
       });
-      expect(cancel).not.toHaveBeenCalled();
-      expect(auth.status).toBe('signed-in');
-    });
-
-    it('outra sessão entrou, mas a inscrição ainda é da que sai: é cancelada', async () => {
-      const cancel = await leave('s1', (emit) => emit(session('s2', 1)));
       expect(cancel).toHaveBeenCalledTimes(1);
-    });
-
-    it.each([['desta sessão', 's1'], ['de uma sessão antiga', 's0'], ['de dono desconhecido (antes desta versão)', null]])('%s: é cancelada ao sair', async (_name, owner) => {
-      const cancel = await leave(owner, () => {});
-      expect(cancel).toHaveBeenCalledTimes(1);
-      expect(auth.status).toBe('signed-out');
-    });
+      expect(auth.user?.id).toBe('u9');
+    } finally {
+      Reflect.deleteProperty(navigator, 'serviceWorker');
+      unsubscribe = vi.spyOn(browserPushClient, 'unsubscribe');
+    }
   });
 });
 
