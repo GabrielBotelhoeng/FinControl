@@ -33,10 +33,10 @@ export function useCreateLoan() {
 
 export function useRenameLoan() {
   const api = useApi();
-  return useFinanceMutation(({ id, name }: { id: string; name: string }) => api.patch<LoanDetailDTO>(`/loans/${id}`, { name }));
+  return useFinanceMutation(({ id, name }: { id: string; name: string }) => api.patch<LoanDetailDTO>(`/loans/${encodeURIComponent(id)}`, { name }));
 }
 
 export function useDeleteLoan() {
   const api = useApi();
-  return useFinanceMutation((id: string) => api.del(`/loans/${id}`));
+  return useFinanceMutation((id: string) => api.del(`/loans/${encodeURIComponent(id)}`));
 }

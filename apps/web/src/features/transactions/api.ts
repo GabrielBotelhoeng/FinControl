@@ -30,7 +30,7 @@ export function useTransactions(filters: TransactionFilters) {
 export function usePayToggle() {
   const api = useApi();
   return useFinanceMutation(({ id, paid }: { id: string; paid: boolean }) =>
-    api.post<TransactionDTO>(`/transactions/${id}/${paid ? 'pay' : 'unpay'}`, {}),
+    api.post<TransactionDTO>(`/transactions/${encodeURIComponent(id)}/${paid ? 'pay' : 'unpay'}`, {}),
   );
 }
 
@@ -62,11 +62,11 @@ export function useCreateTransaction() {
 export function useUpdateTransaction() {
   const api = useApi();
   return useFinanceMutation(({ id, scope, fields }: { id: string; scope: Scope; fields: TransactionFields }) =>
-    api.patch<TransactionDTO>(`/transactions/${id}${scope === 'future' ? '?scope=future' : ''}`, fields),
+    api.patch<TransactionDTO>(`/transactions/${encodeURIComponent(id)}${scope === 'future' ? '?scope=future' : ''}`, fields),
   );
 }
 
 export function useDeleteTransaction() {
   const api = useApi();
-  return useFinanceMutation(({ id, scope }: { id: string; scope: Scope }) => api.del(`/transactions/${id}${scope === 'future' ? '?scope=future' : ''}`));
+  return useFinanceMutation(({ id, scope }: { id: string; scope: Scope }) => api.del(`/transactions/${encodeURIComponent(id)}${scope === 'future' ? '?scope=future' : ''}`));
 }
