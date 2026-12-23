@@ -194,4 +194,25 @@ describe('AppShell: a primeira busca da assinatura falha (E-013)', () => {
     await pass(100);
     expect(screen.getByRole('navigation', { name: 'Principal' })).toBeInTheDocument();
   });
+
+  it('"Sair" encerra a sessão uma vez e leva para a entrada, mesmo com o servidor ainda fora do ar', async () => {
+    const { gateway } = fakeGateway(signedIn());
+    let finish = () => {};
+    const leave = gateway.signOut.getMockImplementation()!;
+    gateway.signOut.mockImplementation(() => new Promise<void>((resolve) => (finish = () => resolve(leave()))));
+    const api = fakeApi({ 'GET /me/subscription': new Error('500'), 'GET /notifications': { items: [], unreadCount: 0 } });
+    renderApp(<AppShell />, { gateway, api, route: '/contas', path: '/contas', extraRoutes: { '/entrar': <p>Tela de entrada</p> } });
+    await pass(100);
+    const button = screen.getByRole('button', { name: 'Sair' });
+    expect(screen.getByRole('alert')).toContainElement(button);
+    act(() => button.click());
+    await pass(100);
+    // A saída fala com a rede: enquanto isso, o botão mostra que está saindo e não repete o pedido.
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    act(() => button.click());
+    finish();
+    await pass(100);
+    expect(gateway.signOut).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Tela de entrada')).toBeInTheDocument();
+  });
 });
