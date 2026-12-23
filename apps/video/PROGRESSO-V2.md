@@ -12,6 +12,12 @@ Detalhes e licenças: `reels/README.md`. Atalhos usados abaixo:
 - Orquestrador conferiu os três e mandou as prévias ao usuário. Contadores: deixar subindo (decidido). O PR só do código sai pelo DevOps depois do #53.
 - AGORA: APROVADOS os roteiros de `reels/ROTEIROS-NICHOS.md`. Fazer primeiro o gancho B de cada nicho (`agradar-b` e `salario-b`), corpos como estão, Thunder, voz Aoede; A e C depois. Entregar final e prévia abaixo de 25 MB, sem push.
 
+### AO VOLTAR (22/12, contexto limpo a pedido do Orquestrador): ordem dos passos
+1. Trocar os clipes 24839 e 48510 e refazer A, B e C como -v5 (seção URGENTE; não depende de cota). Ordem proposta ao Orquestrador, ainda sem resposta: conferir se ele mandou outra.
+2. `agradar-b`, depois `salario-b` (seção "Nichos: onde parei").
+- O Colab NÃO está gerando nada: a GPU gratuita foi recusada por limite de uso e nenhuma imagem nem clipe saiu. A aba do `Untitled1.ipynb` ficou aberta; mandei salvar com Ctrl+S, mas não confirmei: conferir se a célula 0 tem `pago`, `aperto`, `vazio` e `moedas`.
+- Render: cerca de 3,5 min por reel, um de cada vez, 1 processo, em primeiro plano. Mixagem dos três pode ser em paralelo. O A usa `--trilha-mixkit` (Thunder).
+
 ### URGENTE: licença de dois clipes dos reels já entregues (22/12)
 - 24839 (brinde, gancho do A) e 48510 (balada, corpo de A, B e C) são "Mixkit Restricted License: personal use only". NÃO publicar A, B e C v4 (nem versões antigas) antes da troca.
 - Trocar os dois por clipes com "Free License" na página do próprio clipe, em `planos.json`; rodar `cenas.py`, `gerar.mjs`, loop do A, render e `mixar.py` com sufixo -v5. Conferidos como livres: 51602, 41638, 42133, 41241. Ainda sem conferir: 8703, 8711, 28883 (versões antigas).
