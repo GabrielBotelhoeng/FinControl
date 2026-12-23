@@ -1,11 +1,14 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeApi, fakeGateway, signedIn } from '../../test/fakes';
 import { renderApp } from '../../test/render';
+import { useAuth } from './auth-context';
 import { LoginPage } from './login-page';
 
 const home = <p>Painel</p>;
+const SessionStatus = () => <p>sessão: {useAuth().status}</p>;
 
 describe('LoginPage', () => {
   it('mostra erro traduzido quando o login falha', async () => {
@@ -127,5 +130,39 @@ describe('LoginPage — privacidade', () => {
     expect(screen.getAllByText(/declara ter 18 anos ou mais/)).toHaveLength(2);
     for (const link of screen.getAllByRole('link', { name: 'Termos de Uso' })) expect(link).toHaveAttribute('href', '/termos');
     for (const link of screen.getAllByRole('link', { name: 'Política de privacidade' })) expect(link).toHaveAttribute('href', '/privacidade');
+  });
+});
+
+describe('acorda a API ao abrir a entrada (E-014)', () => {
+  const health = (api: ReturnType<typeof fakeApi>) => api.get.mock.calls.filter(([path]) => path === '/health');
+
+  it.each(['/entrar', '/entrar?modo=cadastro'])('%s pede /health uma vez só, mesmo com a tela renderizando de novo', async (route) => {
+    const api = fakeApi({ 'GET /health': { status: 'ok' } });
+    renderApp(<StrictMode><LoginPage /></StrictMode>, { gateway: fakeGateway(null).gateway, api, route, path: '/entrar' });
+    await waitFor(() => expect(health(api)).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: /^(Entrar|Criar conta)$/ }));
+    expect(await screen.findByText('Informe um e-mail válido.')).toBeInTheDocument();
+    expect(health(api)).toHaveLength(1);
+  });
+
+  it.each([
+    ['a API não responde', () => new Promise(() => {})],
+    ['a API falha', () => new Error('Sem conexão')],
+  ])('quando %s, o login segue e nenhum erro aparece', async (_case, answer) => {
+    const api = fakeApi({ 'GET /health': answer });
+    renderApp(<LoginPage />, { gateway: fakeGateway(null).gateway, api, route: '/entrar', path: '/entrar', extraRoutes: { '/': home } });
+    await waitFor(() => expect(health(api)).toHaveLength(1));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('E-mail'), 'ana@exemplo.com');
+    await userEvent.type(screen.getByLabelText('Senha'), 'senha-segura');
+    await userEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+    expect(await screen.findByText('Painel')).toBeInTheDocument();
+  });
+
+  it('com sessão aberta, como a da demo, não pede: a API já está em uso', async () => {
+    const api = fakeApi({ 'GET /health': { status: 'ok' } });
+    renderApp(<><LoginPage /><SessionStatus /></>, { gateway: fakeGateway(signedIn(true)).gateway, api, route: '/entrar', path: '/entrar' });
+    expect(await screen.findByText('sessão: signed-in')).toBeInTheDocument();
+    expect(health(api)).toHaveLength(0);
   });
 });
