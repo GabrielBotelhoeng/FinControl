@@ -102,6 +102,21 @@ Entregar um por vez, final e prévia abaixo de 25 MB, e mandar os caminhos com `
 - `$PY` = `C:/Users/botel/AppData/Local/Temp/claude/s/956548005700/scratchpad/voz/Scripts/python`. `<mudos>`: pasta no scratchpad da sessão com só o reel da vez.
 - Clipes de origem (fora do git): `docs/equipe/video/v2/fontes/ia-*.mp4`. Plano herói pronto em `assets/clipes/heroi.mp4`.
 
+### PONTO DE RETOMADA (22/12, 22h20): LER PRIMEIRO, vale sobre tudo o que está abaixo
+**Feito**
+- Gancho B entregue e avisado ao Orquestrador: `docs/equipe/video/v2/ressaca-b-v3.mp4` (27,1 s) e `-previa.mp4` (5,7 MB); -14,0 LUFS, -1,6 dBTP, voz 14,1 dB acima da trilha. Commit 794d6e2, sem push.
+- Gancho C montado, ainda NÃO renderizado: `ia-cozinha.mp4` em `fontes/`, cena `via-cozinha-1`, `ressaca-c.html` e `loop-ressaca-c.jpg` gerados. Os quadros do gancho foram vistos e estão bons.
+- Colab: as duas células terminaram e os dois clipes já foram baixados. Não falta nada lá; a sessão T4 pode ser encerrada. AI Studio: nada pendente.
+
+**Próximo passo (só o gancho C), em `apps/video`**
+1. Render em primeiro plano, com 1 processo (cerca de 4 min; em segundo plano foi encerrado por falta de memória):
+   `mkdir -p $O/mudos-c; HYPERFRAMES_NO_TELEMETRY=1 npx hyperframes@0.10.62 render -c ressaca-c.html --quality delivery --fps 30 --workers 1 -o $O/mudos-c/ressaca-c.mp4`
+2. `export O PY D; bash $O/entrega.sh c`: mixa com a Thunder, faz a prévia, mede, transcreve e gera a folha `$O/final-c.jpg` (olhar).
+   `O`=C:/Users/botel/AppData/Local/Temp/claude/s/851001574581/scratchpad, `PY`=C:/Users/botel/AppData/Local/Temp/claude/s/956548005700/scratchpad/voz/Scripts/python, `D`=../../docs/equipe/video/v2
+   Se o `entrega.sh` tiver sumido, usar os passos 3 a 5 de "Passos por gancho".
+3. Atualizar este arquivo, commit local e `maestri ask "Orquestrador"` com os caminhos, a duração e as medidas; lembrar o crédito "Emojis animados: Google Noto Emoji, CC BY 4.0". Sem push: depois dos dois, o DevOps faz o PR só do código.
+4. Fechar as abas do Colab e do AI Studio abertas por mim.
+
 ### Atualização das 21h20 (vale sobre o "estado ao parar" acima)
 - FEITO: falas do Gemini de B e C (`takes/gemini-aoede-b` e `-c`), `voz_nativa` + `pausa` (B 26,4 s, C 27,5 s; `voz_nativa.py` agora preserva os outros reels), `planos.json` e `efeitos/roteiro.json` dos dois, cena `v41638-12`.
 - Colab: `Untitled1.ipynb` (reabrir por colab.research.google.com > Recentes), painel Terminal disponível. Z-Image em `float16` dá imagem PRETA no T4: usar `bfloat16`. O download pelo cliente do Hugging Face trava: baixar com `curl -C -` em `/content/zimg`.
