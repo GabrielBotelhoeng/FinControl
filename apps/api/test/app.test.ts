@@ -48,6 +48,30 @@ describe('infraestrutura HTTP', () => {
     expect(res.headers['access-control-allow-origin']).toBeUndefined();
   });
 
+  it('o preflight da origem permitida pode ser guardado por 2 horas, com a origem no Vary (E-014)', async () => {
+    const res = await request(app)
+      .options('/api/v1/me')
+      .set('Origin', 'http://localhost:5173')
+      .set('Access-Control-Request-Method', 'GET')
+      .set('Access-Control-Request-Headers', 'authorization');
+    expect(res.status).toBe(204);
+    expect(res.headers['access-control-allow-origin']).toBe('http://localhost:5173');
+    expect(res.headers['access-control-allow-headers']).toBe('authorization');
+    expect(res.headers.vary).toMatch(/\bOrigin\b/);
+    expect(res.headers['access-control-max-age']).toBe('7200');
+  });
+
+  it('o preflight de origem não permitida segue sem liberação nenhuma', async () => {
+    const res = await request(app)
+      .options('/api/v1/me')
+      .set('Origin', 'https://fincontrol-falso.example')
+      .set('Access-Control-Request-Method', 'GET')
+      .set('Access-Control-Request-Headers', 'authorization');
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    expect(res.headers['access-control-allow-headers']).toBeUndefined();
+    expect(res.headers['access-control-max-age']).toBeUndefined();
+  });
+
   it('rate limit separa clientes atrás do proxy (X-Forwarded-For)', async () => {
     const { app: prodApp } = buildTestApp({ config: { ...loadConfig(), NODE_ENV: 'production' } });
     for (let i = 0; i < 300; i++) await request(prodApp).get('/api/v1/health').set('X-Forwarded-For', '203.0.113.1');
