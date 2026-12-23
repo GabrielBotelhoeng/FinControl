@@ -6,7 +6,12 @@ import { computeBalance, ZERO_FLOWS, type AccountFlows } from '../../domain/bala
 import { ConflictError, NotFoundError, UnprocessableError } from '../../http/errors';
 import type { AccountRow, AccountsRepository } from './accounts.repository';
 
-export type AccountsServiceDeps = { repo: AccountsRepository; clock: () => Date };
+export type AccountsServiceDeps = {
+  repo: AccountsRepository;
+  clock: () => Date;
+  /** Roda numa transação com a trava das recorrências da pessoa: nenhuma ocorrência é criada enquanto isso (CodeRabbit PR #53). */
+  withRecurrencesLock: <T>(userId: string, fn: (repo: AccountsRepository) => Promise<T>) => Promise<T>;
+};
 
 export function createAccountsService(deps: AccountsServiceDeps) {
   const { repo } = deps;
@@ -155,7 +160,9 @@ export function createAccountsService(deps: AccountsServiceDeps) {
           `Esta conta paga parcelas pendentes do acordo da dívida "${debtName}". Cancele o acordo ou mova as parcelas para outra conta antes de arquivar.`,
         );
       }
-      return withBalance(userId, await repo.setArchived(userId, id, new Date()));
+      // Sem a trava, uma leitura em outra aba criaria pendentes novos na conta logo depois de arquivada.
+      const archived = await deps.withRecurrencesLock(userId, (locked) => locked.setArchived(userId, id, new Date()));
+      return withBalance(userId, archived);
     },
 
     async unarchive(userId: string, id: string): Promise<AccountDTO> {

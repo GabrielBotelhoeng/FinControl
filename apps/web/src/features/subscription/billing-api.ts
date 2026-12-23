@@ -11,17 +11,28 @@ import type {
 } from '@fincontrol/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../lib/api-context';
-import { SUBSCRIPTION_KEY } from './api';
+import { useAuth } from '../auth/auth-context';
+import { SUBSCRIPTION_KEY, subscriptionAnswered } from './api';
 
 /** As rotas de cobrança devolvem o resumo novo: o cache troca e a tela muda sem recarregar. */
 function useBillingMutation<T>(fn: (input: T) => Promise<SubscriptionDTO>) {
   const qc = useQueryClient();
+  const { currentUserId } = useAuth();
   return useMutation({
     mutationFn: fn,
+    onMutate: () => ({ userId: currentUserId(), askedAt: Date.now() }),
     // Uma busca da assinatura ainda em andamento traria o resumo de antes e apagaria este (como em profile/api.ts).
-    onSuccess: async (sub) => {
+    onSuccess: async (sub, _input, asked) => {
       await qc.cancelQueries({ queryKey: SUBSCRIPTION_KEY });
-      qc.setQueryData(SUBSCRIPTION_KEY, sub);
+      // A conta mudou com a cobrança no ar: o resumo é da anterior. Nada dele entra no cache, e a conta atual busca o seu.
+      if (currentUserId() !== asked.userId) {
+        void qc.invalidateQueries({ queryKey: SUBSCRIPTION_KEY });
+        return;
+      }
+      // Antes de trocar o cache: o AppShell usa a conta e a hora do pedido para atualizar a lembrança do plano (plan-memory.ts).
+      if (subscriptionAnswered(qc, asked)) qc.setQueryData(SUBSCRIPTION_KEY, sub);
+      // Uma consulta pedida depois já respondeu: não dá para saber qual das duas vale, então a assinatura é buscada de novo.
+      else await qc.invalidateQueries({ queryKey: SUBSCRIPTION_KEY });
     },
   });
 }

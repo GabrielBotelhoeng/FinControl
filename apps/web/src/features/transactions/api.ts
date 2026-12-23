@@ -1,5 +1,6 @@
 import type { Frequency, Scope, TransactionDTO, TransactionPage, TransactionType } from '@fincontrol/shared';
 import { useInfiniteQuery } from '@tanstack/react-query';
+import type { ApiClient } from '../../lib/api-client';
 import { useApi } from '../../lib/api-context';
 import { useFinanceMutation } from '../accounts/api';
 
@@ -15,14 +16,15 @@ export type TransactionFilters = {
 
 const PAGE_SIZE = 30;
 
+export const transactionsQuery = (api: ApiClient, filters: TransactionFilters) => ({
+  queryKey: ['transactions', filters],
+  initialPageParam: undefined as string | undefined,
+  queryFn: ({ pageParam }: { pageParam: string | undefined }) => api.get<TransactionPage>('/transactions', { ...filters, cursor: pageParam, limit: PAGE_SIZE }),
+  getNextPageParam: (last: TransactionPage) => last.nextCursor ?? undefined,
+});
+
 export function useTransactions(filters: TransactionFilters) {
-  const api = useApi();
-  return useInfiniteQuery({
-    queryKey: ['transactions', filters],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => api.get<TransactionPage>('/transactions', { ...filters, cursor: pageParam, limit: PAGE_SIZE }),
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
-  });
+  return useInfiniteQuery(transactionsQuery(useApi(), filters));
 }
 
 export function usePayToggle() {

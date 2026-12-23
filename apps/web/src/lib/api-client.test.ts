@@ -63,6 +63,20 @@ describe('createApiClient', () => {
     const { api, onUnauthorized } = setup(jsonResponse(401, { title: 'Não autenticado', status: 401, detail: 'Faça login.' }, 'application/problem+json'));
     await expect(api.get('/me')).rejects.toMatchObject({ status: 401 });
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(onUnauthorized).toHaveBeenCalledWith('tok');
+  });
+
+  it.each([
+    ['outra conta entrou', async () => 'token-da-conta-b'],
+    ['a pessoa já saiu', async () => null],
+    ['a sessão não pôde ser lida', async () => Promise.reject(new Error('sem sessão'))],
+  ])('401 de um pedido antigo não derruba a sessão atual: %s (CodeRabbit, PR #53)', async (_name, later) => {
+    const getToken = vi.fn<() => Promise<string | null>>(later).mockResolvedValueOnce('token-da-conta-a');
+    const onUnauthorized = vi.fn();
+    const fetchFn = vi.fn(async () => jsonResponse(401, { title: 'Não autenticado', status: 401, detail: 'Faça login.' }));
+    const api = createApiClient({ baseUrl: 'http://api', getToken, onUnauthorized, fetchFn });
+    await expect(api.get('/me')).rejects.toMatchObject({ status: 401, message: 'Faça login.' });
+    expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
   it('erro de rede vira ApiError status 0 com mensagem amigável', async () => {

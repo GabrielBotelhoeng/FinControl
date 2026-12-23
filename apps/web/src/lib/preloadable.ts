@@ -1,6 +1,6 @@
-import { createElement, lazy, type ComponentType } from 'react';
+import { createElement, lazy, useEffect, useState, type ComponentType } from 'react';
 
-export type Preloadable<P extends object> = ComponentType<P> & { preload: () => Promise<unknown> };
+export type Preloadable<P extends object> = ComponentType<P> & { preload: () => Promise<unknown>; isLoaded: () => boolean };
 
 /**
  * Um `lazy` que pode ser carregado antes de ser desenhado. Depois do `preload()`, desenha o componente na hora, sem
@@ -26,7 +26,26 @@ export function preloadable<P extends object>(factory: () => Promise<{ default: 
   function Preloaded(props: P) {
     return loaded ? createElement(loaded, props) : createElement(Lazy, props);
   }
-  return Object.assign(Preloaded, { preload: load });
+  return Object.assign(Preloaded, { preload: load, isLoaded: () => loaded !== undefined });
+}
+
+/**
+ * Carrega o pedaço quando ele for necessário (`wanted`) e diz se já dá para desenhar. Quem espera por aqui mostra o próprio
+ * esqueleto, sem `Suspense`: um fallback do Suspense só é trocado 300 ms depois de aparecer, mesmo com o pedaço já pronto
+ * (sub-projeto 28). Se a carga falhar, também libera: o `lazy` tenta de novo e, se não der, o erro cai na rota.
+ */
+export function usePreloaded(page: Pick<Preloadable<object>, 'preload' | 'isLoaded'>, wanted: boolean): boolean {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (!wanted) return;
+    let active = true;
+    const settle = () => active && setSettled(true);
+    page.preload().then(settle, settle);
+    return () => {
+      active = false;
+    };
+  }, [page, wanted]);
+  return settled || page.isLoaded();
 }
 
 /**

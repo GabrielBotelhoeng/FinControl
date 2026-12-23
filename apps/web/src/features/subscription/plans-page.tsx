@@ -12,6 +12,7 @@ import { useSubscription } from './api';
 import { APP_PLANS, yearlyPerMonthCents } from './app-plans';
 import { useChangePlan } from './billing-api';
 import { Checkout, CycleSwitch } from './checkout';
+import { StaleSubscriptionNotice } from './stale-notice';
 import { upgradeButtonLabel, upgradeExplanation, YearlyUpgrade } from './yearly-upgrade';
 
 /**
@@ -19,7 +20,9 @@ import { upgradeButtonLabel, upgradeExplanation, YearlyUpgrade } from './yearly-
  * app, com o "Sair". Quem já assina no cartão troca de plano aqui (M7).
  */
 export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean }) {
-  const { data } = useSubscription();
+  // Desatualizada (a busca falhou): nenhum pagamento novo começa antes de atualizar. O formulário aberto também não envia (checkout.tsx e
+  // yearly-upgrade.tsx); só o QR do Pix já gerado continua.
+  const { data, isRefetchError: stale } = useSubscription();
   const { signOut } = useAuth();
   const navigate = useNavigate();
   const change = useChangePlan();
@@ -86,6 +89,7 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
           Você está no teste do Pro: {data.trialDaysLeft === 1 ? 'falta 1 dia' : `faltam ${data.trialDaysLeft} dias`}.
         </p>
       )}
+      <StaleSubscriptionNotice />
       <CycleSwitch value={cycle} onChange={setPicked} />
       <ul className="grid gap-4 md:grid-cols-2">
         {APP_PLANS.map((plan) => (
@@ -114,11 +118,12 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
               // Sub-projeto 26 (U8): do Essencial anual para o Pro anual, paga-se só a diferença dos dias que faltam.
               <div className="mt-auto grid gap-2">
                 <p className="text-sm text-muted">{upgradeExplanation(upgrade)}</p>
-                <Button onClick={() => setUpgrading(upgrade)}>{upgradeButtonLabel(upgrade)}</Button>
+                <Button disabled={stale} onClick={() => setUpgrading(upgrade)}>{upgradeButtonLabel(upgrade)}</Button>
               </div>
             ) : switching && billing?.paidPlan === plan.id && data?.billingCycle === cycle ? (
               billing.pendingPlan || billing.pendingCycle ? (
                 // Há troca agendada: pedir o plano e o ciclo de hoje desfaz o agendamento na API (M7, CodeRabbit 12).
+                // Vale mesmo com a assinatura desatualizada: não cobra nada, e a API confere.
                 <Button className="mt-auto" variant="secondary" loading={change.isPending} onClick={keepCurrent}>
                   Manter meu plano atual
                 </Button>
@@ -129,7 +134,7 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
                 </Button>
               )
             ) : (
-              <Button className="mt-auto" loading={change.isPending && change.variables?.plan === plan.id} onClick={() => pick(plan.id)}>
+              <Button className="mt-auto" disabled={stale} loading={change.isPending && change.variables?.plan === plan.id} onClick={() => pick(plan.id)}>
                 {switching ? `Mudar para o ${plan.name}` : `Escolher ${plan.name}`}
               </Button>
             )}
@@ -145,7 +150,16 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
       {chosen && !switching && (
         <section aria-label="Pagamento" className="grid gap-4 rounded-[var(--radius-card)] border border-border bg-surface p-6 shadow-panel">
           <h2 className="font-display text-lg font-bold">Pagamento do {APP_PLANS.find((p) => p.id === chosen)!.name}</h2>
-          <Checkout key={`${chosen}-${cycle}`} plan={chosen} cycle={cycle} onDone={() => navigate('/', { replace: true })} />
+          <Checkout
+            key={`${chosen}-${cycle}`}
+            plan={chosen}
+            cycle={cycle}
+            onDone={() => {
+              // Pago: o formulário fecha mesmo se esta tela continuar (a assinatura nova ainda não chegou).
+              setChosen(null);
+              navigate('/', { replace: true });
+            }}
+          />
         </section>
       )}
       {fullScreen && (

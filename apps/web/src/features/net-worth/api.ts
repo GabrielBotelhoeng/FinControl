@@ -1,11 +1,13 @@
 import type { AssetDetailDTO, AssetValuationInput, CreateAssetInput, NetWorthDTO, UpdateAssetInput } from '@fincontrol/shared';
 import { useQuery } from '@tanstack/react-query';
+import type { ApiClient } from '../../lib/api-client';
 import { useApi } from '../../lib/api-context';
 import { useFinanceMutation } from '../accounts/api';
 
+export const netWorthQuery = (api: ApiClient) => ({ queryKey: ['net-worth'], queryFn: () => api.get<NetWorthDTO>('/net-worth') });
+
 export function useNetWorth() {
-  const api = useApi();
-  return useQuery({ queryKey: ['net-worth'], queryFn: () => api.get<NetWorthDTO>('/net-worth') });
+  return useQuery(netWorthQuery(useApi()));
 }
 
 /** `enabled: false` enquanto o bem é excluído, para a invalidação não pedir um recurso apagado. */

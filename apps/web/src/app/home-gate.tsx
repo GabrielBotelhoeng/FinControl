@@ -1,16 +1,17 @@
-import { lazy, Suspense } from 'react';
+import { Suspense, useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import { useAuth } from '../features/auth/auth-context';
 import { AuthLoading, ToLogin } from '../features/auth/require-auth';
 import { useDemoStart } from '../features/auth/use-start-demo';
-import { preloadable } from '../lib/preloadable';
+import { preloadable, usePreloaded } from '../lib/preloadable';
+import { preloadPage } from './pages';
 
 // O site e a biblioteca de animação ficam num pedaço separado do bundle (sub-projeto 17, S3). Pré-carregável: antes de
 // hidratar o HTML estático da `/`, o boot.tsx carrega o pedaço (sub-projeto 18).
 export const SitePage = preloadable(() => import('../features/site/site-page'));
 // O app também é um pedaço próprio: quem vê o site não baixa o app (o formulário de lançamento, o react-hook-form…), e
 // quem tem sessão recebe o modulepreload dele pelo public/theme-init.js, sem esperar (Lighthouse do site).
-const AppShell = lazy(() => import('./app-shell').then((m) => ({ default: m.AppShell })));
+const AppShell = preloadable<object>(() => import('./app-shell').then((m) => ({ default: m.AppShell })));
 
 /** No build (prerender do HTML estático, sub-projeto 18) não há navegador: a `/` é o site, sem sessão. */
 const isServer = () => typeof window === 'undefined';
@@ -56,6 +57,12 @@ export function HomeGate() {
   const { status, isDemo } = useAuth();
   const { pathname } = useLocation();
   const demo = useDemoStart();
+  // Com sessão (ou uma guardada, ainda em conferência), o app e a tela do endereço começam a carregar já (sub-projeto 28).
+  const appComing = status === 'signed-in' || (status === 'loading' && hasStoredSession());
+  const shellReady = usePreloaded(AppShell, appComing);
+  useEffect(() => {
+    if (appComing) void preloadPage(pathname);
+  }, [appComing, pathname]);
   if (status === 'loading') {
     // Sem sessão guardada, a `/` já começa a desenhar o site enquanto o Supabase confere a sessão, em vez do esqueleto
     // (o LCP do site no celular). Se uma sessão aparecer, o portão troca para o app como sempre.
@@ -67,6 +74,7 @@ export function HomeGate() {
   // A falha só segura o site se a sessão ainda for a anônima da demo: quem entrou com a própria conta vê o app.
   const demoInProgress = pathname === '/' && (demo.status === 'pending' || (demo.status === 'failed' && isDemo));
   if (status === 'signed-in' && !demoInProgress) {
+    if (!shellReady) return <AuthLoading />;
     return (
       <Suspense fallback={<AuthLoading />}>
         <AppShell />

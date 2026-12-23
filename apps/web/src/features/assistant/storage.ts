@@ -39,12 +39,13 @@ export function saveConversation(userId: string, messages: AssistantMessage[]) {
   }
 }
 
-/** Ao sair da conta: nenhuma conversa fica na aba para a próxima pessoa. */
-export function forgetConversations() {
+/** Nenhuma conversa fica na aba para a próxima pessoa. `keepUserId`: outra conta já entrou, e só a dela fica. */
+export function forgetConversations(keepUserId?: string) {
+  const keep = keepUserId === undefined ? null : conversationKey(keepUserId);
   try {
     for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
       const key = sessionStorage.key(i);
-      if (key?.startsWith(PREFIX)) sessionStorage.removeItem(key);
+      if (key?.startsWith(PREFIX) && key !== keep) sessionStorage.removeItem(key);
     }
   } catch {
     // sem armazenamento: nada a apagar

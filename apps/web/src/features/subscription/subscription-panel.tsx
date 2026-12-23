@@ -11,6 +11,7 @@ import { useSubscription } from './api';
 import { useCancelSubscription, useChangeCard } from './billing-api';
 import { formatDayMonth } from './blocked-screen';
 import { CardForm } from './card-form';
+import { StaleSubscriptionNotice } from './stale-notice';
 import { upgradeButtonLabel, upgradeExplanation, YearlyUpgrade } from './yearly-upgrade';
 
 const PLAN = { essential: 'Essencial', pro: 'Pro' } as const;
@@ -34,7 +35,7 @@ function title(sub: SubscriptionDTO): string {
 
 /** Perfil → Assinatura (M8): plano, próxima cobrança, cartão, trocar plano, trocar cartão e cancelar. */
 export function SubscriptionPanel() {
-  const { data: sub } = useSubscription();
+  const { data: sub, isRefetchError: stale } = useSubscription();
   const cancel = useCancelSubscription();
   const changeCard = useChangeCard();
   const [confirm, setConfirm] = useState(false);
@@ -71,6 +72,7 @@ export function SubscriptionPanel() {
           <p className="text-sm text-muted">Pago no Pix. Vence em {formatDate(todayInSaoPaulo(new Date(b.currentPeriodEnd)))}.</p>
         )}
       </div>
+      <StaleSubscriptionNotice />
       {b.upgradePayment?.status === 'held' && (
         // Pago mas o Pro não foi aplicado: o aviso aparece mesmo sem cotação (o upgrade fica bloqueado até o acerto).
         <p role="alert" className="rounded-[var(--radius-control)] bg-banana-soft px-4 py-3 text-sm font-semibold">
@@ -81,7 +83,7 @@ export function SubscriptionPanel() {
         // Sub-projeto 26 (U8): do Essencial anual para o Pro anual, paga-se só a diferença dos dias que faltam.
         <div className="grid gap-2">
           <p className="text-sm text-muted">{upgradeExplanation(b.yearlyUpgrade)}</p>
-          <Button className="justify-self-start" onClick={() => setUpgrading(b.yearlyUpgrade)}>
+          <Button className="justify-self-start" disabled={stale} onClick={() => setUpgrading(b.yearlyUpgrade)}>
             {upgradeButtonLabel(b.yearlyUpgrade)}
           </Button>
         </div>
@@ -106,7 +108,11 @@ export function SubscriptionPanel() {
       </div>
       {upgrading && (
         <Dialog open onOpenChange={(o) => !o && setUpgrading(null)} title="Mudar para o Pro anual" description="Pague a diferença no cartão ou no Pix.">
-          <YearlyUpgrade quote={upgrading} onDone={() => setUpgrading(null)} />
+          <div className="grid gap-4">
+            {/* O aviso do painel fica atrás da janela. */}
+            <StaleSubscriptionNotice />
+            <YearlyUpgrade quote={upgrading} onDone={() => setUpgrading(null)} />
+          </div>
         </Dialog>
       )}
       {confirm && (

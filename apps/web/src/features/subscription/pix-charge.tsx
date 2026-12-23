@@ -77,7 +77,7 @@ function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid }: PixF
     return (
       <div className="grid gap-3">
         <p className="text-sm text-muted">{intro}</p>
-        <Button loading={request.isPending} onClick={generate}>
+        <Button disabled={sub.isRefetchError} loading={request.isPending} onClick={generate}>
           Gerar QR code do Pix
         </Button>
       </div>
@@ -90,7 +90,7 @@ function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid }: PixF
         <p role="status" className="text-sm font-semibold">
           {phase === 'grace' ? 'Este código venceu. Se você já pagou, ainda estamos conferindo.' : 'Este código venceu.'}
         </p>
-        <Button loading={request.isPending} onClick={generate}>
+        <Button disabled={sub.isRefetchError} loading={request.isPending} onClick={generate}>
           Gerar outro
         </Button>
       </div>

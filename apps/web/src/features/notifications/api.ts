@@ -2,6 +2,7 @@ import type { NotificationListDTO } from '@fincontrol/shared';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useLocation } from 'react-router';
+import type { ApiClient } from '../../lib/api-client';
 import { useApi } from '../../lib/api-context';
 
 const KEY = ['notifications'];
@@ -13,13 +14,14 @@ async function replaceList(queryClient: QueryClient, list: NotificationListDTO) 
   queryClient.setQueryData(KEY, list);
 }
 
+export const notificationsQuery = (api: ApiClient) => ({ queryKey: KEY, queryFn: () => api.get<NotificationListDTO>('/notifications'), staleTime: STALE_MS });
+
 /**
  * N10: busca ao abrir o app, ao voltar para a aba e ao trocar de tela com o dado velho (60 s,
  * `useRefreshOnNavigation`); mudanças nos dados invalidam a chave. Sem intervalo fixo: cada busca grava a memória dos avisos.
  */
 export function useNotifications() {
-  const api = useApi();
-  return useQuery({ queryKey: KEY, queryFn: () => api.get<NotificationListDTO>('/notifications'), staleTime: STALE_MS, refetchOnWindowFocus: true });
+  return useQuery({ ...notificationsQuery(useApi()), refetchOnWindowFocus: true });
 }
 
 /**

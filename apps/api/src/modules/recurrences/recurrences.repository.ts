@@ -55,6 +55,17 @@ function toUpdateData(p: Partial<RecurrenceData>): Prisma.RecurrenceUncheckedUpd
   };
 }
 
+function datesByRecurrence(rows: { recurrenceId: string | null; occurrenceDate: Date | null }[]): Map<string, Set<DateOnly>> {
+  const map = new Map<string, Set<DateOnly>>();
+  for (const { recurrenceId, occurrenceDate } of rows) {
+    if (!recurrenceId || !occurrenceDate) continue;
+    const set = map.get(recurrenceId) ?? new Set<DateOnly>();
+    set.add(toDateOnly(occurrenceDate));
+    map.set(recurrenceId, set);
+  }
+  return map;
+}
+
 export function createRecurrencesRepository(db: DbClient) {
   return {
     async create(userId: string, d: RecurrenceData): Promise<RecurrenceRow> {
@@ -105,13 +116,7 @@ export function createRecurrencesRepository(db: DbClient) {
 
     async skipsFor(recurrenceIds: string[]): Promise<Map<string, Set<DateOnly>>> {
       const rows = await db.recurrenceSkip.findMany({ where: { recurrenceId: { in: recurrenceIds } } });
-      const map = new Map<string, Set<DateOnly>>();
-      for (const r of rows) {
-        const set = map.get(r.recurrenceId) ?? new Set<DateOnly>();
-        set.add(toDateOnly(r.occurrenceDate));
-        map.set(r.recurrenceId, set);
-      }
-      return map;
+      return datesByRecurrence(rows);
     },
 
     async addSkip(recurrenceId: string, occurrenceDate: DateOnly): Promise<void> {
@@ -133,6 +138,23 @@ export function createRecurrencesRepository(db: DbClient) {
         where: { userId, recurrenceId: fromId, occurrenceDate: { gte: fromDateOnly(fromDate) } },
         data: { recurrenceId: toId },
       });
+    },
+
+    /**
+     * Trava as recorrências da pessoa até o fim da transação (CodeRabbit PR #53): criar ocorrências, editar "desta em
+     * diante", excluir e arquivar uma conta acontecem um de cada vez. É sempre a primeira trava, antes da linha da série.
+     */
+    async lockUser(userId: string): Promise<void> {
+      await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('recurrences'), hashtext(${userId}))`;
+    },
+
+    /** Datas de ocorrência que já existem em cada série, até `until`. */
+    async existingOccurrences(userId: string, recurrenceIds: string[], until: DateOnly): Promise<Map<string, Set<DateOnly>>> {
+      const rows = await db.transaction.findMany({
+        where: { userId, recurrenceId: { in: recurrenceIds }, occurrenceDate: { lte: fromDateOnly(until) } },
+        select: { recurrenceId: true, occurrenceDate: true },
+      });
+      return datesByRecurrence(rows);
     },
 
     /** Trava a série até o fim da transação (auditoria final): duas edições ao mesmo tempo não se cruzam. */

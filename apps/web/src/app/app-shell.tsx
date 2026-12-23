@@ -1,5 +1,6 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { LayoutGrid, Lock, Plus, Sparkles } from 'lucide-react';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { Button } from '../components/ui/button';
 import { Dialog } from '../components/ui/dialog';
@@ -9,12 +10,14 @@ import { ListSkeleton } from '../components/ui/states';
 import { useAuth } from '../features/auth/auth-context';
 import { cn } from '../lib/cn';
 import { NotificationBell } from '../features/notifications/bell';
-import { useProLocked, useSubscription } from '../features/subscription/api';
+import { subscriptionAnswer, useProLocked, useSubscription } from '../features/subscription/api';
 import { BlockedScreen } from '../features/subscription/blocked-screen';
+import { rememberPlan } from '../features/subscription/plan-memory';
 import { PixRenewalBanner } from '../features/subscription/pix-renewal-banner';
 import { TrialBanner } from '../features/subscription/trial-banner';
 import { TransactionForm } from '../features/transactions/transaction-form';
 import { BAR_ITEMS, isInMore, MORE_ITEMS, NAV_ITEMS } from './nav';
+import { usePageDataAhead } from './page-data';
 
 const PlansPage = lazy(() => import('../features/subscription/plans-page'));
 
@@ -83,7 +86,8 @@ function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
 }
 
 export function AppShell() {
-  const { isDemo } = useAuth();
+  const { isDemo, user } = useAuth();
+  const userId = user?.id;
   const locked = useProLocked();
   const { pathname } = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -100,8 +104,17 @@ export function AppShell() {
 
   const subscriptionQuery = useSubscription();
   const subscription = subscriptionQuery.data;
-  // E-004: nada do app monta (nem as consultas dele) antes de saber se a conta está bloqueada. Com erro, segue: a API
-  // continua barrando.
+  const queryClient = useQueryClient();
+  // `dataUpdatedAt`: uma resposta nova conta mesmo com o conteúdo igual, porque o React Query mantém o mesmo objeto.
+  const { dataUpdatedAt } = subscriptionQuery;
+  useEffect(() => {
+    const answer = subscriptionAnswer(queryClient);
+    // Só a resposta pedida por esta conta.
+    if (userId && subscription && answer?.userId === userId) rememberPlan(userId, subscription, answer.askedAt);
+  }, [userId, subscription, dataUpdatedAt, queryClient]);
+  // Sub-projeto 28: os dados da tela saem junto com a assinatura, se a conta estava liberada na última visita.
+  usePageDataAhead();
+  // E-004: nada do app monta antes de saber se a conta está bloqueada. Com erro, segue: a API continua barrando.
   if (subscriptionQuery.isPending) {
     return (
       <main aria-busy="true" className="mx-auto w-full max-w-6xl px-5 py-8 md:px-10">

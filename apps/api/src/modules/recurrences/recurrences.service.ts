@@ -57,29 +57,42 @@ export function createRecurrencesService(deps: RecurrencesServiceDeps) {
     return rec;
   }
 
-  /** Cria as ocorrências que faltam até `until` (no máximo hoje + 366 dias). É idempotente (spec 5.3). */
-  function materialize(userId: string, until: DateOnly): Promise<void> {
-    return materializeWith({ repo, transactions }, userId, until);
+  /**
+   * Cria as ocorrências que faltam até `until` (no máximo hoje + 366 dias). É idempotente (spec 5.3).
+   * Quase toda leitura não tem nada a criar: a primeira conferência é sem trava e sem escrita. Só quando falta algo
+   * abre a transação, trava e relê tudo, para uma exclusão confirmada nunca ser desfeita (CodeRabbit PR #53).
+   */
+  async function materialize(userId: string, until: DateOnly): Promise<void> {
+    if ((await missingOccurrences({ repo, transactions }, userId, until)).length === 0) return;
+    await inTransaction((scoped) => materializeWith(scoped, userId, until));
+  }
+
+  /** Precisa rodar numa transação: a trava tem de valer da releitura até a gravação. */
+  async function materializeWith(scoped: Repos, userId: string, until: DateOnly, onlyId?: string): Promise<void> {
+    await scoped.repo.lockUser(userId);
+    const rows = await missingOccurrences(scoped, userId, until, onlyId);
+    if (rows.length > 0) await scoped.transactions.insertMany(userId, rows);
   }
 
   /** `onlyId`: dentro da transação de uma edição, só a série editada (as outras ficam para a próxima leitura). */
-  async function materializeWith({ repo, transactions }: Repos, userId: string, until: DateOnly, onlyId?: string): Promise<void> {
+  async function missingOccurrences({ repo }: Repos, userId: string, until: DateOnly, onlyId?: string): Promise<NewTransaction[]> {
     const limit = minDate(until, addDays(today(), HORIZON_DAYS));
     const recs = (await repo.listForMaterialization(userId, limit)).filter((r) => !onlyId || r.id === onlyId);
-    if (recs.length === 0) return;
-    const skips = await repo.skipsFor(recs.map((r) => r.id));
+    if (recs.length === 0) return [];
+    const ids = recs.map((r) => r.id);
+    const [skips, existing] = await Promise.all([repo.skipsFor(ids), repo.existingOccurrences(userId, ids, limit)]);
     const rows: NewTransaction[] = [];
     for (const rec of recs) {
       const skipped = skips.get(rec.id);
       for (const date of occurrenceDates({ frequency: rec.frequency, startDate: rec.startDate, endDate: rec.endDate, until: limit })) {
-        if (skipped?.has(date)) continue;
+        if (skipped?.has(date) || existing.get(rec.id)?.has(date)) continue;
         rows.push({
           ...templateOf(rec), status: 'pending', dueDate: date, paidDate: null, recurrenceId: rec.id, occurrenceDate: date,
           invoiceMonth: null, installmentNumber: null, installmentTotal: null, installmentGroupId: null,
         });
       }
     }
-    await transactions.insertMany(userId, rows);
+    return rows;
   }
 
   async function createSeries(
@@ -109,6 +122,7 @@ export function createRecurrencesService(deps: RecurrencesServiceDeps) {
    */
   async function lockFresh({ repo, transactions }: Repos, userId: string, stale: TransactionRow): Promise<{ tx: TransactionRow; rec: RecurrenceRow }> {
     if (!stale.recurrenceId) throw new NotFoundError('Recorrência');
+    await repo.lockUser(userId);
     await repo.lock(userId, stale.recurrenceId);
     const tx = await transactions.findById(userId, stale.id);
     if (!tx) throw new NotFoundError('Lançamento');
@@ -215,8 +229,12 @@ export function createRecurrencesService(deps: RecurrencesServiceDeps) {
     });
   }
 
-  function removeSingle(userId: string, tx: TransactionRow): Promise<void> {
+  function removeSingle(userId: string, stale: TransactionRow): Promise<void> {
     return inTransaction(async ({ repo, transactions }) => {
+      await repo.lockUser(userId);
+      // Relido sob a trava: uma edição pode ter levado o lançamento para outra série, e o pulo tem de ir para a atual.
+      const tx = await transactions.findById(userId, stale.id);
+      if (!tx) throw new NotFoundError('Lançamento');
       await transactions.delete(userId, tx.id);
       if (tx.recurrenceId && tx.occurrenceDate) await repo.addSkip(tx.recurrenceId, tx.occurrenceDate);
     });

@@ -1,10 +1,12 @@
 import type { ReportDTO, YearMonth } from '@fincontrol/shared';
 import { useQuery } from '@tanstack/react-query';
+import type { ApiClient } from '../../lib/api-client';
 import { useApi } from '../../lib/api-context';
 
+export const reportQuery = (api: ApiClient, from: YearMonth, to: YearMonth) => ({ queryKey: ['reports', from, to], queryFn: () => api.get<ReportDTO>('/reports', { from, to }) });
+
 export function useReport(from: YearMonth, to: YearMonth) {
-  const api = useApi();
-  return useQuery({ queryKey: ['reports', from, to], queryFn: () => api.get<ReportDTO>('/reports', { from, to }) });
+  return useQuery(reportQuery(useApi(), from, to));
 }
 
 export type ExportKind = 'pdf' | 'xlsx' | 'csv';

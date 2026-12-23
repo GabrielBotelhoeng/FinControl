@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react';
-import { Suspense } from 'react';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Suspense, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { preloadable, retrying } from './preloadable';
+import { preloadable, retrying, usePreloaded } from './preloadable';
 
 const Page = ({ label }: { label: string }) => <p>{label}</p>;
 
@@ -52,6 +53,57 @@ describe('preloadable (sub-projeto 18: hidratar sem jogar fora o HTML estático)
     render(<Lazy label="de novo" />);
     expect(screen.getByText('de novo')).toBeInTheDocument();
   });
+});
+
+describe('usePreloaded (esperar o pedaço sem Suspense, sub-projeto 28)', () => {
+  function Gate({ page: Lazy, wanted = true }: { page: ReturnType<typeof preloadable<{ label: string }>>; wanted?: boolean }) {
+    if (!usePreloaded(Lazy, wanted)) return <p>esperando</p>;
+    return (
+      <Suspense fallback={<p>suspendeu</p>}>
+        <Lazy label="pagina" />
+      </Suspense>
+    );
+  }
+
+  it('espera o pedaço e desenha a página sem passar pelo fallback do Suspense', async () => {
+    let arrive: (m: { default: typeof Page }) => void = () => {};
+    const Lazy = preloadable(() => new Promise<{ default: typeof Page }>((resolve) => (arrive = resolve)));
+    render(<Gate page={Lazy} />);
+    expect(screen.getByText('esperando')).toBeInTheDocument();
+    await act(async () => arrive({ default: Page }));
+    expect(screen.getByText('pagina')).toBeInTheDocument();
+  });
+
+  it('sem precisar da página, não carrega nada', () => {
+    const factory = vi.fn(() => Promise.resolve({ default: Page }));
+    render(<Gate page={preloadable(factory)} wanted={false} />);
+    expect(factory).not.toHaveBeenCalled();
+  });
+
+  it('se a carga falhar, deixa o lazy tentar de novo (e cair no erro da rota), sem esperar para sempre', async () => {
+    let calls = 0;
+    const Lazy = preloadable(() => (++calls === 1 ? Promise.reject<{ default: typeof Page }>(new Error('rede')) : Promise.resolve({ default: Page })));
+    render(<Gate page={Lazy} />);
+    expect(await screen.findByText('pagina')).toBeInTheDocument();
+    expect(calls).toBe(2);
+  });
+});
+
+it('a página desenhada pelo lazy não é remontada (nem perde o estado) quando é redesenhada depois da carga', async () => {
+  const Counter = ({ label }: { label: string }) => {
+    const [n, setN] = useState(0);
+    return <button onClick={() => setN(n + 1)}>{`${label} ${n}`}</button>;
+  };
+  const Lazy = preloadable(() => Promise.resolve({ default: Counter }));
+  const ui = (label: string) => (
+    <Suspense fallback={<p>carregando</p>}>
+      <Lazy label={label} />
+    </Suspense>
+  );
+  const { rerender } = render(ui('a'));
+  await userEvent.click(await screen.findByRole('button', { name: 'a 0' }));
+  rerender(ui('b'));
+  expect(screen.getByRole('button', { name: 'b 1' })).toBeInTheDocument();
 });
 
 describe('retrying (carga do pedaço da página antes de hidratar)', () => {
