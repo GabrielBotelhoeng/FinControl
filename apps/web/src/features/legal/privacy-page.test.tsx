@@ -56,6 +56,6 @@ describe('PrivacyPage', () => {
     const server = (await screen.findAllByText(/Avisos no celular e no navegador:/))[0]!.closest('li');
     expect(server).toHaveTextContent(/sessão expirar/);
     expect(server).toHaveTextContent(/pedido para apagá-la falhar/);
-    expect(server).toHaveTextContent(/até o próximo envio de aviso falhar, e então é apagada/);
+    expect(server).toHaveTextContent(/pode ficar no servidor e é apagada em um envio posterior, se for identificada como inválida ou se o envio falhar após mais de 30 dias sem sucesso/);
   });
 });

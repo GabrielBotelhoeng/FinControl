@@ -49,8 +49,8 @@ export default function PrivacyPage() {
           <li>
             <strong>Avisos no celular e no navegador:</strong> se você ligar os avisos, guardamos no nosso servidor a inscrição do
             aparelho (o endereço técnico do serviço de avisos do seu navegador) até você desligar os avisos ou sair da conta. Se a sua
-            sessão expirar, se outra conta entrar sem você ter saído ou se o pedido para apagá-la falhar, ela fica no servidor até o
-            próximo envio de aviso falhar, e então é apagada.
+            sessão expirar, se outra conta entrar sem você ter saído ou se o pedido para apagá-la falhar, ela pode ficar no servidor
+            e é apagada em um envio posterior, se for identificada como inválida ou se o envio falhar após mais de 30 dias sem sucesso.
           </li>
           <li>
             <strong>Modo demonstração:</strong> o botão “Experimentar sem cadastro” cria um usuário anônimo, sem nome real nem e-mail, com
