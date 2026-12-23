@@ -104,7 +104,7 @@ Entregar um por vez, final e prévia abaixo de 25 MB, e mandar os caminhos com `
 
 ### PONTO DE RETOMADA (22/12, 22h20): LER PRIMEIRO, vale sobre tudo o que está abaixo
 **Feito**
-- Gancho B entregue e avisado ao Orquestrador: `docs/equipe/video/v2/ressaca-b-v3.mp4` (27,1 s) e `-previa.mp4` (5,7 MB); -14,0 LUFS, -1,6 dBTP, voz 14,1 dB acima da trilha. Commit 794d6e2, sem push.
+- Gancho B v3 entregue ao usuário (o Orquestrador mandou a prévia), antes das correções abaixo: `docs/equipe/video/v2/ressaca-b-v3.mp4` (27,1 s) e `-previa.mp4` (5,7 MB); -14,0 LUFS, -1,6 dBTP, voz 14,1 dB acima da trilha. Commit 794d6e2, sem push.
 - Gancho C montado, ainda NÃO renderizado: `ia-cozinha.mp4` em `fontes/`, cena `via-cozinha-1`, `ressaca-c.html` e `loop-ressaca-c.jpg` gerados. Os quadros do gancho foram vistos e estão bons.
 - Colab: as duas células terminaram e os dois clipes já foram baixados. Não falta nada lá; a sessão T4 pode ser encerrada. AI Studio: nada pendente.
 
