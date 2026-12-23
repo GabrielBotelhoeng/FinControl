@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ArrowRight, Briefcase, ShoppingCart, Sparkles, Utensils, Wallet, type LucideIcon } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { z } from 'zod';
@@ -11,6 +11,7 @@ import { Logo } from '../../components/ui/logo';
 import { HeroAmount } from '../../components/ui/money';
 import { Panel } from '../../components/ui/panel';
 import { Segmented } from '../../components/ui/segmented';
+import { useApi } from '../../lib/api-context';
 import { PALETTE } from '../../lib/palette';
 import { useAuth } from './auth-context';
 import { translateAuthError } from './gateway';
@@ -88,8 +89,24 @@ function AgeNotice({ className }: { className?: string }) {
   );
 }
 
+/**
+ * E-014: acorda a API enquanto a pessoa digita, para o app não esperar a partida fria depois do login. Uma vez por abertura
+ * da tela; a resposta e os erros não importam. Com sessão aberta (a demo também), não pede: a API já está em uso.
+ */
+function useWakeApi() {
+  const api = useApi();
+  const { status } = useAuth();
+  const asked = useRef(false);
+  useEffect(() => {
+    if (status !== 'signed-out' || asked.current) return;
+    asked.current = true;
+    api.get('/health').catch(() => undefined);
+  }, [api, status]);
+}
+
 export function LoginPage() {
   const { gateway } = useAuth();
+  useWakeApi();
   const demo = useStartDemo();
   const navigate = useNavigate();
   const location = useLocation();
