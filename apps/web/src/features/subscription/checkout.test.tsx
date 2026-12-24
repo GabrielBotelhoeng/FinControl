@@ -340,7 +340,7 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
       ['a API já responde approved', (s: { sub: SubscriptionDTO }) => ((s.sub = ACTIVE), { status: 'approved', attemptId: 'ORD1' })],
       ['o pagamento do QR chega na consulta', { orderId: 'ORD1', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }],
     ])('conta nova, e o app abre assim que o plano chega (%s): as boas-vindas aparecem uma vez, e a pessoa vai para o início', async (_name, answer) => {
-      const { state } = await pay(
+      const paying = pay(
         answer,
         <>
           <AppShell />
@@ -348,7 +348,9 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
         </>,
         '/planos',
       );
-      expect(screen.getByTestId('caminho')).toHaveTextContent('/planos');
+      // Antes do primeiro clique: com `approved`, a ida para o início pode chegar assim que o Pix é pedido.
+      expect(screen.getByTestId('caminho').textContent).toBe('/planos');
+      const { state } = await paying;
       state.sub = ACTIVE;
       await act(() => vi.advanceTimersByTimeAsync(5_100));
       expect((await screen.findAllByRole('navigation', { name: 'Principal' })).length).toBeGreaterThan(0);
