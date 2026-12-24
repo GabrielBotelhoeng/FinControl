@@ -65,7 +65,7 @@ Se a resposta da criação se perde, a assinatura pode existir no Mercado Pago s
 
 **Não estornar se existir `charge-applied:<cobrança>`**: a pessoa recebeu o acesso por ela. Conferir sempre antes, também quando o pedido de estorno vier do log e não da lista.
 
-**O registro é feito** pelo aviso da cobrança (`subscription_authorized_payment`) e por quem cancela a sobra (a tentativa seguinte, o aviso ou a rotina diária), que lê as cobranças dela logo depois. Se a API cair ou a leitura falhar nesse meio, a rotina diária registra: antes de todo cancelamento feito pela API fica a linha `preapproval-canceled:<assinatura>` (tipo `preapproval_canceled`, `resource_id` = `<conta>:<assinatura>`), e a rotina relê as cobranças das anotadas nas últimas 48 h que não estão mais ligadas a nenhuma conta. A linha é só essa anotação: não quer dizer que há algo a estornar.
+**O registro é feito** pelo aviso da cobrança (`subscription_authorized_payment`) e por quem cancela a sobra (a tentativa seguinte, o aviso ou a rotina diária), que lê as cobranças dela logo depois. Se a API cair ou a leitura falhar nesse meio, a rotina diária registra: a API anota o que cancela na linha `preapproval-canceled:<assinatura>` (tipo `preapproval_canceled`, `resource_id` = `<conta>:<assinatura>`), e a rotina, depois de cancelar as vivas e por até 60 s, relê as cobranças das anotadas nas últimas 48 h que não estão mais ligadas a nenhuma conta. A anotação vem **antes** do cancelamento, num commit próprio, nas sobras, na troca do cartão pelo Pix e na exclusão da conta. Quando a pessoa cancela no Perfil, ela vem **depois**, na mesma transação que grava o cancelamento. Quando outra assinatura toma o lugar da anterior (também da pausada), ela é gravada junto com a nova. A linha é só essa anotação: não quer dizer que há algo a estornar.
 
 Abrir a assinatura no painel do Mercado Pago e procurar cobranças aprovadas só quando:
 
@@ -84,6 +84,8 @@ A busca feita ao assinar filtra pelo e-mail do pagador. Se a pessoa trocar de e-
 3. No painel do Mercado Pago, abrir a assinatura: é a parte do `resource_id` **depois** dos dois-pontos (antes deles está a conta). Se ela ainda estiver viva (o cancelamento falhou), conferir que não é a de nenhuma conta: `select user_id from subscriptions where provider_ref = '<assinatura>';`. Zero linhas: cancelar no painel **antes** de estornar, senão ela cobra de novo. Com uma linha, ela é a assinatura em uso: não cancelar nem estornar, e avisar o Backend.
 4. Estornar a cobrança.
 5. Não apagar a linha: ela é o histórico. O `billing:settle-upgrade` não trata este caso (ele só acerta upgrade retido).
+
+**Excluir a conta** cancela antes todas as assinaturas vivas dela: as achadas pela busca (pelo e-mail de hoje), a atual e as anotadas em `preapproval-canceled`, que cobrem quem trocou de e-mail. Se não der para conferir ou cancelar todas, a resposta é 503 e nada é apagado (log "não foi possível cancelar as assinaturas antes de apagar a conta"). Por isso, com o Mercado Pago fora do ar, ninguém consegue excluir a conta, nem quem nunca pagou: uma resposta perdida ao assinar não deixa rastro aqui. É tentar de novo depois.
 
 `strays.unknown` maior que zero: há assinatura viva cuja referência não é de nenhuma conta deste banco. A rotina não a cancela; conferir no painel.
 

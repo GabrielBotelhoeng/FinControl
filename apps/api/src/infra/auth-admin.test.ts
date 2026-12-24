@@ -31,6 +31,16 @@ describe('logins no Supabase Auth (SP29)', () => {
   });
 });
 
+describe('e-mail da conta, para achar as assinaturas antes de excluir', () => {
+  it('devolve o e-mail; login apagado ou sem e-mail é nulo; falha lança, para nada ser apagado', async () => {
+    const user = { id: USER_ID, email: 'pessoa@fincontrol.dev', created_at: '2026-11-01T00:00:00Z' };
+    expect(await authAnswering(200, user).admin.emailOf(USER_ID)).toBe('pessoa@fincontrol.dev');
+    expect(await authAnswering(200, { ...user, email: '' }).admin.emailOf(USER_ID)).toBeNull();
+    expect(await authAnswering(404, { code: 404, error_code: 'user_not_found', msg: 'User not found' }).admin.emailOf(USER_ID)).toBeNull();
+    await expect(authAnswering(500, { message: 'x' }).admin.emailOf(USER_ID)).rejects.toThrow(/ler/);
+  });
+});
+
 describe('exclusão no Supabase Auth (E-010)', () => {
   it('apaga o usuário', async () => {
     const { fn, admin } = authAnswering(200, {});

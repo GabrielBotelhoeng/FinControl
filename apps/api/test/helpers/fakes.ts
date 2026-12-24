@@ -3,13 +3,19 @@ import { CYCLE_MONTHS, PLAN_PRICES_CENTS } from '@fincontrol/shared';
 import { AuthRefusedError, type AuthAdmin, type AuthUser } from '../../src/infra/auth-admin';
 import { MercadoPagoError, type MercadoPagoClient, type MpAuthorizedPayment, type MpOrder, type MpPayment, type MpPreapproval } from '../../src/infra/mercadopago-client';
 
-export function fakeAuthAdmin(): AuthAdmin & { deleted: string[]; failNext: boolean; refuseNext: boolean; users: AuthUser[]; failList: boolean } {
+export function fakeAuthAdmin(): AuthAdmin & { deleted: string[]; failNext: boolean; refuseNext: boolean; users: AuthUser[]; emails: Map<string, string>; failList: boolean } {
   const deleted: string[] = [];
   /** Os logins que o Auth lista (SP29). */
   const users: AuthUser[] = [];
+  /** O e-mail de hoje de cada login; sem entrada, é como um login que não existe mais. */
+  const emails = new Map<string, string>();
   const fake = {
     deleted,
     users,
+    emails,
+    async emailOf(userId: string) {
+      return emails.get(userId) ?? null;
+    },
     /** A listagem de logins falha. */
     failList: false,
     async listUsers(page: number, perPage: number) {

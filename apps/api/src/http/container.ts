@@ -65,6 +65,7 @@ export function buildContainer(deps: AppDeps) {
     repo: createBillingRepository(deps.db), mp: mercadoPago, clock: deps.clock, logger: deps.logger, webOrigin: deps.config.WEB_ORIGIN,
     testPayerEmail: MP_TEST_PAYER_EMAIL ?? null, webhookSecret: MP_WEBHOOK_SECRET ?? null, enforced: deps.config.BILLING_ENFORCED,
     recoverDelaysMs: deps.config.NODE_ENV === 'test' ? [0, 5, 5] : undefined,
+    accountEmail: (userId) => deps.authAdmin.emailOf(userId),
   });
   const provisioner = createProvisioner(deps.db, { clock: deps.clock, courtesyEmails: deps.config.COURTESY_EMAILS, enforced: deps.config.BILLING_ENFORCED });
   const profile = createProfileService({

@@ -3,7 +3,7 @@ import { CYCLE_MONTHS, PLAN_PRICES_CENTS, planFromPrice, type BillingCycle, type
 import { addMonthsUtc, trialEndFrom, yearlyUpgradeOffer, type SubscriptionState } from '../../domain/plans';
 import { ConflictError, ForbiddenError, ServiceUnavailableError, UnauthorizedError, UnprocessableError } from '../../http/errors';
 import type { Logger } from '../../infra/logger';
-import { isCanceledStatus, maskForLog, MercadoPagoError, type CreatePreapprovalInput, type MercadoPagoClient, type MpOrder, type MpPreapproval } from '../../infra/mercadopago-client';
+import { isCanceledStatus, isLiveStatus, maskForLog, MercadoPagoError, type CreatePreapprovalInput, type MercadoPagoClient, type MpOrder, type MpPreapproval } from '../../infra/mercadopago-client';
 import { verifyMercadoPagoSignature } from '../../infra/mercadopago-signature';
 import type { AuthClaims } from '../../infra/token-verifier';
 import { emailHash } from '../subscriptions/subscriptions.repository';
@@ -27,6 +27,10 @@ const SUBSCRIBE_TIMEOUT_MS = 90_000;
 const CREATE_RESERVE_MS = 50_000;
 /** Por quanto tempo a rotina diária relê as cobranças do que cancelamos: duas rodadas, se uma falhar. */
 const CANCELED_WINDOW_MS = 48 * 3_600_000;
+/** O limite dessa releitura: a função da rotina diária tem 300 s para tudo. O que faltar fica para o dia seguinte. */
+const REREAD_LIMIT_MS = 60_000;
+/** Achar e cancelar tudo antes de apagar a conta: bem abaixo da posse da exclusão (10 min) e do limite da função. */
+const DELETE_LIMIT_MS = 120_000;
 /** O que sobra do limite da trava para gravar a assinatura recuperada: a procura da resposta perdida para antes disso. */
 const SAVE_RESERVE_MS = 2_000;
 /** Uma assinatura cobrada na hora nasce depois do pedido: a folga é só para a diferença entre os relógios. */
@@ -56,6 +60,10 @@ export type BillingServiceDeps = {
   enforced: boolean;
   /** Esperas antes de cada procura da assinatura cuja resposta se perdeu; os testes usam esperas curtas. */
   recoverDelaysMs?: readonly number[];
+  /** O e-mail de hoje da conta, para achar as assinaturas dela antes de excluir; nulo = sem login. Lança se não der para ler. */
+  accountEmail?: (userId: string) => Promise<string | null>;
+  /** O limite da releitura das cobranças na rotina diária; só os testes mudam. */
+  rereadLimitMs?: number;
   /** O limite da trava ao assinar; só os testes mudam. */
   subscribeTimeoutMs?: number;
 };
@@ -610,9 +618,10 @@ export function createBillingService(deps: BillingServiceDeps) {
           return 'held' as const;
         }
         if (sub && cardAgreement(sub)) {
+          // Antes de cancelar e num commit próprio: se a API cair no meio, a cobrança do cartão não se perde.
+          await deps.repo.noteCanceled(match[1]!.toLowerCase(), sub.providerRef, deps.clock());
           await cancelForWebhook(mp, sub.providerRef);
           await ops.markCanceled(sub.providerRef, deps.clock());
-          await ops.noteCanceled(sub.providerRef, deps.clock());
           deps.logger.info({ orderId: id, preapprovalId: sub.providerRef }, 'cartão cancelado para o Pix pago tomar o lugar');
         }
         return ops.applyPix(order.id, plan, deps.clock());
@@ -724,6 +733,30 @@ export function createBillingService(deps: BillingServiceDeps) {
     await holdChargesOf(mp, preapprovalId, userId).catch(() => undefined);
   }
 
+  /**
+   * As assinaturas vivas de uma conta que está sendo excluída, com a atual por último. Três fontes: a busca pelo e-mail
+   * de hoje (sem e-mail, porque o login já foi apagado, olha todas), a atual e as anotadas, que cobrem quem trocou de
+   * e-mail. As que a busca não mostrou são lidas pelo id. A que está ligada a outra conta fica de fora. Lança se não
+   * conseguir conferir tudo.
+   */
+  async function liveBeforeDelete(mp: MercadoPagoClient, userId: string, current: string | null, checkTime: () => void): Promise<string[]> {
+    const email = deps.testPayerEmail ?? (await deps.accountEmail?.(userId)) ?? null;
+    const found = await mp.listLivePreapprovals(email?.trim().toLowerCase() || undefined);
+    const live = new Set(found.filter((p) => p.externalReference?.toLowerCase() === userId.toLowerCase()).map((p) => p.id));
+    for (const id of new Set([...(await deps.repo.notedOf(userId)), ...(current ? [current] : [])])) {
+      if (live.has(id)) continue;
+      checkTime();
+      const pre = await mp.getPreapproval(id).catch((err: unknown) => {
+        if (err instanceof MercadoPagoError && err.status === 404) return null;
+        throw err;
+      });
+      if (pre && isLiveStatus(pre.status)) live.add(id);
+    }
+    const mine: string[] = [];
+    for (const id of live) if (id !== current && !(await deps.repo.isLinked(id))) mine.push(id);
+    return current && live.has(current) ? [...mine, current] : mine;
+  }
+
   const HANDLERS: Record<string, (id: string) => Promise<void>> = {
     subscription_preapproval: onPreapproval,
     subscription_authorized_payment: onAuthorizedPayment,
@@ -790,10 +823,11 @@ export function createBillingService(deps: BillingServiceDeps) {
         await ops.saveCard({ trialEndsAt: startDate, plan: input.plan, cycle: input.cycle, providerRef: pre.id, cardLast4: input.cardLast4 ?? null });
         // A anterior da conta (ex.: expirada aguardando a primeira cobrança) sai depois de esta gravação valer: com o cartão
         // novo recusado, a pessoa continua com ela. A pausada fica como está, porque não cobra; a rotina diária a cancela.
-        const oldRef = sub.paymentMethod === 'card' && linked.status !== 'paused' ? sub.providerRef : null;
+        const oldRef = sub.paymentMethod === 'card' ? sub.providerRef : null;
+        // Também a pausada: a exclusão da conta a acha por aqui, mesmo se a pessoa trocar de e-mail.
         if (oldRef) await ops.noteCanceled(oldRef, now);
         // Já cancelada aqui e fora da busca: não há o que cancelar. Na busca, foi retomada lá e ainda cobra.
-        const replaced = linked.status || cardAgreement(sub) ? oldRef : null;
+        const replaced = linked.status !== 'paused' && (linked.status || cardAgreement(sub)) ? oldRef : null;
         return { preapprovalId: pre.id, trial, replaced };
       }, { timeoutMs }).catch(async (err: unknown) => {
         // Criada lá e não gravada aqui (ou o commit falhou): cancela lá, para não sobrar uma recorrência sem conta.
@@ -1013,15 +1047,49 @@ export function createBillingService(deps: BillingServiceDeps) {
      * se perdeu, a pessoa desistiu e o aviso não chegou) e registra para estorno o que elas já cobraram. Vale também com
      * `BILLING_ENFORCED` desligado. Uma falha não para as outras nem a rotina.
      *
-     * Antes, relê as cobranças do que cancelamos nas últimas 48 h, para a API que caiu entre cancelar e registrar. A que
-     * ainda está ligada a uma conta fica de fora: o aviso ainda pode aplicar a cobrança dela.
+     * Depois, com limite de tempo, relê as cobranças do que cancelamos nas últimas 48 h, para a API que caiu entre
+     * cancelar e registrar. A que ainda está ligada a uma conta fica de fora: o aviso ainda pode aplicar a cobrança dela.
      */
     async sweepStrays(): Promise<{ canceled: number; unknown: number; failed: number }> {
       const out = { canceled: 0, unknown: 0, failed: 0 };
       const { mp } = deps;
       if (!mp) return out;
+      let live: MpPreapproval[] = [];
       try {
-        for (const { userId, preapprovalId } of await deps.repo.canceledSince(new Date(deps.clock().getTime() - CANCELED_WINDOW_MS))) {
+        live = await mp.listLivePreapprovals();
+      } catch (err) {
+        deps.logger.error({ err }, 'rotina diária: não foi possível listar as assinaturas do Mercado Pago');
+        out.failed += 1;
+      }
+      /** As canceladas agora: as cobranças delas são lidas aqui mesmo. */
+      const done = new Set<string>();
+      for (const { id: preapprovalId, externalReference } of live) {
+        try {
+          if (await deps.repo.isLinked(preapprovalId)) continue;
+          // A busca pode mostrar como viva uma já cancelada: vale o estado lido pelo id.
+          if (isCanceledStatus((await mp.getPreapproval(preapprovalId)).status)) continue;
+          const known = externalReference && UUID.test(externalReference);
+          if (!known) deps.logger.warn({ preapprovalId }, 'assinatura viva sem referência de conta: conferir no painel do Mercado Pago');
+          const result = known ? await cancelStray(mp, preapprovalId, externalReference.toLowerCase()) : 'unknown';
+          if (result !== 'linked') out[result] += 1;
+          if (result !== 'canceled') continue;
+          done.add(preapprovalId);
+          await holdChargesOf(mp, preapprovalId, externalReference!.toLowerCase());
+        } catch (err) {
+          out.failed += 1;
+          deps.logger.error({ err, preapprovalId }, 'rotina diária: falha ao cancelar a assinatura sem conta');
+        }
+      }
+      try {
+        const noted = (await deps.repo.canceledSince(new Date(deps.clock().getTime() - CANCELED_WINDOW_MS))).filter((n) => !done.has(n.preapprovalId));
+        const until = Date.now() + (deps.rereadLimitMs ?? REREAD_LIMIT_MS);
+        for (const [i, { userId, preapprovalId }] of noted.entries()) {
+          if (Date.now() >= until) {
+            const left = noted.length - i;
+            out.failed += left;
+            deps.logger.error({ left }, 'rotina diária: acabou o tempo para reler as cobranças das assinaturas canceladas; o resto fica para a próxima');
+            break;
+          }
           try {
             if (!(await deps.repo.isLinked(preapprovalId))) await holdChargesOf(mp, preapprovalId, userId);
           } catch {
@@ -1032,28 +1100,6 @@ export function createBillingService(deps: BillingServiceDeps) {
       } catch (err) {
         out.failed += 1;
         deps.logger.error({ err }, 'rotina diária: não foi possível ler as assinaturas canceladas nas últimas 48 h');
-      }
-      let live: MpPreapproval[];
-      try {
-        live = await mp.listLivePreapprovals();
-      } catch (err) {
-        deps.logger.error({ err }, 'rotina diária: não foi possível listar as assinaturas do Mercado Pago');
-        return { ...out, failed: out.failed + 1 };
-      }
-      for (const { id: preapprovalId, externalReference } of live) {
-        try {
-          if (await deps.repo.isLinked(preapprovalId)) continue;
-          // A busca pode mostrar como viva uma já cancelada: vale o estado lido pelo id.
-          if (isCanceledStatus((await mp.getPreapproval(preapprovalId)).status)) continue;
-          const known = externalReference && UUID.test(externalReference);
-          if (!known) deps.logger.warn({ preapprovalId }, 'assinatura viva sem referência de conta: conferir no painel do Mercado Pago');
-          const result = known ? await cancelStray(mp, preapprovalId, externalReference.toLowerCase()) : 'unknown';
-          if (result !== 'linked') out[result] += 1;
-          if (result === 'canceled') await holdChargesOf(mp, preapprovalId, externalReference!.toLowerCase());
-        } catch (err) {
-          out.failed += 1;
-          deps.logger.error({ err, preapprovalId }, 'rotina diária: falha ao cancelar a assinatura sem conta');
-        }
       }
       return out;
     },
@@ -1073,23 +1119,38 @@ export function createBillingService(deps: BillingServiceDeps) {
     },
 
     /**
-     * Antes de apagar a conta (pela pessoa ou pela rotina): uma assinatura do cartão que não foi cancelada é cancelada
-     * no Mercado Pago, para nenhuma conta apagada continuar sendo cobrada. Sem conseguir, lança 503 e nada é apagado.
+     * Antes de apagar a conta (pela pessoa ou pela rotina): todas as assinaturas vivas dela são canceladas no Mercado
+     * Pago, não só a atual, para nenhuma conta apagada continuar sendo cobrada. Sem conseguir, lança 503 e nada é
+     * apagado; a atual sai por último, para a pessoa continuar com ela se outra falhar.
      */
     async cancelBeforeDelete(userId: string): Promise<void> {
       const sub = await deps.repo.find(userId);
-      if (!sub || sub.paymentMethod !== 'card' || !sub.providerRef) return;
+      if (!sub) return;
+      const current = (sub.paymentMethod === 'card' && sub.providerRef) || null;
+      // Sem o Mercado Pago configurado, só uma assinatura em vigor impede a exclusão.
+      if (!deps.mp && !cardAgreement(sub)) return;
+      const until = Date.now() + DELETE_LIMIT_MS;
+      const checkTime = () => {
+        if (Date.now() >= until) throw new Error('acabou o tempo para cancelar as assinaturas da conta');
+      };
+      let preapprovalId = current;
       try {
+        const mp = client();
         // Também a já cancelada: sem a conta, a rotina diária procura uma cobrança dela que tenha ficado sem aviso.
-        await deps.repo.noteCanceled(userId, sub.providerRef, deps.clock());
-        if (sub.canceledAt) return;
-        await cancelRemote(client(), sub.providerRef, UNAVAILABLE);
-      } catch {
-        deps.logger.error({ userId, preapprovalId: sub.providerRef }, 'não foi possível cancelar a assinatura antes de apagar a conta');
+        if (current) await deps.repo.noteCanceled(userId, current, deps.clock());
+        for (const id of await liveBeforeDelete(mp, userId, current, checkTime)) {
+          checkTime();
+          preapprovalId = id;
+          await deps.repo.noteCanceled(userId, id, deps.clock());
+          await cancelRemote(mp, id, UNAVAILABLE);
+          if (id === current) await deps.repo.recordCanceled(userId, id, deps.clock());
+          deps.logger.info({ userId, preapprovalId: id }, 'assinatura cancelada antes de apagar a conta');
+        }
+      } catch (err) {
+        const reason = err instanceof MercadoPagoError ? { status: err.status, code: err.code } : { name: err instanceof Error ? err.name : undefined };
+        deps.logger.error({ ...reason, userId, preapprovalId }, 'não foi possível cancelar as assinaturas antes de apagar a conta');
         throw new ServiceUnavailableError('Não foi possível cancelar sua assinatura agora, então nada foi apagado. Tente de novo em alguns minutos.');
       }
-      await deps.repo.recordCanceled(userId, sub.providerRef, deps.clock());
-      deps.logger.info({ userId, preapprovalId: sub.providerRef }, 'assinatura cancelada antes de apagar a conta');
     },
 
     /** M8: troca o cartão da assinatura (token novo de uso único). */

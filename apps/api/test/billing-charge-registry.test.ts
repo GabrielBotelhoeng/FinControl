@@ -22,7 +22,7 @@ function setup() {
   const logger = createLogger('silent');
   const errors = vi.spyOn(logger, 'error');
   const warns = vi.spyOn(logger, 'warn');
-  const { app } = buildTestApp({ config, mercadoPago: mp.client, logger });
+  const { app, authAdmin } = buildTestApp({ config, mercadoPago: mp.client, logger });
   const freshUser = async (email: string) => {
     const user = await newUser({ email });
     await request(app).get('/api/v1/me').set(user.auth).expect(200);
@@ -46,10 +46,10 @@ function setup() {
     return user;
   };
   /** O serviço com um pedaço do repositório trocado. */
-  const service = (repo: Partial<ReturnType<typeof createBillingRepository>>) =>
+  const service = (repo: Partial<ReturnType<typeof createBillingRepository>>, extra: { rereadLimitMs?: number } = {}) =>
     createBillingService({
       repo: { ...createBillingRepository(testDb), ...repo }, mp: mp.client, clock: () => FIXED_NOW, logger, webOrigin: 'https://app.dev',
-      testPayerEmail: null, webhookSecret: WEBHOOK_SECRET, enforced: true, recoverDelaysMs: [0],
+      testPayerEmail: null, webhookSecret: WEBHOOK_SECRET, enforced: true, recoverDelaysMs: [0], accountEmail: authAdmin.emailOf, ...extra,
     });
   const claims = (user: User) => ({ userId: user.id, email: user.email, isAnonymous: false }) as never;
   const refuseNew = () => {
@@ -61,7 +61,8 @@ function setup() {
       mp.client.createPreapproval = real;
     };
   };
-  return { app, mp, errors, warns, freshUser, subscribe, notify, daily, stray, charge, status, withPrevious, service, claims, refuseNew };
+  const remove = (user: User) => request(app).delete('/api/v1/me').set(user.auth);
+  return { app, authAdmin, remove, mp, errors, warns, freshUser, subscribe, notify, daily, stray, charge, status, withPrevious, service, claims, refuseNew };
 }
 /** Para simular a API caindo antes de registrar a cobrança. */
 const crash = async (): Promise<never> => {
@@ -282,6 +283,45 @@ describe('a API caiu entre cancelar e registrar as cobranças: a rotina diária 
     expect(await held()).toEqual(['charge-held:990']);
   });
 
+  it('a API caiu ao trocar o cartão pelo Pix, depois de cancelar o cartão: a cobrança dele não se perde', async () => {
+    const t = setup();
+    const user = await t.withPrevious('caiu-pix-meio@fincontrol.dev');
+    t.charge('994', 'pre_1');
+    t.mp.orders.set('ORD91', { id: 'ORD91', status: 'processed', statusDetail: null, externalReference: `pix_${user.id}_pro`, totalCents: 19990, qrCode: null, qrCodeBase64: null });
+    const real = createBillingRepository(testDb);
+    const withAccount: typeof real.withAccount = (id, fn, opts) => real.withAccount(id, (ops) => fn({ ...ops, applyPix: crash }), opts);
+    const sign = signWebhook('ORD91', { now: FIXED_NOW });
+    await expect(t.service({ withAccount }).notify({ xSignature: sign['x-signature'], xRequestId: sign['x-request-id'], dataId: 'ORD91', type: 'order', eventId: 'ev-caiu' })).rejects.toThrow('a API caiu');
+    expect(t.status('pre_1')).toBe('cancelled');
+    // O aviso do cancelamento chega antes do reenvio do Pix: no reenvio, já não há cartão a cancelar.
+    await t.notify('subscription_preapproval', 'pre_1').expect(200);
+    await t.notify('order', 'ORD91').expect(200);
+    await t.daily();
+    expect(await held()).toEqual(['charge-held:994']);
+  });
+
+  it('a rotina cancela as vivas antes de reler as cobranças, e a releitura tem limite de tempo', async () => {
+    const t = setup();
+    const user = await t.freshUser('ordem@fincontrol.dev');
+    t.stray('pre_nota', user.id);
+    t.mp.preapprovals.get('pre_nota')!.status = 'cancelled';
+    t.charge('995', 'pre_nota');
+    await createBillingRepository(testDb).noteCanceled(user.id, 'pre_nota', FIXED_NOW);
+    t.stray('pre_viva', user.id);
+    const statuses: (string | undefined)[] = [];
+    const real = t.mp.client.listCharges;
+    t.mp.client.listCharges = async (id) => {
+      if (id === 'pre_nota') statuses.push(t.status('pre_viva'));
+      return real(id);
+    };
+    expect(await t.service({}, { rereadLimitMs: 0 }).sweepStrays()).toEqual({ canceled: 1, unknown: 0, failed: 1 });
+    expect([t.status('pre_viva'), statuses, await held()]).toEqual(['cancelled', [], []]);
+    expect(t.errors).toHaveBeenCalledWith(expect.objectContaining({ left: 1 }), expect.stringContaining('tempo'));
+    t.stray('pre_viva', user.id);
+    expect((await t.daily()).body.strays).toEqual({ canceled: 1, unknown: 0, failed: 0 });
+    expect([statuses, await held()]).toEqual([['cancelled'], ['charge-held:995']]);
+  });
+
   it('cancelada há mais de 48 h: a rotina não a lê mais', async () => {
     const t = setup();
     const user = await t.freshUser('antiga@fincontrol.dev');
@@ -293,5 +333,93 @@ describe('a API caiu entre cancelar e registrar as cobranças: a rotina diária 
     }
     await t.daily();
     expect(await held()).toEqual(['charge-held:9947']);
+  });
+});
+
+describe('excluir a conta cancela todas as assinaturas vivas dela', () => {
+  beforeEach(resetDb);
+  /** Trocada pela nova (`pre_2`), mas o cancelamento da anterior falhou: `pre_1` ainda viva. */
+  const replacedAlive = async (t: ReturnType<typeof setup>, email: string) => {
+    const user = await t.withPrevious(email);
+    t.authAdmin.emails.set(user.id, email);
+    const real = t.mp.client.updatePreapproval;
+    t.mp.client.updatePreapproval = crash;
+    await t.subscribe(user).expect(200);
+    t.mp.client.updatePreapproval = real;
+    expect([t.status('pre_1'), t.status('pre_2')]).toEqual(['authorized', 'authorized']);
+    return user;
+  };
+
+  it('a anterior cujo cancelamento falhou também é cancelada', async () => {
+    const t = setup();
+    const user = await replacedAlive(t, 'exclui-anterior@fincontrol.dev');
+    await t.remove(user).expect(204);
+    expect([t.status('pre_1'), t.status('pre_2')]).toEqual(['cancelled', 'cancelled']);
+  });
+
+  it('a pausada trocada pela nova também é cancelada, mesmo fora da busca, e a cobrança dela vai para o estorno', async () => {
+    const t = setup();
+    const user = await t.withPrevious('exclui-pausada@fincontrol.dev');
+    t.mp.preapprovals.get('pre_1')!.status = 'paused';
+    await t.subscribe(user).expect(200);
+    expect(await testDb.billingEvent.count({ where: { id: 'preapproval-canceled:pre_1' } })).toBe(1);
+    t.charge('996', 'pre_1');
+    t.mp.hideInSearch('pre_1', 1);
+    await t.remove(user).expect(204);
+    expect([t.status('pre_1'), t.status('pre_2')]).toEqual(['cancelled', 'cancelled']);
+    await t.daily();
+    expect(await held()).toEqual(['charge-held:996']);
+  });
+
+  it('trocou de e-mail: a busca usa o de hoje, e a antiga é achada pela anotação', async () => {
+    const t = setup();
+    const user = await replacedAlive(t, 'antes@fincontrol.dev');
+    t.authAdmin.emails.set(user.id, 'Depois@FinControl.dev');
+    await t.remove(user).expect(204);
+    expect(t.mp.searchEmails.at(-1)).toBe('depois@fincontrol.dev');
+    expect([t.status('pre_1'), t.status('pre_2')]).toEqual(['cancelled', 'cancelled']);
+  });
+
+  it('uma sobra sem anotação, de quem nunca chegou a assinar, é achada pela busca', async () => {
+    const t = setup();
+    const user = await t.freshUser('so-sobra@fincontrol.dev');
+    t.stray('pre_sobra', user.id);
+    await t.remove(user).expect(204);
+    expect(t.status('pre_sobra')).toBe('cancelled');
+  });
+
+  it.each(['buscar', 'cancelar a anterior'])('sem conseguir %s: 503, nada é apagado, e a assinatura atual continua valendo', async (what) => {
+    const t = setup();
+    const user = await replacedAlive(t, 'exclui-falha@fincontrol.dev');
+    const real = t.mp.client.updatePreapproval;
+    if (what === 'buscar') t.mp.setSearchDown(true);
+    else t.mp.client.updatePreapproval = async (id, patch) => (id === 'pre_1' ? crash() : real(id, patch));
+    await t.remove(user).expect(503);
+    expect(t.authAdmin.deleted).toEqual([]);
+    expect(t.status('pre_2')).toBe('authorized');
+    expect(await row(user.id)).toMatchObject({ providerRef: 'pre_2', canceledAt: null });
+    expect(await testDb.deletedUser.count()).toBe(0);
+  });
+
+  it('a ligada a outra conta não é cancelada, mesmo com a referência desta', async () => {
+    const t = setup();
+    const owner = await t.withPrevious('dona-exclui@fincontrol.dev');
+    const other = await t.freshUser('outra-exclui@fincontrol.dev');
+    t.mp.preapprovals.get('pre_1')!.externalReference = other.id;
+    await t.remove(other).expect(204);
+    expect(t.status('pre_1')).toBe('authorized');
+    expect(await row(owner.id)).toMatchObject({ providerRef: 'pre_1', canceledAt: null });
+  });
+
+  it('uma anotada que já terminou lá, ou que não existe mais, não impede a exclusão', async () => {
+    const t = setup();
+    const user = await t.freshUser('exclui-terminada@fincontrol.dev');
+    t.stray('pre_fim', user.id);
+    t.mp.preapprovals.get('pre_fim')!.status = 'finished';
+    t.mp.hideInSearch('pre_fim', 1);
+    const repo = createBillingRepository(testDb);
+    for (const id of ['pre_fim', 'pre_sumiu']) await repo.noteCanceled(user.id, id, FIXED_NOW);
+    await t.remove(user).expect(204);
+    expect(t.status('pre_fim')).toBe('finished');
   });
 });

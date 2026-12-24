@@ -38,7 +38,7 @@ export type AccountOps = {
     data: { charged: { plan: PaidPlan; cycle: BillingCycle }; periodEnd: Date },
     now: Date,
   ): Promise<'applied' | 'released' | 'duplicate' | 'other'>;
-  /** O `noteCanceled` do repositório na própria transação: a pessoa cancelou, ou o Pix ou outra assinatura tomou o lugar. */
+  /** O `noteCanceled` do repositório na própria transação: a pessoa cancelou, ou outra assinatura tomou o lugar. */
   noteCanceled(preapprovalId: string, now: Date): Promise<void>;
   /** Como esta order de Pix já foi tratada: aplicada, guardada para tratamento manual, ou nulo se ainda não foi. */
   pixState(orderId: string): Promise<'applied' | 'held' | null>;
@@ -371,7 +371,12 @@ export function createBillingRepository(db: Db) {
     async noteCanceled(userId: string, preapprovalId: string, now: Date): Promise<void> {
       await writeCanceledNote(db, userId, preapprovalId, now);
     },
-    /** As anotadas desde `since`. */
+    /** Todas as já anotadas desta conta, de qualquer data. */
+    async notedOf(userId: string): Promise<string[]> {
+      const rows = await db.billingEvent.findMany({ where: { type: CANCELED_NOTE, resourceId: { startsWith: `${userId}:` } }, select: { resourceId: true } });
+      return rows.map(({ resourceId }) => resourceId.slice(userId.length + 1));
+    },
+    /** As anotadas desde `since`, das mais antigas para as mais novas. */
     async canceledSince(since: Date): Promise<{ userId: string; preapprovalId: string }[]> {
       const rows = await db.billingEvent.findMany({ where: { type: CANCELED_NOTE, receivedAt: { gte: since } }, select: { resourceId: true }, orderBy: { receivedAt: 'asc' } });
       return rows.map(({ resourceId }) => {
