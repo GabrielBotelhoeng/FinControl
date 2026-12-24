@@ -137,7 +137,14 @@ async function lockCharge(tx: DbClient, chargeId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('charge'), hashtext(${chargeId}))`;
 }
 
+/** Na varredura das vivas: com referência de conta (`known`) ou sem (`unreferenced`). */
+export type SweepGroup = 'known' | 'unreferenced';
+/** Bem mais que o `billing:open-pix` leva: a trava dele não pode vencer no meio. */
+const OPEN_PIX_LOCK_MS = 60 * 60_000;
+
 const CANCELED_NOTE = 'preapproval_canceled';
+/** Conferida como cancelada no Mercado Pago ao excluir a conta (`preapproval-closed:<id>`): de lá ela não volta. */
+const CLOSED_NOTE = 'preapproval_closed';
 async function writeCanceledNote(db: DbClient, userId: string, preapprovalId: string, now: Date): Promise<void> {
   const data = { type: CANCELED_NOTE, resourceId: `${userId}:${preapprovalId}`, receivedAt: now, processedAt: now };
   await db.billingEvent.upsert({ where: { id: `preapproval-canceled:${preapprovalId}` }, create: { id: `preapproval-canceled:${preapprovalId}`, ...data }, update: data });
@@ -401,18 +408,72 @@ export function createBillingRepository(db: Db) {
       const ids = ['subscribe-attempt', 'pix-open', 'upgrade-open'].map((kind) => `${kind}:${userId}`);
       return (await db.billingEvent.count({ where: { OR: [{ id: { in: ids } }, { resourceId: { startsWith: `${userId}:` } }] } })) > 0;
     },
-    /** Todas as já anotadas desta conta, de qualquer data. */
+    /** As já anotadas desta conta, de qualquer data, menos as que uma tentativa de exclusão já conferiu como canceladas (`noteClosed`). */
     async notedOf(userId: string): Promise<string[]> {
-      const rows = await db.billingEvent.findMany({ where: { type: CANCELED_NOTE, resourceId: { startsWith: `${userId}:` } }, select: { resourceId: true } });
-      return rows.map(({ resourceId }) => resourceId.slice(userId.length + 1));
+      const rows = await db.billingEvent.findMany({
+        where: { type: { in: [CANCELED_NOTE, CLOSED_NOTE] }, resourceId: { startsWith: `${userId}:` } }, select: { type: true, resourceId: true },
+      });
+      const closed = new Set(rows.filter((r) => r.type === CLOSED_NOTE).map((r) => r.resourceId));
+      return rows.filter((r) => !closed.has(r.resourceId)).map(({ resourceId }) => resourceId.slice(userId.length + 1));
     },
-    /** As anotadas desde `since`, das mais antigas para as mais novas. */
+    /** Só depois de o Mercado Pago confirmar o cancelamento: a próxima tentativa de excluir a conta não a lê de novo. */
+    async noteClosed(userId: string, preapprovalId: string, now: Date): Promise<void> {
+      await db.billingEvent.createMany({
+        data: [{ id: `preapproval-closed:${preapprovalId}`, type: CLOSED_NOTE, resourceId: `${userId}:${preapprovalId}`, receivedAt: now, processedAt: now }],
+        skipDuplicates: true,
+      });
+    },
+    /** As anotadas desde `since`, começando pela que espera a releitura há mais tempo (`noteReread`). */
     async canceledSince(since: Date): Promise<{ userId: string; preapprovalId: string }[]> {
-      const rows = await db.billingEvent.findMany({ where: { type: CANCELED_NOTE, receivedAt: { gte: since } }, select: { resourceId: true }, orderBy: { receivedAt: 'asc' } });
+      const rows = await db.billingEvent.findMany({ where: { type: CANCELED_NOTE, receivedAt: { gte: since } }, select: { resourceId: true }, orderBy: [{ processedAt: { sort: 'asc', nulls: 'first' } }, { receivedAt: 'asc' }] });
       return rows.map(({ resourceId }) => {
         const at = resourceId.indexOf(':');
         return { userId: resourceId.slice(0, at), preapprovalId: resourceId.slice(at + 1) };
       });
+    },
+    /** A releitura das cobranças desta já teve a vez, dando certo ou não: vai para o fim da fila. O prazo (`received_at`) não muda. */
+    async noteReread(preapprovalId: string, now: Date): Promise<void> {
+      await db.billingEvent.updateMany({ where: { id: `preapproval-canceled:${preapprovalId}` }, data: { processedAt: now } });
+    },
+    /** Onde a última varredura das assinaturas vivas parou por falta de tempo (`sweep-cursor:<grupo>`): a primeira não vista. */
+    async sweepCursor(group: SweepGroup): Promise<string | null> {
+      return (await db.billingEvent.findUnique({ where: { id: `sweep-cursor:${group}` }, select: { resourceId: true } }))?.resourceId ?? null;
+    },
+    /** Nulo = viu todas: a próxima começa do início. */
+    async saveSweepCursor(group: SweepGroup, preapprovalId: string | null, now: Date): Promise<void> {
+      const id = `sweep-cursor:${group}`;
+      if (preapprovalId === null) {
+        await db.billingEvent.deleteMany({ where: { id } });
+        return;
+      }
+      const data = { type: 'sweep_cursor', resourceId: preapprovalId, receivedAt: now, processedAt: now };
+      await db.billingEvent.upsert({ where: { id }, create: { id, ...data }, update: data });
+    },
+    /** Com `withAccount` nulo, separa a exclusão provisória (os dados ainda existem, e ela pode voltar atrás) da terminada. */
+    async hasProfile(userId: string): Promise<boolean> {
+      return (await db.profile.count({ where: { id: userId } })) > 0;
+    },
+    /**
+     * Um `billing:open-pix` por vez; nulo = outro está rodando. A trava é da transação, não da sessão, porque o pooler
+     * troca de conexão entre as transações, e sai sozinha se o comando cair. O trabalho usa outras conexões: se esta se
+     * perder no fim, o resultado já pronto vale.
+     */
+    async withOpenPixLock<T>(fn: () => Promise<T>): Promise<{ value: T } | null> {
+      let done: { value: T } | null = null;
+      try {
+        return await db.$transaction(
+          async (tx) => {
+            const [row] = await tx.$queryRaw<{ ok: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtext('open-pix'), 0) AS "ok"`;
+            if (!row?.ok) return null;
+            done = { value: await fn() };
+            return done;
+          },
+          { maxWait: 10_000, timeout: OPEN_PIX_LOCK_MS },
+        );
+      } catch (err) {
+        if (done) return done;
+        throw err;
+      }
     },
     async finishEvent(id: string, now: Date): Promise<void> {
       await db.billingEvent.update({ where: { id }, data: { processedAt: now } });

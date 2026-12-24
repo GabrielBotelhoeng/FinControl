@@ -70,6 +70,9 @@ export type MpOrder = {
   qrCodeBase64: string | null;
 };
 
+/** O que a busca de orders traz: sem o QR. */
+export type MpOrderSummary = { id: string; status: string; externalReference: string | null; createdAt: Date };
+
 export type CreatePreapprovalInput = {
   userId: string;
   plan: PaidPlan;
@@ -120,6 +123,8 @@ export interface MercadoPagoClient {
   createPayment(input: CreatePaymentInput): Promise<MpPayment>;
   getPayment(id: string): Promise<MpPayment>;
   getOrder(id: string): Promise<MpOrder>;
+  /** Todas as orders neste estado criadas entre as duas datas (no máximo 30 dias). Lança se não conseguir a lista inteira. */
+  listOrders(status: string, from: Date, to: Date): Promise<MpOrderSummary[]>;
   /** Só `created` e `action_required` podem ser canceladas; nos outros estados o Mercado Pago responde 409. */
   cancelOrder(id: string): Promise<MpOrder>;
 }
@@ -397,6 +402,31 @@ export function createMercadoPagoClient(opts: { accessToken: string; fetchFn?: t
     },
     async getOrder(orderId) {
       return toOrder(await call('GET', `/v1/orders/${id(orderId)}`));
+    },
+    /**
+     * Conferido no sandbox em 2026-12-24: pagina por `page` e `page_size` (`limit` e `offset` são ignorados sem erro, e
+     * voltaria sempre a primeira página), e os totais vêm em texto. Se o total muda entre as páginas, as orders andam de
+     * uma página para outra e uma pode ficar de fora: a lista é recusada.
+     */
+    async listOrders(status, from, to) {
+      const found = new Map<string, MpOrderSummary>();
+      const query = `begin_date=${encodeURIComponent(from.toISOString())}&end_date=${encodeURIComponent(to.toISOString())}&status=${encodeURIComponent(status)}`;
+      let expected: number | null = null;
+      for (let page = 1; ; page++) {
+        const res = await call('GET', `/v1/orders?${query}&page=${page}&page_size=${SEARCH_PAGE}`);
+        const total = Number(text((res.paging as Raw | undefined)?.total) ?? Number.NaN);
+        if (!Number.isInteger(total) || !Array.isArray(res.data)) throw new Error('Mercado Pago respondeu uma busca de orders incompleta');
+        if (expected !== null && total !== expected) throw new Error('a lista de orders do Mercado Pago mudou durante a leitura: rode de novo');
+        expected = total;
+        for (const raw of res.data as Raw[]) {
+          const { id: orderId, status: now, externalReference } = toOrder(raw);
+          const createdAt = new Date(text(raw.created_date) ?? Number.NaN);
+          if (Number.isNaN(createdAt.getTime())) throw new Error('Mercado Pago respondeu uma order sem a data de criação');
+          found.set(orderId, { id: orderId, status: now, externalReference, createdAt });
+        }
+        if (found.size >= total) return [...found.values()];
+        if (res.data.length < SEARCH_PAGE) throw new Error('Mercado Pago respondeu uma busca de orders incompleta');
+      }
     },
     async cancelOrder(orderId) {
       // Sem corpo; a chave é a própria order, para uma repetição não virar outro pedido.

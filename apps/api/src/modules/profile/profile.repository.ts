@@ -63,8 +63,8 @@ export function createProfileRepository(db: Db) {
     },
     /**
      * A tentativa falhou depois da admissão: a marca fica e a posse vira espera. `retryAfterMinutes` 0 libera já (a
-     * pessoa parou nos dados; a rotina assume); a rotina espera um dia, para quem falha sempre não ocupar o lote
-     * todo dia e as outras contas andarem (CodeRabbit PR #49).
+     * pessoa parou nos dados; a rotina assume); a rotina espera a rodada seguinte, e quem falhou vai para o
+     * fim da fila, para as outras contas andarem (CodeRabbit PR #49).
      */
     async dropClaim(userId: string, claimId: string, retryAfterMinutes: number) {
       await db.$executeRaw`

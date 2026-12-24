@@ -7,8 +7,8 @@ import type { AuthClaims } from '../../infra/token-verifier';
 import type { ProfileRepository } from './profile.repository';
 import type { Provisioner } from './provisioning';
 
-/** A rotina diária roda uma vez por dia: quem falhou espera quase um dia, e a rodada seguinte tenta outras antes. */
-const RETRY_AFTER_MINUTES = 20 * 60;
+/** A rotina roda a cada 12 h (com até 1 h de atraso): quem falhou é tentado na rodada seguinte, depois das outras. */
+const RETRY_AFTER_MINUTES = 8 * 60;
 
 /** Resposta do DELETE /me quando a exclusão ficou para a rotina terminar (202). */
 export const PENDING_DELETION = 'Recebemos o seu pedido. A exclusão da conta está em andamento e será concluída automaticamente.';

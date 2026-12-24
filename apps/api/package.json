@@ -10,6 +10,7 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "billing:settle-upgrade": "tsx --env-file=.env.settle src/scripts/settle-upgrade.ts",
+    "billing:open-pix": "tsx --env-file=.env.settle src/scripts/open-pix.ts",
     "postinstall": "prisma generate"
   },
   "devDependencies": {

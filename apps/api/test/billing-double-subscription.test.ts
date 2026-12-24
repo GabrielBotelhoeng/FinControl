@@ -278,16 +278,24 @@ describe('nunca duas assinaturas da mesma pessoa no Mercado Pago', () => {
 
     const claimsOf = (user: { id: string }, email: string) => ({ userId: user.id, email, isAnonymous: false }) as never;
 
-    it('a procura da resposta perdida para antes de a trava cair, mesmo com a busca sem responder', async () => {
+    it.each(['a busca', 'a leitura pelo id'])('a procura da resposta perdida para antes de a trava cair, mesmo com %s sem responder', async (what) => {
       const t = setup();
       const email = 'procura-lenta@fincontrol.dev';
+      let reads = 0;
       const user = await t.freshUser(email);
       const realNow = Date.now;
       const now = vi.spyOn(Date, 'now');
       t.mp.client.createPreapproval = async () => {
-        // A criação consumiu quase todo o limite de 90 s: restam 2,3 s, e a busca nunca responde.
+        // A criação consumiu quase todo o limite de 90 s: restam 2,3 s, e a busca (ou a leitura) nunca responde.
         now.mockImplementation(() => realNow() + 87_700);
-        t.mp.client.listLivePreapprovals = () => new Promise(() => {});
+        if (what === 'a busca') t.mp.client.listLivePreapprovals = () => new Promise(() => {});
+        else {
+          t.stray('pre_perdida', user.id);
+          t.mp.client.getPreapproval = () => {
+            reads += 1;
+            return new Promise(() => {});
+          };
+        }
         throw new Error('rede');
       };
       try {
@@ -296,6 +304,7 @@ describe('nunca duas assinaturas da mesma pessoa no Mercado Pago', () => {
       } finally {
         now.mockRestore();
       }
+      expect(reads).toBe(what === 'a busca' ? 0 : 1);
       expect(await row(user.id)).toMatchObject({ status: 'incomplete', providerRef: null });
       expect(await testDb.trialHistory.count()).toBe(0);
     });
