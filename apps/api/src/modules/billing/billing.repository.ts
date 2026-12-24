@@ -137,6 +137,11 @@ async function lockCharge(tx: DbClient, chargeId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('charge'), hashtext(${chargeId}))`;
 }
 
+/** Na varredura das vivas: com referência de conta (`known`) ou sem (`unreferenced`). */
+export type SweepGroup = 'known' | 'unreferenced';
+/** Bem mais que o `billing:open-pix` leva: a trava dele não pode vencer no meio. */
+const OPEN_PIX_LOCK_MS = 60 * 60_000;
+
 const CANCELED_NOTE = 'preapproval_canceled';
 /** Conferida como cancelada no Mercado Pago ao excluir a conta (`preapproval-closed:<id>`): de lá ela não volta. */
 const CLOSED_NOTE = 'preapproval_closed';
@@ -429,6 +434,46 @@ export function createBillingRepository(db: Db) {
     /** A releitura das cobranças desta já teve a vez, dando certo ou não: vai para o fim da fila. O prazo (`received_at`) não muda. */
     async noteReread(preapprovalId: string, now: Date): Promise<void> {
       await db.billingEvent.updateMany({ where: { id: `preapproval-canceled:${preapprovalId}` }, data: { processedAt: now } });
+    },
+    /** Onde a última varredura das assinaturas vivas parou por falta de tempo (`sweep-cursor:<grupo>`): a primeira não vista. */
+    async sweepCursor(group: SweepGroup): Promise<string | null> {
+      return (await db.billingEvent.findUnique({ where: { id: `sweep-cursor:${group}` }, select: { resourceId: true } }))?.resourceId ?? null;
+    },
+    /** Nulo = viu todas: a próxima começa do início. */
+    async saveSweepCursor(group: SweepGroup, preapprovalId: string | null, now: Date): Promise<void> {
+      const id = `sweep-cursor:${group}`;
+      if (preapprovalId === null) {
+        await db.billingEvent.deleteMany({ where: { id } });
+        return;
+      }
+      const data = { type: 'sweep_cursor', resourceId: preapprovalId, receivedAt: now, processedAt: now };
+      await db.billingEvent.upsert({ where: { id }, create: { id, ...data }, update: data });
+    },
+    /** Com `withAccount` nulo, separa a exclusão provisória (os dados ainda existem, e ela pode voltar atrás) da terminada. */
+    async hasProfile(userId: string): Promise<boolean> {
+      return (await db.profile.count({ where: { id: userId } })) > 0;
+    },
+    /**
+     * Um `billing:open-pix` por vez; nulo = outro está rodando. A trava é da transação, não da sessão, porque o pooler
+     * troca de conexão entre as transações, e sai sozinha se o comando cair. O trabalho usa outras conexões: se esta se
+     * perder no fim, o resultado já pronto vale.
+     */
+    async withOpenPixLock<T>(fn: () => Promise<T>): Promise<{ value: T } | null> {
+      let done: { value: T } | null = null;
+      try {
+        return await db.$transaction(
+          async (tx) => {
+            const [row] = await tx.$queryRaw<{ ok: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtext('open-pix'), 0) AS "ok"`;
+            if (!row?.ok) return null;
+            done = { value: await fn() };
+            return done;
+          },
+          { maxWait: 10_000, timeout: OPEN_PIX_LOCK_MS },
+        );
+      } catch (err) {
+        if (done) return done;
+        throw err;
+      }
     },
     async finishEvent(id: string, now: Date): Promise<void> {
       await db.billingEvent.update({ where: { id }, data: { processedAt: now } });

@@ -171,6 +171,18 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     await expect(pages('61').mp.listOrders('action_required', from, to)).rejects.toThrow(/incompleta/);
   });
 
+  it('listOrders recusa a lista cujo total muda entre as páginas: uma order pode ter ficado de fora', async () => {
+    const order = (n: number) => ({ id: `ORD${n}`, status: 'created', external_reference: 'pix_u1_pro', created_date: '2026-12-23T19:50:43.239Z' });
+    // Uma da primeira página saiu da lista: a 50 passou para a página já lida, e a segunda traz da 51 em diante.
+    const fn = (async (url: string) => {
+      const page = Number(new URL(url).searchParams.get('page'));
+      const data = page === 1 ? Array.from({ length: 50 }, (_, i) => order(i)) : Array.from({ length: 9 }, (_, i) => order(51 + i));
+      return new Response(JSON.stringify({ data, paging: { total: page === 1 ? '60' : '59' } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const mp = createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: fn });
+    await expect(mp.listOrders('created', new Date('2026-12-01T00:00:00Z'), new Date('2026-12-24T00:00:00Z'))).rejects.toThrow(/mudou/);
+  });
+
   it('order do Pix com idempotência, valor em texto e o QR code', async () => {
     const f = fakeFetch(201, {
       id: 'ORD01ABC', status: 'action_required', status_detail: 'waiting_transfer', external_reference: 'pix_u1_pro', total_amount: '199.90',

@@ -21,7 +21,7 @@ async function main(): Promise<number> {
     });
     const report = await settlement.run(args);
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    if (!args.confirm && report.orders.some((o) => o.action !== 'unknown')) {
+    if (!args.confirm && report.orders.some((o) => o.action === 'link' || o.action === 'cancel')) {
       process.stdout.write(`\nNada foi gravado. Para gravar, rode de novo com: --confirm ${report.fingerprint}\n`);
     }
     return report.reason || report.failed > 0 ? 1 : 0;
@@ -30,10 +30,13 @@ async function main(): Promise<number> {
   }
 }
 
+// Só o código de saída, sem `process.exit()`: num pipe, ele cortaria o relatório que ainda está sendo escrito.
 main().then(
-  (code) => process.exit(code),
+  (code) => {
+    process.exitCode = code;
+  },
   (err: unknown) => {
     process.stderr.write(`Erro: ${err instanceof Error ? err.message : String(err)}\n`);
-    process.exit(2);
+    process.exitCode = 2;
   },
 );

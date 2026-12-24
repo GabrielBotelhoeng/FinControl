@@ -7,7 +7,7 @@ import { isCanceledStatus, isLiveStatus, maskForLog, MercadoPagoError, type Crea
 import { verifyMercadoPagoSignature } from '../../infra/mercadopago-signature';
 import type { AuthClaims } from '../../infra/token-verifier';
 import { emailHash } from '../subscriptions/subscriptions.repository';
-import type { AccountOps, BillingRepository, OpenPix } from './billing.repository';
+import type { AccountOps, BillingRepository, OpenPix, SweepGroup } from './billing.repository';
 
 export const REFUSED = 'Cartão recusado. Confira os dados ou use outro cartão.';
 /** 4xx do Mercado Pago que não é recusa do cartão (configuração ou validação nossa): a causa fica só no log. */
@@ -31,6 +31,8 @@ const CANCELED_WINDOW_MS = 48 * 3_600_000;
 const REREAD_LIMIT_MS = 60_000;
 /** O limite para cancelar as vivas sem conta, que vem antes das exclusões e das contas vencidas na mesma função. */
 const SWEEP_LIMIT_MS = 90_000;
+/** A parte desse tempo das que têm referência de conta, quando há outras: estas só geram um aviso, mas também têm a sua vez. */
+const SWEEP_KNOWN_SHARE = 0.75;
 /** Achar e cancelar tudo antes de apagar a conta: bem abaixo da posse da exclusão (10 min) e do limite da função. */
 const DELETE_LIMIT_MS = 120_000;
 /** O que sobra do limite da trava para gravar a assinatura recuperada: a procura da resposta perdida para antes disso. */
@@ -1051,11 +1053,12 @@ export function createBillingService(deps: BillingServiceDeps) {
       });
     },
 
-    /** M8: cancela no Mercado Pago; o acesso segue até o fim do período. */
     /**
      * Rotina diária: cancela no Mercado Pago as assinaturas nossas que não são de nenhuma conta (a resposta da criação
      * se perdeu, a pessoa desistiu e o aviso não chegou) e registra para estorno o que elas já cobraram. Vale também com
-     * `BILLING_ENFORCED` desligado. Uma falha não para as outras nem a rotina.
+     * `BILLING_ENFORCED` desligado. Uma falha não para as outras nem a rotina. As com referência de conta vêm primeiro.
+     * Em ordem de id, e a rodada que para por falta de tempo guarda onde parou: a seguinte continua dali, e todas são
+     * vistas em algumas rodadas.
      *
      * Depois, com limite de tempo, relê as cobranças do que cancelamos nas últimas 48 h, para a API que caiu entre
      * cancelar e registrar, começando pela que espera há mais tempo. A que ainda está ligada a uma conta fica de fora: o aviso ainda pode aplicar a cobrança dela.
@@ -1073,30 +1076,58 @@ export function createBillingService(deps: BillingServiceDeps) {
       }
       /** As canceladas agora: as cobranças delas são lidas aqui mesmo. */
       const done = new Set<string>();
-      const sweepUntil = Date.now() + (deps.sweepLimitMs ?? SWEEP_LIMIT_MS);
-      for (const [i, { id: preapprovalId, externalReference }] of live.entries()) {
-        try {
-          if (await deps.repo.isLinked(preapprovalId)) continue;
-          if (Date.now() >= sweepUntil) {
-            const left = live.length - i;
+      const hasAccount = (p: MpPreapproval) => !!p.externalReference && UUID.test(p.externalReference);
+      const known = live.filter(hasAccount);
+      const unreferenced = live.filter((p) => !hasAccount(p));
+      const startedAt = Date.now();
+      const limit = deps.sweepLimitMs ?? SWEEP_LIMIT_MS;
+      const sweep = async (group: SweepGroup, list: MpPreapproval[], until: number): Promise<void> => {
+        if (list.length === 0) return;
+        const cursor = await deps.repo.sweepCursor(group).catch((err: unknown) => {
+          deps.logger.error({ err, group }, 'rotina diária: não foi possível ler onde a varredura parou; começa do início');
+          return null;
+        });
+        const sorted = [...list].sort((a, b) => (a.id < b.id ? -1 : 1));
+        // A do ponto de parada pode já ter saído da lista: vale a seguinte. Nenhuma depois dela: volta ao início.
+        const from = Math.max(0, cursor === null ? 0 : sorted.findIndex((p) => p.id >= cursor));
+        const queue = [...sorted.slice(from), ...sorted.slice(0, from)];
+        let next: string | null = null;
+        for (const [i, { id: preapprovalId, externalReference }] of queue.entries()) {
+          // Antes de tudo: com muitas contas, só conferir no banco de quem é cada uma já pode passar do tempo.
+          if (Date.now() >= until) {
+            next = preapprovalId;
             out.failed += 1;
-            deps.logger.error({ left }, 'rotina diária: acabou o tempo para cancelar as assinaturas sem conta; o resto fica para a próxima');
+            deps.logger.error({ group, left: queue.length - i }, 'rotina diária: acabou o tempo para conferir as assinaturas vivas; a próxima continua de onde esta parou');
             break;
           }
-          // A busca pode mostrar como viva uma já cancelada: vale o estado lido pelo id.
-          if (isCanceledStatus((await mp.getPreapproval(preapprovalId)).status)) continue;
-          const known = externalReference && UUID.test(externalReference);
-          if (!known) deps.logger.warn({ preapprovalId }, 'assinatura viva sem referência de conta: conferir no painel do Mercado Pago');
-          const result = known ? await cancelStray(mp, preapprovalId, externalReference.toLowerCase()) : 'unknown';
-          if (result !== 'linked') out[result] += 1;
-          if (result !== 'canceled') continue;
-          done.add(preapprovalId);
-          await holdChargesOf(mp, preapprovalId, externalReference!.toLowerCase());
-        } catch (err) {
-          out.failed += 1;
-          deps.logger.error({ err, preapprovalId }, 'rotina diária: falha ao cancelar a assinatura sem conta');
+          try {
+            if (await deps.repo.isLinked(preapprovalId)) continue;
+            // A busca pode mostrar como viva uma já cancelada: vale o estado lido pelo id.
+            if (isCanceledStatus((await mp.getPreapproval(preapprovalId)).status)) continue;
+            if (group === 'unreferenced') {
+              deps.logger.warn({ preapprovalId }, 'assinatura viva sem referência de conta: conferir no painel do Mercado Pago');
+              out.unknown += 1;
+              continue;
+            }
+            const userId = externalReference!.toLowerCase();
+            const result = await cancelStray(mp, preapprovalId, userId);
+            if (result !== 'linked') out[result] += 1;
+            if (result !== 'canceled') continue;
+            done.add(preapprovalId);
+            await holdChargesOf(mp, preapprovalId, userId);
+          } catch (err) {
+            out.failed += 1;
+            deps.logger.error({ err, preapprovalId }, 'rotina diária: falha ao cancelar a assinatura sem conta');
+          }
         }
-      }
+        if (next === cursor) return;
+        await deps.repo.saveSweepCursor(group, next, deps.clock()).catch((err: unknown) => {
+          out.failed += 1;
+          deps.logger.error({ err, group }, 'rotina diária: não foi possível guardar onde a varredura parou');
+        });
+      };
+      await sweep('known', known, startedAt + limit * (unreferenced.length > 0 ? SWEEP_KNOWN_SHARE : 1));
+      await sweep('unreferenced', unreferenced, startedAt + limit);
       try {
         const noted = (await deps.repo.canceledSince(new Date(deps.clock().getTime() - CANCELED_WINDOW_MS))).filter((n) => !done.has(n.preapprovalId));
         const until = Date.now() + (deps.rereadLimitMs ?? REREAD_LIMIT_MS);
@@ -1123,6 +1154,7 @@ export function createBillingService(deps: BillingServiceDeps) {
       return out;
     },
 
+    /** M8: cancela no Mercado Pago; o acesso segue até o fim do período. */
     async cancel(claims: AuthClaims): Promise<void> {
       const mp = client();
       const ref = await locked(claims, async (ops) => {

@@ -4,8 +4,11 @@ import type { Logger } from '../../infra/logger';
 import { isCanceledStatus, type MercadoPagoClient, type MpOrderSummary } from '../../infra/mercadopago-client';
 import type { AccountOps, BillingRepository } from './billing.repository';
 
-/** `link`: vira o `pix-open` da conta; `cancel`: sai no Mercado Pago; `unknown`: a conta não é deste banco, só avisa. */
-type Action = 'link' | 'cancel' | 'unknown';
+/**
+ * `link`: vira o `pix-open` da conta; `cancel`: sai no Mercado Pago; `unknown`: a conta não é deste banco, só avisa;
+ * `deleting`: a exclusão da conta ainda não terminou e pode voltar atrás, não mexe.
+ */
+type Action = 'link' | 'cancel' | 'unknown' | 'deleting';
 /** `paid`: paga no meio (o aviso aplica); `closed`: já encerrada lá; `changed`: a conta mudou no meio, rodar de novo. */
 type Result = 'linked' | 'canceled' | 'paid' | 'closed' | 'changed' | 'failed';
 export type OpenPixReport = {
@@ -56,6 +59,9 @@ export function createOpenPixSettlement(deps: { repo: BillingRepository; mp: Mer
     return !open && newest && deps.clock().getTime() - order.createdAt.getTime() < PIX_VALID_MS ? 'link' : 'cancel';
   }
 
+  /** A conta saiu de `withAccount` como excluída: terminada, ninguém pode receber este Pix; provisória, não mexe. */
+  const ofDeleted = async (userId: string): Promise<Action> => ((await deps.repo.hasProfile(userId)) ? 'deleting' : 'cancel');
+
   async function cancel(orderId: string): Promise<Result> {
     // Recusado ou sem resposta: vale o estado relido.
     const order = await deps.mp.cancelOrder(orderId).catch(() => deps.mp.getOrder(orderId));
@@ -74,43 +80,48 @@ export function createOpenPixSettlement(deps: { repo: BillingRepository; mp: Mer
       if (action === 'link' && planned === 'link') await ops.startPix(order.id, order.plan, order.createdAt);
       return { action };
     });
-    // Nulo = conta excluída: ninguém pode receber este Pix.
-    if ((again ? again.action : 'cancel') !== planned) return 'changed';
+    if ((again ? again.action : await ofDeleted(order.userId)) !== planned) return 'changed';
     // Fora da trava: nenhuma conta aponta para ela, e só este comando a ligaria.
     return planned === 'link' ? 'linked' : cancel(order.id);
   }
 
+  async function run(input: { confirm: string | null }): Promise<OpenPixReport> {
+    const orders = await openOrders();
+    // A lista vem da mais velha para a mais nova: a última de cada conta fica.
+    const newest = new Map(orders.map((o) => [o.userId, o.id]));
+    const isNewest = (o: Found) => newest.get(o.userId) === o.id;
+    const plan: { order: Found; action: Action }[] = [];
+    for (const order of orders) {
+      const read = await deps.repo.withAccount(order.userId, async (ops) => ({ action: await decide(ops, order, isNewest(order)) }));
+      const action = read ? read.action : await ofDeleted(order.userId);
+      if (action) plan.push({ order, action });
+    }
+    const fingerprint = createHash('sha256').update(JSON.stringify(plan.map(({ order, action }) => [order.id, action]))).digest('hex').slice(0, 16);
+    const report: OpenPixReport = {
+      done: false, fingerprint, reason: null, failed: 0,
+      orders: plan.map(({ order, action }) => ({ orderId: order.id, userId: order.userId, status: order.status, createdAt: order.createdAt.toISOString(), action, result: null })),
+    };
+    if (!input.confirm) return report;
+    if (input.confirm !== fingerprint) return { ...report, reason: 'a lista mudou desde o relatório: rode de novo sem --confirm e confira' };
+    for (const [i, { order, action }] of plan.entries()) {
+      if (action === 'unknown' || action === 'deleting') continue;
+      const line = report.orders[i]!;
+      // Uma falha não para as outras.
+      line.result = await settle(order, action, isNewest(order)).catch((err: unknown) => {
+        deps.logger.error({ orderId: order.id, err: err instanceof Error ? err.message : String(err) }, 'falha ao acertar a order Pix aberta');
+        return 'failed' as const;
+      });
+      if (line.result === 'failed' || line.result === 'changed') report.failed += 1;
+      deps.logger.info({ orderId: order.id, userId: order.userId, action, result: line.result }, 'acerto de order Pix aberta');
+    }
+    return { ...report, done: true };
+  }
+
   return {
+    /** Um por vez: dois juntos leriam a mesma lista e disputariam as mesmas orders. */
     async run(input: { confirm: string | null }): Promise<OpenPixReport> {
-      const orders = await openOrders();
-      // A lista vem da mais velha para a mais nova: a última de cada conta fica.
-      const newest = new Map(orders.map((o) => [o.userId, o.id]));
-      const isNewest = (o: Found) => newest.get(o.userId) === o.id;
-      const plan: { order: Found; action: Action }[] = [];
-      for (const order of orders) {
-        const read = await deps.repo.withAccount(order.userId, async (ops) => ({ action: await decide(ops, order, isNewest(order)) }));
-        const action = read ? read.action : 'cancel';
-        if (action) plan.push({ order, action });
-      }
-      const fingerprint = createHash('sha256').update(JSON.stringify(plan.map(({ order, action }) => [order.id, action]))).digest('hex').slice(0, 16);
-      const report: OpenPixReport = {
-        done: false, fingerprint, reason: null, failed: 0,
-        orders: plan.map(({ order, action }) => ({ orderId: order.id, userId: order.userId, status: order.status, createdAt: order.createdAt.toISOString(), action, result: null })),
-      };
-      if (!input.confirm) return report;
-      if (input.confirm !== fingerprint) return { ...report, reason: 'a lista mudou desde o relatório: rode de novo sem --confirm e confira' };
-      for (const [i, { order, action }] of plan.entries()) {
-        if (action === 'unknown') continue;
-        const line = report.orders[i]!;
-        // Uma falha não para as outras.
-        line.result = await settle(order, action, isNewest(order)).catch((err: unknown) => {
-          deps.logger.error({ orderId: order.id, err: err instanceof Error ? err.message : String(err) }, 'falha ao acertar a order Pix aberta');
-          return 'failed' as const;
-        });
-        if (line.result === 'failed' || line.result === 'changed') report.failed += 1;
-        deps.logger.info({ orderId: order.id, userId: order.userId, action, result: line.result }, 'acerto de order Pix aberta');
-      }
-      return { ...report, done: true };
+      const locked = await deps.repo.withOpenPixLock(() => run(input));
+      return locked?.value ?? { done: false, fingerprint: '', reason: 'outro billing:open-pix está rodando: espere ele terminar', failed: 0, orders: [] };
     },
   };
 }

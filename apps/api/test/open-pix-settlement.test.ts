@@ -84,6 +84,48 @@ describe('billing:open-pix: as orders Pix abertas criadas antes do pix-open', ()
     expect(await t.open(gone.id)).toBeNull();
   });
 
+  it('conta em exclusão provisória: não mexe; se a exclusão volta atrás, a order segue lá', async () => {
+    const t = setup();
+    const leaving = await t.freshUser('saindo@fincontrol.dev');
+    t.old('ORDSAINDO', leaving.id, 5);
+    await testDb.deletedUser.create({ data: { id: leaving.id } });
+    const report = await t.apply();
+    expect(report).toMatchObject({ done: true, failed: 0, orders: [{ orderId: 'ORDSAINDO', action: 'deleting', result: null }] });
+    expect([t.status('ORDSAINDO'), await t.open(leaving.id)]).toEqual(['action_required', null]);
+    await testDb.deletedUser.delete({ where: { id: leaving.id } });
+    expect((await t.apply()).orders).toMatchObject([{ action: 'link', result: 'linked' }]);
+  });
+
+  it('a exclusão começa entre a lista e a gravação: a order não é cancelada', async () => {
+    const t = setup();
+    const user = await t.freshUser('saiu-no-meio@fincontrol.dev');
+    t.old('ORDA', user.id, 90);
+    const { fingerprint } = await t.command.run({ confirm: null });
+    const real = t.mp.client.getOrder;
+    t.mp.client.getOrder = async (id) => {
+      await testDb.deletedUser.createMany({ data: [{ id: user.id }], skipDuplicates: true });
+      return real(id);
+    };
+    expect(await t.command.run({ confirm: fingerprint })).toMatchObject({ failed: 1, orders: [{ result: 'changed' }] });
+    expect(t.status('ORDA')).toBe('action_required');
+  });
+
+  it('dois ao mesmo tempo: o segundo não faz nada, e depois do primeiro volta a rodar', async () => {
+    const t = setup();
+    const user = await t.freshUser('dois@fincontrol.dev');
+    t.old('ORDA', user.id, 90);
+    const { fingerprint } = await t.command.run({ confirm: null });
+    const real = t.mp.client.cancelOrder;
+    let second: Awaited<ReturnType<typeof t.command.run>> | undefined;
+    t.mp.client.cancelOrder = async (id) => {
+      second = await t.command.run({ confirm: fingerprint });
+      return real(id);
+    };
+    expect(await t.command.run({ confirm: fingerprint })).toMatchObject({ done: true, orders: [{ result: 'canceled' }] });
+    expect(second).toMatchObject({ done: false, reason: expect.stringContaining('outro'), orders: [] });
+    expect(await t.command.run({ confirm: null })).toMatchObject({ reason: null, orders: [] });
+  });
+
   it('o estado mudou desde o relatório: nada é feito', async () => {
     const t = setup();
     const user = await t.freshUser('mudou@fincontrol.dev');

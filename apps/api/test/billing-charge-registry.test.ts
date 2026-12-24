@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import request from 'supertest';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { loadConfig } from '../src/config/env';
 import { createLogger } from '../src/infra/logger';
 import { MercadoPagoError } from '../src/infra/mercadopago-client';
@@ -75,6 +75,16 @@ function setup() {
   };
   const remove = (user: User) => request(app).delete('/api/v1/me').set(user.auth);
   return { app, authAdmin, remove, mp, errors, warns, freshUser, subscribe, notify, daily, stray, charge, status, withPrevious, service, claims, refuseNew };
+}
+/** Adianta o `Date.now()` do prazo da rotina, sem esperar de verdade. */
+function fastClock(): (ms: number) => void {
+  const real = Date.now;
+  let ahead = 0;
+  const spy = vi.spyOn(Date, 'now').mockImplementation(() => real() + ahead);
+  onTestFinished(() => spy.mockRestore());
+  return (ms) => {
+    ahead += ms;
+  };
 }
 /** Para simular a API caindo antes de registrar a cobrança. */
 const crash = async (): Promise<never> => {
@@ -394,6 +404,90 @@ describe('a API caiu entre cancelar e registrar as cobranças: a rotina diária 
     expect(await t.service({}, { sweepLimitMs: 0 }).sweepStrays()).toEqual({ canceled: 0, unknown: 0, failed: 1 });
     expect(t.status('pre_viva')).toBe('authorized');
     expect(t.errors).toHaveBeenCalledWith(expect.objectContaining({ left: 1 }), expect.stringContaining('tempo'));
+  });
+
+  it('a varredura que parou no meio continua de onde parou, e a que falha sempre não segura as outras', async () => {
+    const t = setup();
+    const user = await t.freshUser('varredura-segue@fincontrol.dev');
+    for (const id of ['pre_a', 'pre_b', 'pre_c']) t.stray(id, user.id);
+    const skip = fastClock();
+    const read: string[] = [];
+    const real = t.mp.client.getPreapproval;
+    t.mp.client.getPreapproval = async (id) => {
+      read.push(id);
+      skip(100_000);
+      if (id === 'pre_a') throw new MercadoPagoError(503, null);
+      return real(id);
+    };
+    const round = () => t.service({}).sweepStrays();
+    // Só cabe uma por rodada; depois da última, volta ao começo.
+    for (let i = 0; i < 4; i++) await round();
+    expect(read).toEqual(['pre_a', 'pre_b', 'pre_c', 'pre_a']);
+    expect(['pre_a', 'pre_b', 'pre_c'].map(t.status)).toEqual(['authorized', 'cancelled', 'cancelled']);
+    // A rodada que vê todas não deixa ponto de parada.
+    t.mp.client.getPreapproval = real;
+    await t.service({}).sweepStrays();
+    expect(await testDb.billingEvent.count({ where: { type: 'sweep_cursor' } })).toBe(0);
+  });
+
+  it('o ponto de parada continua valendo se a assinatura dele saiu da lista', async () => {
+    const t = setup();
+    const user = await t.freshUser('varredura-saiu@fincontrol.dev');
+    for (const id of ['pre_a', 'pre_c']) t.stray(id, user.id);
+    await createBillingRepository(testDb).saveSweepCursor('known', 'pre_b', FIXED_NOW);
+    const read: string[] = [];
+    const real = t.mp.client.getPreapproval;
+    t.mp.client.getPreapproval = async (id) => {
+      read.push(id);
+      return real(id);
+    };
+    await t.service({}).sweepStrays();
+    expect(read.filter((id, i) => read.indexOf(id) === i)).toEqual(['pre_c', 'pre_a']);
+  });
+
+  it('as com referência de conta vêm primeiro, e as sem referência ainda têm a sua vez', async () => {
+    const t = setup();
+    const user = await t.freshUser('varredura-ordem@fincontrol.dev');
+    t.stray('pre_1sem', 'outra-integracao');
+    for (const id of ['pre_2', 'pre_3', 'pre_4']) t.stray(id, user.id);
+    const skip = fastClock();
+    const read: string[] = [];
+    const real = t.mp.client.getPreapproval;
+    t.mp.client.getPreapproval = async (id) => {
+      read.push(id);
+      skip(40_000);
+      return real(id);
+    };
+    // Dos 90 s, 67,5 s são das com referência (cabem duas de 40 s), e o resto é das outras.
+    const out = await t.service({}).sweepStrays();
+    expect(read).toEqual(['pre_2', 'pre_3', 'pre_1sem']);
+    expect(out).toMatchObject({ canceled: 2, unknown: 1, failed: 1 });
+  });
+
+  it('o prazo é conferido antes do banco: muitas assinaturas de contas não estouram o tempo', async () => {
+    const t = setup();
+    const user = await t.freshUser('varredura-prazo@fincontrol.dev');
+    for (const id of ['pre_a', 'pre_b']) t.stray(id, user.id);
+    const skip = fastClock();
+    const asked: string[] = [];
+    const isLinked = async (id: string) => {
+      asked.push(id);
+      skip(100_000);
+      return true;
+    };
+    const round = () => t.service({ isLinked }).sweepStrays();
+    await round();
+    expect(asked).toEqual(['pre_a']);
+    await round();
+    expect(asked).toEqual(['pre_a', 'pre_b']);
+  });
+
+  it('sem conseguir ler nem guardar o ponto de parada, a varredura roda do começo', async () => {
+    const t = setup();
+    const user = await t.freshUser('varredura-cursor@fincontrol.dev');
+    t.stray('pre_viva', user.id);
+    expect(await t.service({ sweepCursor: crash, saveSweepCursor: crash }).sweepStrays()).toMatchObject({ canceled: 1 });
+    expect(t.status('pre_viva')).toBe('cancelled');
   });
 
   it('cancelada há mais de 48 h: a rotina não a lê mais', async () => {
