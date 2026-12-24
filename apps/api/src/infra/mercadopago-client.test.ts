@@ -145,6 +145,32 @@ describe('cliente do Mercado Pago (sub-projeto 25)', () => {
     await expect(pages(4).mp.listCharges('pre_1')).rejects.toThrow(/incompleta/);
   });
 
+  it('listOrders lê todas as páginas por `page` e `page_size`, e recusa uma lista incompleta', async () => {
+    const from = new Date('2026-12-01T00:00:00Z');
+    const to = new Date('2026-12-24T00:00:00Z');
+    const order = (n: number) => ({ id: `ORD${n}`, status: 'action_required', external_reference: 'pix_u1_pro', created_date: '2026-12-23T19:50:43.239Z' });
+    // Como o sandbox respondeu em 2026-12-24: os totais vêm em texto, e `limit`/`offset` são ignorados sem erro.
+    const pages = (total: string) => {
+      const urls: URL[] = [];
+      const fn = (async (url: string) => {
+        const u = new URL(url);
+        urls.push(u);
+        const page = Number(u.searchParams.get('page'));
+        const size = Number(u.searchParams.get('page_size'));
+        const all = Array.from({ length: 60 }, (_, i) => order(i));
+        return new Response(JSON.stringify({ data: all.slice((page - 1) * size, page * size), paging: { total } }), { status: 200 });
+      }) as unknown as typeof fetch;
+      return { urls, mp: createMercadoPagoClient({ accessToken: 'APP_USR-x', fetchFn: fn }) };
+    };
+    const ok = pages('60');
+    const found = await ok.mp.listOrders('action_required', from, to);
+    expect(found).toHaveLength(60);
+    expect(found[0]).toEqual({ id: 'ORD0', status: 'action_required', externalReference: 'pix_u1_pro', createdAt: new Date('2026-12-23T19:50:43.239Z') });
+    expect(ok.urls.map((u) => u.searchParams.get('page'))).toEqual(['1', '2']);
+    expect(Object.fromEntries(ok.urls[0]!.searchParams)).toMatchObject({ begin_date: from.toISOString(), end_date: to.toISOString(), status: 'action_required' });
+    await expect(pages('61').mp.listOrders('action_required', from, to)).rejects.toThrow(/incompleta/);
+  });
+
   it('order do Pix com idempotência, valor em texto e o QR code', async () => {
     const f = fakeFetch(201, {
       id: 'ORD01ABC', status: 'action_required', status_detail: 'waiting_transfer', external_reference: 'pix_u1_pro', total_amount: '199.90',

@@ -25,10 +25,12 @@ const PIX_MINUTES = 30;
 const SUBSCRIBE_TIMEOUT_MS = 90_000;
 /** O que a criação ainda pode levar sob a trava: ela (10 s) e a procura da resposta perdida (3 buscas de 8 s, 5 s de esperas e a conferência pelo id). */
 const CREATE_RESERVE_MS = 50_000;
-/** Por quanto tempo a rotina diária relê as cobranças do que cancelamos: duas rodadas, se uma falhar. */
+/** Por quanto tempo a rotina relê as cobranças do que cancelamos: umas quatro rodadas, se alguma falhar. */
 const CANCELED_WINDOW_MS = 48 * 3_600_000;
-/** O limite dessa releitura: a função da rotina diária tem 300 s para tudo. O que faltar fica para o dia seguinte. */
+/** O limite dessa releitura: a função da rotina tem 300 s para tudo. A rodada seguinte continua de onde esta parou. */
 const REREAD_LIMIT_MS = 60_000;
+/** O limite para cancelar as vivas sem conta, que vem antes das exclusões e das contas vencidas na mesma função. */
+const SWEEP_LIMIT_MS = 90_000;
 /** Achar e cancelar tudo antes de apagar a conta: bem abaixo da posse da exclusão (10 min) e do limite da função. */
 const DELETE_LIMIT_MS = 120_000;
 /** O que sobra do limite da trava para gravar a assinatura recuperada: a procura da resposta perdida para antes disso. */
@@ -64,6 +66,8 @@ export type BillingServiceDeps = {
   accountEmail?: (userId: string) => Promise<string | null>;
   /** O limite da releitura das cobranças na rotina diária; só os testes mudam. */
   rereadLimitMs?: number;
+  /** O limite para cancelar as vivas sem conta na rotina; só os testes mudam. */
+  sweepLimitMs?: number;
   /** O limite da trava ao assinar; só os testes mudam. */
   subscribeTimeoutMs?: number;
 };
@@ -737,7 +741,7 @@ export function createBillingService(deps: BillingServiceDeps) {
    * As assinaturas vivas de uma conta que está sendo excluída, com a atual por último. Três fontes: a busca, a atual e as
    * anotadas. Quem já tentou assinar pode ter uma sobra com um e-mail antigo, que ninguém anotou: a busca olha todas,
    * sem o filtro. Sem tentativa gravada, a busca é pelo e-mail de hoje (sem login, também olha todas). As que
-   * a busca não mostrou são lidas pelo id. A que está ligada a outra conta fica de fora. Lança se não conseguir conferir
+   * a busca não mostrou são lidas pelo id, menos as que uma tentativa anterior já conferiu como canceladas. A que está ligada a outra conta fica de fora. Lança se não conseguir conferir
    * tudo.
    */
   async function liveBeforeDelete(mp: MercadoPagoClient, userId: string, current: string | null, checkTime: () => void): Promise<string[]> {
@@ -752,6 +756,8 @@ export function createBillingService(deps: BillingServiceDeps) {
         throw err;
       });
       if (pre && isLiveStatus(pre.status)) live.add(id);
+      // Uma a uma: se o tempo acabar, a tentativa seguinte continua daqui.
+      if (pre && isCanceledStatus(pre.status)) await deps.repo.noteClosed(userId, id, deps.clock());
     }
     const mine: string[] = [];
     for (const id of live) if (id !== current && !(await deps.repo.isLinked(id))) mine.push(id);
@@ -1052,7 +1058,7 @@ export function createBillingService(deps: BillingServiceDeps) {
      * `BILLING_ENFORCED` desligado. Uma falha não para as outras nem a rotina.
      *
      * Depois, com limite de tempo, relê as cobranças do que cancelamos nas últimas 48 h, para a API que caiu entre
-     * cancelar e registrar. A que ainda está ligada a uma conta fica de fora: o aviso ainda pode aplicar a cobrança dela.
+     * cancelar e registrar, começando pela que espera há mais tempo. A que ainda está ligada a uma conta fica de fora: o aviso ainda pode aplicar a cobrança dela.
      */
     async sweepStrays(): Promise<{ canceled: number; unknown: number; failed: number }> {
       const out = { canceled: 0, unknown: 0, failed: 0 };
@@ -1067,9 +1073,16 @@ export function createBillingService(deps: BillingServiceDeps) {
       }
       /** As canceladas agora: as cobranças delas são lidas aqui mesmo. */
       const done = new Set<string>();
-      for (const { id: preapprovalId, externalReference } of live) {
+      const sweepUntil = Date.now() + (deps.sweepLimitMs ?? SWEEP_LIMIT_MS);
+      for (const [i, { id: preapprovalId, externalReference }] of live.entries()) {
         try {
           if (await deps.repo.isLinked(preapprovalId)) continue;
+          if (Date.now() >= sweepUntil) {
+            const left = live.length - i;
+            out.failed += 1;
+            deps.logger.error({ left }, 'rotina diária: acabou o tempo para cancelar as assinaturas sem conta; o resto fica para a próxima');
+            break;
+          }
           // A busca pode mostrar como viva uma já cancelada: vale o estado lido pelo id.
           if (isCanceledStatus((await mp.getPreapproval(preapprovalId)).status)) continue;
           const known = externalReference && UUID.test(externalReference);
@@ -1095,9 +1108,11 @@ export function createBillingService(deps: BillingServiceDeps) {
             break;
           }
           try {
-            if (!(await deps.repo.isLinked(preapprovalId))) await holdChargesOf(mp, preapprovalId, userId);
+            // A ainda ligada não perde a vez: quando sair da conta, é lida logo.
+            if (await deps.repo.isLinked(preapprovalId)) continue;
+            await holdChargesOf(mp, preapprovalId, userId).finally(() => deps.repo.noteReread(preapprovalId, deps.clock()));
           } catch {
-            // `holdChargesOf` já registrou no log.
+            // `holdChargesOf` já registrou no log; as outras seguem.
             out.failed += 1;
           }
         }
@@ -1134,7 +1149,11 @@ export function createBillingService(deps: BillingServiceDeps) {
       const sub = await deps.repo.find(userId);
       if (!sub) return false;
       const current = (sub.paymentMethod === 'card' && sub.providerRef) || null;
-      if (await deps.repo.isLoginDeleted(userId)) return false;
+      if (await deps.repo.isLoginDeleted(userId)) {
+        // Só no banco: as 48 h da releitura contam de quando os dados saem, não da primeira tentativa.
+        if (current) await deps.repo.noteCanceled(userId, current, deps.clock());
+        return false;
+      }
       // Sem o Mercado Pago configurado, só impedem a exclusão uma assinatura em vigor e uma anotada: o cancelamento
       // dela pode ter falhado, e sem ele não dá para conferir.
       if (!deps.mp && !cardAgreement(sub) && (await deps.repo.notedOf(userId)).length === 0) return false;
@@ -1153,6 +1172,7 @@ export function createBillingService(deps: BillingServiceDeps) {
           preapprovalId = id;
           await deps.repo.noteCanceled(userId, id, deps.clock());
           await cancelRemote(mp, id, UNAVAILABLE);
+          await deps.repo.noteClosed(userId, id, deps.clock());
           if (id === current) await deps.repo.recordCanceled(userId, id, deps.clock());
           deps.logger.info({ userId, preapprovalId: id }, 'assinatura cancelada antes de apagar a conta');
         }

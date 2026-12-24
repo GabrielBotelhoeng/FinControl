@@ -56,6 +56,8 @@ export function fakeMercadoPago() {
   const preapprovals = new Map<string, MpPreapproval>();
   const authorized = new Map<string, MpAuthorizedPayment>();
   const orders = new Map<string, MpOrder>();
+  /** Quando cada order nasceu; sem entrada, no "agora" fixo dos testes. */
+  const orderDates = new Map<string, Date>();
   const payments = new Map<string, MpPayment>();
   /** Como a próxima order do Pix nasce, e o que muda nela a cada consulta (a order assíncrona do Mercado Pago). */
   let nextOrder: { born: Partial<MpOrder>; reads: Partial<MpOrder>[] } | null = null;
@@ -161,6 +163,11 @@ export function fakeMercadoPago() {
       step('getOrder', [id]);
       return { ...Object.assign(found(orders, id), orderReads.get(id)?.shift()) };
     },
+    // Fora de `calls`, como as outras buscas.
+    async listOrders(status, from, to) {
+      return [...orders.values()].map((o) => ({ id: o.id, status: o.status, externalReference: o.externalReference, createdAt: orderDates.get(o.id) ?? new Date('2026-11-11T15:00:00Z') }))
+        .filter((o) => o.status === status && o.createdAt >= from && o.createdAt <= to);
+    },
     /** Como a documentação: só `created` e `action_required` podem ser canceladas; o resto dá 409. */
     async cancelOrder(id) {
       step('cancelOrder', [id]);
@@ -190,6 +197,7 @@ export function fakeMercadoPago() {
     preapprovals,
     authorized,
     orders,
+    orderDates,
     payments,
     calls,
     /** O próximo pagamento avulso sai recusado ou pendente (uma vez). */

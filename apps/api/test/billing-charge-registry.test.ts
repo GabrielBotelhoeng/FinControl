@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config/env';
@@ -16,6 +17,17 @@ const HOUR = 3_600_000;
 const row = (userId: string) => testDb.subscription.findUnique({ where: { userId } });
 const held = async () => (await testDb.billingEvent.findMany({ where: { type: 'charge_held' }, orderBy: { id: 'asc' } })).map((e) => e.id);
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Espera alguém entrar na fila de uma trava (`pg_advisory_xact_lock`): quem a segura só segue depois disso. */
+async function someoneWaits(): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    const [row] = await testDb.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+    if (row!.n > 0) return;
+    await pause(25);
+  }
+  throw new Error('ninguém esperou pela trava');
+}
 
 function setup() {
   const mp = fakeMercadoPago();
@@ -46,7 +58,7 @@ function setup() {
     return user;
   };
   /** O serviço com um pedaço do repositório trocado. */
-  const service = (repo: Partial<ReturnType<typeof createBillingRepository>>, extra: { rereadLimitMs?: number; mp?: null } = {}) =>
+  const service = (repo: Partial<ReturnType<typeof createBillingRepository>>, extra: { rereadLimitMs?: number; sweepLimitMs?: number; mp?: null } = {}) =>
     createBillingService({
       repo: { ...createBillingRepository(testDb), ...repo }, mp: mp.client, clock: () => FIXED_NOW, logger, webOrigin: 'https://app.dev',
       testPayerEmail: null, webhookSecret: WEBHOOK_SECRET, enforced: true, recoverDelaysMs: [0], accountEmail: authAdmin.emailOf, ...extra,
@@ -81,7 +93,7 @@ describe('cobrança aplicada e cobrança para estorno nunca convivem', () => {
     await repo.withAccount(user.id, async (ops) => {
       await ops.activateCharge('pre_1', '980', charged, FIXED_NOW);
       hold = repo.holdCharge('980', user.id, 'pre_1', FIXED_NOW);
-      await pause(200);
+      await someoneWaits();
     });
     expect(await hold).toBe('applied');
     expect(await held()).toEqual([]);
@@ -96,7 +108,7 @@ describe('cobrança aplicada e cobrança para estorno nunca convivem', () => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('charge'), hashtext('981'))`;
       await tx.billingEvent.create({ data: { id: 'charge-held:981', type: 'charge_held', resourceId: `${user.id}:pre_1`, receivedAt: FIXED_NOW, processedAt: FIXED_NOW } });
       apply = repo.withAccount(user.id, (ops) => ops.activateCharge('pre_1', '981', charged, FIXED_NOW));
-      await pause(200);
+      await someoneWaits();
     });
     expect(await apply).toBe('released');
     expect(await held()).toEqual([]);
@@ -338,6 +350,52 @@ describe('a API caiu entre cancelar e registrar as cobranças: a rotina diária 
     expect([statuses, await held()]).toEqual([['cancelled'], ['charge-held:995']]);
   });
 
+  it('a releitura que parou no meio continua de onde parou, sem deixar as últimas vencerem', async () => {
+    const t = setup();
+    const user = await t.freshUser('progresso@fincontrol.dev');
+    const repo = createBillingRepository(testDb);
+    for (const [id, hours] of [['a', 40], ['b', 30], ['c', 20]] as const) await repo.noteCanceled(user.id, `pre_${id}`, new Date(FIXED_NOW.getTime() - hours * HOUR));
+    const read: string[] = [];
+    t.mp.client.listCharges = async (id) => {
+      read.push(id);
+      await pause(120);
+      // Uma que falha sempre também perde a vez: não segura as outras.
+      if (id === 'pre_a') throw new MercadoPagoError(503, null);
+      return [];
+    };
+    // Só cabe uma por rodada.
+    for (let i = 0; i < 3; i++) await t.service({}, { rereadLimitMs: 100 }).sweepStrays();
+    expect(read).toEqual(['pre_a', 'pre_b', 'pre_c']);
+    // O prazo de 48 h continua contando do cancelamento.
+    expect((await testDb.billingEvent.findUnique({ where: { id: 'preapproval-canceled:pre_a' } }))?.receivedAt).toEqual(new Date(FIXED_NOW.getTime() - 40 * HOUR));
+  });
+
+  it('a rotina cancela as vivas antes de terminar as exclusões pendentes', async () => {
+    const t = setup();
+    const leaving = await t.freshUser('pendente-antes@fincontrol.dev');
+    t.authAdmin.failNext = true;
+    await t.remove(leaving).expect(202);
+    const user = await t.freshUser('viva-antes@fincontrol.dev');
+    t.stray('pre_viva', user.id);
+    const seen: (string | undefined)[] = [];
+    const real = t.authAdmin.deleteUser;
+    t.authAdmin.deleteUser = async (id) => {
+      seen.push(t.status('pre_viva'));
+      return real(id);
+    };
+    expect((await t.daily()).body).toMatchObject({ deleted: 1, strays: { canceled: 1 } });
+    expect(seen).toEqual(['cancelled']);
+  });
+
+  it('cancelar as vivas tem limite de tempo: o resto conta como falha e fica para a próxima', async () => {
+    const t = setup();
+    const user = await t.freshUser('limite-vivas@fincontrol.dev');
+    t.stray('pre_viva', user.id);
+    expect(await t.service({}, { sweepLimitMs: 0 }).sweepStrays()).toEqual({ canceled: 0, unknown: 0, failed: 1 });
+    expect(t.status('pre_viva')).toBe('authorized');
+    expect(t.errors).toHaveBeenCalledWith(expect.objectContaining({ left: 1 }), expect.stringContaining('tempo'));
+  });
+
   it('cancelada há mais de 48 h: a rotina não a lê mais', async () => {
     const t = setup();
     const user = await t.freshUser('antiga@fincontrol.dev');
@@ -482,6 +540,78 @@ describe('excluir a conta cancela todas as assinaturas vivas dela', () => {
     expect((await t.daily()).body).toMatchObject({ deleted: 1, failed: 0 });
     expect(t.status('pre_1')).toBe('cancelled');
     expect(await testDb.profile.count({ where: { id: user.id } })).toBe(0);
+  });
+
+  const noteOf = (id: string) => testDb.billingEvent.findUnique({ where: { id: `preapproval-canceled:${id}` } });
+
+  it('os dados demoram a sair: cada tentativa renova a anotação da assinatura, e a cobrança dela ainda vai para o estorno', async () => {
+    const t = setup();
+    const user = await t.withPrevious('dados-demoram@fincontrol.dev');
+    await refusingData(async () => {
+      await t.remove(user).expect(202);
+      // Dois dias depois, os dados continuam sem sair.
+      await testDb.billingEvent.update({ where: { id: 'preapproval-canceled:pre_1' }, data: { receivedAt: new Date(FIXED_NOW.getTime() - 49 * HOUR) } });
+      expect((await t.daily()).body).toMatchObject({ deleted: 0, failed: 1 });
+    });
+    expect((await noteOf('pre_1'))?.receivedAt).toEqual(FIXED_NOW);
+    t.charge('998', 'pre_1');
+    await testDb.deletedUser.update({ where: { id: user.id }, data: { claimedUntil: null } });
+    expect((await t.daily()).body).toMatchObject({ deleted: 1 });
+    await t.daily();
+    expect(await held()).toEqual(['charge-held:998']);
+  });
+
+  it('a rotina apagou o login e parou nos dados: ela anota, e a rodada seguinte termina com o Mercado Pago fora do ar', async () => {
+    const t = setup();
+    const user = await t.withPrevious('rotina-dados@fincontrol.dev');
+    t.mp.setSearchDown(true);
+    await t.remove(user).expect(202);
+    t.mp.setSearchDown(false);
+    const loginDeleted = () => testDb.billingEvent.count({ where: { id: `login-deleted:${user.id}` } });
+    expect(await loginDeleted()).toBe(0);
+    await refusingData(async () => expect((await t.daily()).body).toMatchObject({ deleted: 0, failed: 1 }));
+    expect([await loginDeleted(), t.status('pre_1'), t.authAdmin.deleted]).toEqual([1, 'cancelled', [user.id]]);
+    t.mp.setSearchDown(true);
+    await testDb.deletedUser.update({ where: { id: user.id }, data: { claimedUntil: null } });
+    expect((await t.daily()).body).toMatchObject({ deleted: 1, failed: 0 });
+  });
+
+  it('a exclusão que falhou é tentada na rodada seguinte, no mesmo dia', async () => {
+    const t = setup();
+    const user = await t.withPrevious('tenta-de-novo@fincontrol.dev');
+    t.mp.setSearchDown(true);
+    await t.remove(user).expect(202);
+    expect((await t.daily()).body).toMatchObject({ failed: 1 });
+    const wait = (await testDb.deletedUser.findUniqueOrThrow({ where: { id: user.id } })).claimedUntil!.getTime() - Date.now();
+    const { crons } = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')) as { crons: { path: string; schedule: string }[] };
+    const hours = crons.filter((c) => c.path.endsWith('/cron/subscriptions')).map((c) => Number(c.schedule.split(' ')[1]));
+    expect(hours).toHaveLength(2);
+    // A Vercel pode atrasar cada rodada em até uma hora.
+    const gap = Math.min(hours[1]! - hours[0]!, 24 - (hours[1]! - hours[0]!)) - 1;
+    expect(wait).toBeLessThan(gap * HOUR);
+  });
+
+  it('a tentativa seguinte não relê as anotadas que já conferiu como canceladas', async () => {
+    const t = setup();
+    const user = await t.freshUser('nao-rele@fincontrol.dev');
+    const repo = createBillingRepository(testDb);
+    for (const id of ['pre_a', 'pre_b', 'pre_viva']) {
+      t.stray(id, user.id);
+      if (id !== 'pre_viva') t.mp.preapprovals.get(id)!.status = 'cancelled';
+      await repo.noteCanceled(user.id, id, FIXED_NOW);
+    }
+    const readIds = () => t.mp.calls.splice(0).filter((c) => c.op === 'getPreapproval').map((c) => c.args[0]);
+    const real = t.mp.client.updatePreapproval;
+    t.mp.client.updatePreapproval = crash;
+    await expect(t.service({}).cancelBeforeDelete(user.id)).rejects.toMatchObject({ status: 503 });
+    expect(readIds().sort()).toEqual(['pre_a', 'pre_b']);
+    t.mp.client.updatePreapproval = real;
+    // A viva, que ninguém conferiu, continua sendo lida quando a busca não a mostra.
+    t.mp.hideInSearch('pre_viva', 1);
+    expect(await t.service({}).cancelBeforeDelete(user.id)).toBe(true);
+    expect([readIds(), t.status('pre_viva')]).toEqual([['pre_viva'], 'cancelled']);
+    // Todas conferidas: nem a falta das credenciais segura a exclusão.
+    expect(await t.service({}, { mp: null }).cancelBeforeDelete(user.id)).toBe(false);
   });
 
   it('quem nunca assinou exclui a conta com o Mercado Pago fora do ar, sem nenhuma chamada a ele', async () => {

@@ -35,8 +35,12 @@ export function cronRouter(deps: { secret: string; demo: DemoService; bankRates:
   const sendPush = guarded(() => deps.push.sendDaily());
   r.get('/send-push', sendPush);
   r.post('/send-push', sendPush);
-  // Diário às 06:00 de Brasília (sub-projeto 24): expira e apaga contas sem assinatura; depois, cancela no Mercado Pago as assinaturas sem conta.
-  const subscriptions = guarded(async () => ({ ...(await deps.subscriptions.runDaily()), strays: await deps.billing.sweepStrays() }));
+  // Duas vezes por dia, às 06:00 e às 18:00 de Brasília: cancela no Mercado Pago as assinaturas sem conta; depois,
+  // termina as exclusões pendentes, que podem demorar, e expira e apaga contas sem assinatura (sub-projeto 24).
+  const subscriptions = guarded(async () => {
+    const strays = await deps.billing.sweepStrays();
+    return { ...(await deps.subscriptions.runDaily()), strays };
+  });
   r.get('/subscriptions', subscriptions);
   r.post('/subscriptions', subscriptions);
   return r;

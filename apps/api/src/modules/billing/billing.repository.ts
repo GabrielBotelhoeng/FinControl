@@ -138,6 +138,8 @@ async function lockCharge(tx: DbClient, chargeId: string): Promise<void> {
 }
 
 const CANCELED_NOTE = 'preapproval_canceled';
+/** Conferida como cancelada no Mercado Pago ao excluir a conta (`preapproval-closed:<id>`): de lá ela não volta. */
+const CLOSED_NOTE = 'preapproval_closed';
 async function writeCanceledNote(db: DbClient, userId: string, preapprovalId: string, now: Date): Promise<void> {
   const data = { type: CANCELED_NOTE, resourceId: `${userId}:${preapprovalId}`, receivedAt: now, processedAt: now };
   await db.billingEvent.upsert({ where: { id: `preapproval-canceled:${preapprovalId}` }, create: { id: `preapproval-canceled:${preapprovalId}`, ...data }, update: data });
@@ -401,18 +403,32 @@ export function createBillingRepository(db: Db) {
       const ids = ['subscribe-attempt', 'pix-open', 'upgrade-open'].map((kind) => `${kind}:${userId}`);
       return (await db.billingEvent.count({ where: { OR: [{ id: { in: ids } }, { resourceId: { startsWith: `${userId}:` } }] } })) > 0;
     },
-    /** Todas as já anotadas desta conta, de qualquer data. */
+    /** As já anotadas desta conta, de qualquer data, menos as que uma tentativa de exclusão já conferiu como canceladas (`noteClosed`). */
     async notedOf(userId: string): Promise<string[]> {
-      const rows = await db.billingEvent.findMany({ where: { type: CANCELED_NOTE, resourceId: { startsWith: `${userId}:` } }, select: { resourceId: true } });
-      return rows.map(({ resourceId }) => resourceId.slice(userId.length + 1));
+      const rows = await db.billingEvent.findMany({
+        where: { type: { in: [CANCELED_NOTE, CLOSED_NOTE] }, resourceId: { startsWith: `${userId}:` } }, select: { type: true, resourceId: true },
+      });
+      const closed = new Set(rows.filter((r) => r.type === CLOSED_NOTE).map((r) => r.resourceId));
+      return rows.filter((r) => !closed.has(r.resourceId)).map(({ resourceId }) => resourceId.slice(userId.length + 1));
     },
-    /** As anotadas desde `since`, das mais antigas para as mais novas. */
+    /** Só depois de o Mercado Pago confirmar o cancelamento: a próxima tentativa de excluir a conta não a lê de novo. */
+    async noteClosed(userId: string, preapprovalId: string, now: Date): Promise<void> {
+      await db.billingEvent.createMany({
+        data: [{ id: `preapproval-closed:${preapprovalId}`, type: CLOSED_NOTE, resourceId: `${userId}:${preapprovalId}`, receivedAt: now, processedAt: now }],
+        skipDuplicates: true,
+      });
+    },
+    /** As anotadas desde `since`, começando pela que espera a releitura há mais tempo (`noteReread`). */
     async canceledSince(since: Date): Promise<{ userId: string; preapprovalId: string }[]> {
-      const rows = await db.billingEvent.findMany({ where: { type: CANCELED_NOTE, receivedAt: { gte: since } }, select: { resourceId: true }, orderBy: { receivedAt: 'asc' } });
+      const rows = await db.billingEvent.findMany({ where: { type: CANCELED_NOTE, receivedAt: { gte: since } }, select: { resourceId: true }, orderBy: [{ processedAt: { sort: 'asc', nulls: 'first' } }, { receivedAt: 'asc' }] });
       return rows.map(({ resourceId }) => {
         const at = resourceId.indexOf(':');
         return { userId: resourceId.slice(0, at), preapprovalId: resourceId.slice(at + 1) };
       });
+    },
+    /** A releitura das cobranças desta já teve a vez, dando certo ou não: vai para o fim da fila. O prazo (`received_at`) não muda. */
+    async noteReread(preapprovalId: string, now: Date): Promise<void> {
+      await db.billingEvent.updateMany({ where: { id: `preapproval-canceled:${preapprovalId}` }, data: { processedAt: now } });
     },
     async finishEvent(id: string, now: Date): Promise<void> {
       await db.billingEvent.update({ where: { id }, data: { processedAt: now } });
