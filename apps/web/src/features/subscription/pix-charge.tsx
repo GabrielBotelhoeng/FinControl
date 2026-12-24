@@ -36,10 +36,12 @@ type PixFlowProps<T> = {
   paidMessage: string;
   onPaid: () => void;
   onLock?: PixLock;
+  /** Conta nova ou bloqueada: o AppShell troca a tela inteira quando o plano chega, sem a pessoa ter saído dela. */
+  fullScreen?: boolean;
 };
 
 /** O QR code vem da API; o estado só muda com o aviso do Mercado Pago, então a tela pergunta a cada 5 s. */
-function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid, onLock }: PixFlowProps<T>) {
+function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid, onLock, fullScreen = false }: PixFlowProps<T>) {
   const [charge, setCharge] = useState<PixChargeDTO | null>(null);
   // open: QR válido. grace: venceu, mas um Pix pago no último minuto ainda pode chegar, então segue conferindo.
   // expired: só "venceu", sem consultar mais.
@@ -60,12 +62,13 @@ function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid, onLock
     if (finished.current) return;
     finished.current = true;
     toast.success(paidMessage);
-    // Já desmontada, a pessoa está em outra tela: só o aviso.
-    if (mounted.current) onPaid();
-  }, [paidMessage, onPaid]);
+    // Já desmontada, a pessoa está em outra tela: só o aviso. Na tela cheia, quem a desmontou foi o plano que chegou, e o
+    // endereço ainda é o dos planos.
+    if (mounted.current || fullScreen) onPaid();
+  }, [paidMessage, onPaid, fullScreen]);
 
   // Na conta nova ou bloqueada, o AppShell troca de tela na mesma hora em que o plano chega, e desmonta esta antes do efeito
-  // do `paid`: o aviso de pagamento recebido sai na desmontagem.
+  // do `paid`: o aviso de pagamento recebido e a ida para o início saem na desmontagem.
   const onLeave = useRef(() => {});
   useEffect(() => {
     onLeave.current = () => {
@@ -234,7 +237,7 @@ function PixFlow<T>({ intro, request, input, isPaid, paidMessage, onPaid, onLock
 const orderApplied = (sub: SubscriptionDTO, orderId: string) => sub.billing?.paidPixOrderId === orderId;
 
 /** M4: Pix do anual. */
-export function PixCharge({ plan, onPaid, onLock }: { plan: PaidPlan; onPaid: () => void; onLock?: PixLock }) {
+export function PixCharge({ plan, onPaid, onLock, fullScreen }: { plan: PaidPlan; onPaid: () => void; onLock?: PixLock; fullScreen?: boolean }) {
   const pix = usePix();
   const price = APP_PLANS.find((p) => p.id === plan)!.yearlyCents;
   return (
@@ -246,6 +249,7 @@ export function PixCharge({ plan, onPaid, onLock }: { plan: PaidPlan; onPaid: ()
       paidMessage="Pagamento recebido. Bem-vindo ao FinControl!"
       onPaid={onPaid}
       onLock={onLock}
+      fullScreen={fullScreen}
     />
   );
 }

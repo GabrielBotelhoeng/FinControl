@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useLocation } from 'react-router';
 import { AppShell } from '../../app/app-shell';
 import { ApiError } from '../../lib/api-client';
 import { fakeApi, PRO_SUBSCRIPTION } from '../../test/fakes';
@@ -73,6 +74,8 @@ const ESSENTIAL_YEARLY: SubscriptionDTO = {
     yearlyUpgrade: { amountCents: 4488, daysLeft: 182, periodEnd: '2027-06-08T15:00:00.000Z' },
   },
 };
+
+const Where = () => <p data-testid="caminho">{useLocation().pathname}</p>;
 
 describe('Escolha seu plano (sub-projeto 25)', () => {
   it('o seletor começa no ciclo atual da pessoa quando o resumo chega, e não desfaz a escolha dela depois', async () => {
@@ -248,11 +251,11 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     });
 
     /** Escolhe o Pro anual no Pix e pede o QR; a assinatura responde `state.sub`. */
-    async function pay(answer: unknown, ui = <PlansPage fullScreen />) {
+    async function pay(answer: unknown, ui = <PlansPage fullScreen />, route = '/') {
       const state = { sub: INCOMPLETE };
       const getSub = vi.fn(() => state.sub);
       const pix = vi.fn(() => (typeof answer === 'function' ? (answer as (s: typeof state) => unknown)(state) : answer));
-      renderApp(ui, { api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/pix': pix }) });
+      renderApp(ui, { route, api: fakeApi({ 'GET /me/subscription': getSub, 'POST /billing/pix': pix }) });
       await userEvent.click(await screen.findByRole('radio', { name: 'Anual' }));
       await userEvent.click(screen.getByRole('button', { name: /Escolher Pro/ }));
       await userEvent.click(screen.getByRole('tab', { name: 'Pix' }));
@@ -336,13 +339,22 @@ describe('Escolha seu plano (sub-projeto 25)', () => {
     it.each([
       ['a API já responde approved', (s: { sub: SubscriptionDTO }) => ((s.sub = ACTIVE), { status: 'approved', attemptId: 'ORD1' })],
       ['o pagamento do QR chega na consulta', { orderId: 'ORD1', qrCode: '00020126pix', qrCodeBase64: 'iVBORw0KGgo=', expiresAt: '2099-01-01T15:30:00.000Z' }],
-    ])('conta nova, e o app abre assim que o plano chega (%s): as boas-vindas aparecem uma vez', async (_name, answer) => {
-      const { state } = await pay(answer, <AppShell />);
+    ])('conta nova, e o app abre assim que o plano chega (%s): as boas-vindas aparecem uma vez, e a pessoa vai para o início', async (_name, answer) => {
+      const { state } = await pay(
+        answer,
+        <>
+          <AppShell />
+          <Where />
+        </>,
+        '/planos',
+      );
+      expect(screen.getByTestId('caminho')).toHaveTextContent('/planos');
       state.sub = ACTIVE;
       await act(() => vi.advanceTimersByTimeAsync(5_100));
       expect((await screen.findAllByRole('navigation', { name: 'Principal' })).length).toBeGreaterThan(0);
       expect(success).toHaveBeenCalledTimes(1);
       expect(success).toHaveBeenCalledWith(expect.stringMatching(/Bem-vindo ao FinControl/));
+      expect(screen.getByTestId('caminho').textContent).toBe('/');
     });
   });
 

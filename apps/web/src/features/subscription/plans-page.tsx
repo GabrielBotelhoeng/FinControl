@@ -158,6 +158,7 @@ export default function PlansPage({ fullScreen = false }: { fullScreen?: boolean
             plan={chosen}
             cycle={cycle}
             onLock={setLocked}
+            fullScreen={fullScreen}
             onDone={() => {
               // Pago: o formulário fecha mesmo se esta tela continuar (a assinatura nova ainda não chegou).
               setChosen(null);

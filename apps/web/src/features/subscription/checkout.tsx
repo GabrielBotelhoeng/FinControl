@@ -4,7 +4,7 @@ import { Segmented } from '../../components/ui/segmented';
 import { ensureMercadoPago } from '../../lib/mercadopago';
 import { STALE_PAYMENT, useSubscription } from './api';
 import { usePixLock, useSubscribe, type PixLock } from './billing-api';
-import { CardForm } from './card-form';
+import { CardTabForm } from './card-form';
 import { PixCharge } from './pix-charge';
 
 type Method = 'card' | 'pix';
@@ -14,10 +14,12 @@ type CheckoutProps = {
   cycle: BillingCycle;
   onDone: () => void;
   onLock?: PixLock;
+  /** Conta nova ou bloqueada: a tela inteira sai quando o plano chega (ver `PixFlow`). */
+  fullScreen?: boolean;
 };
 
 /** Pagamento do plano escolhido: cartão (mensal ou anual, M3) ou Pix (só anual, M4). */
-export function Checkout({ plan, cycle, onDone, onLock }: CheckoutProps) {
+export function Checkout({ plan, cycle, onDone, onLock, fullScreen }: CheckoutProps) {
   // Com um Pix que pode já estar pago, ir para o cartão abriria um segundo pagamento.
   const [locked, lock] = usePixLock(onLock);
   const sub = useSubscription();
@@ -54,19 +56,17 @@ export function Checkout({ plan, cycle, onDone, onLock }: CheckoutProps) {
           ))}
         </div>
       )}
-      {current === 'card' ? (
-        <CardForm
-          amountCents={PLAN_PRICES_CENTS[plan][cycle]}
-          onToken={async (cardToken, last4) => {
-            // O formulário continua aberto, com o que a pessoa digitou.
-            if (sub.isRefetchError) throw new Error(STALE_PAYMENT);
-            await subscribe.mutateAsync({ plan, cycle, cardToken, ...(last4 ? { cardLast4: last4 } : {}) });
-            onDone();
-          }}
-        />
-      ) : (
-        <PixCharge plan={plan} onPaid={onDone} onLock={lock} />
-      )}
+      <CardTabForm
+        active={current === 'card'}
+        amountCents={PLAN_PRICES_CENTS[plan][cycle]}
+        onToken={async (cardToken, last4) => {
+          // O formulário continua aberto, com o que a pessoa digitou.
+          if (sub.isRefetchError) throw new Error(STALE_PAYMENT);
+          await subscribe.mutateAsync({ plan, cycle, cardToken, ...(last4 ? { cardLast4: last4 } : {}) });
+          onDone();
+        }}
+      />
+      {current === 'pix' && <PixCharge plan={plan} onPaid={onDone} onLock={lock} fullScreen={fullScreen} />}
     </div>
   );
 }
