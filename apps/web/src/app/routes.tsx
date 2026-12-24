@@ -10,6 +10,7 @@ import {
   NetWorthPage, NotificationsPage, PayoffPage, PlanningPage, PlansPage, ProfilePage, ReportsPage, SummaryPage, TransactionsPage,
 } from './pages';
 import { RouteErrorPage } from './route-error-page';
+import { ScrollToTop } from './scroll-to-top';
 
 const LoginPage = lazy(() => import('../features/auth/login-page').then((m) => ({ default: m.LoginPage })));
 const PrivacyPage = preloadable(() => import('../features/legal/privacy-page'));
@@ -23,6 +24,14 @@ export const preloadPublicPage = (path: PublicPath) => ({ '/': SitePage, '/priva
 
 const page = (node: ReactNode) => <Suspense fallback={<ListSkeleton />}>{node}</Suspense>;
 
+/** Rota de topo: a única que leva o `ScrollToTop`, que assim vale também para as filhas. */
+const top = (node: ReactNode) => (
+  <>
+    <ScrollToTop />
+    {node}
+  </>
+);
+
 /** Uma tela que quebra, como um pedaço antigo que sumiu depois de um deploy (sub-projeto 19, A4), cai aqui, em português. */
 const errorElement = <RouteErrorPage />;
 
@@ -31,13 +40,13 @@ const errorElement = <RouteErrorPage />;
  * estático (src/prerender.tsx), com as mesmas rotas, para hidratar o mesmo HTML (sub-projeto 18, E1).
  */
 export const routes: RouteObject[] = [
-  { path: '/entrar', element: page(<LoginPage />), errorElement },
-  { path: '/privacidade', element: page(<PrivacyPage />), errorElement },
-  { path: '/termos', element: page(<TermsPage />), errorElement },
+  { path: '/entrar', element: top(page(<LoginPage />)), errorElement },
+  { path: '/privacidade', element: top(page(<PrivacyPage />)), errorElement },
+  { path: '/termos', element: top(page(<TermsPage />)), errorElement },
   {
     path: '/',
     // Sem sessão, a `/` é o site de apresentação e as outras rotas levam à entrada (sub-projeto 17, S1).
-    element: <HomeGate />,
+    element: top(<HomeGate />),
     errorElement,
     children: [
       { index: true, element: page(<DashboardPage />) },
