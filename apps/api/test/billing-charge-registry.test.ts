@@ -380,25 +380,73 @@ describe('excluir a conta cancela todas as assinaturas vivas dela', () => {
     expect([t.status('pre_1'), t.status('pre_2')]).toEqual(['cancelled', 'cancelled']);
   });
 
-  it('uma sobra sem anotação, de quem nunca chegou a assinar, é achada pela busca', async () => {
+  it('a resposta ao assinar se perdeu e nada foi gravado: o rastro da tentativa faz a exclusão achar a sobra', async () => {
     const t = setup();
     const user = await t.freshUser('so-sobra@fincontrol.dev');
-    t.stray('pre_sobra', user.id);
+    const attempts = () => testDb.billingEvent.count({ where: { id: `subscribe-attempt:${user.id}` } });
+    const real = t.mp.client.createPreapproval;
+    let before = 0;
+    t.mp.client.createPreapproval = async (input) => {
+      // Lido em outra conexão: já está gravado quando o pedido sai, mesmo que a API caia aqui.
+      before = await attempts();
+      return real(input);
+    };
+    t.mp.loseCreateResponse({ hidden: 3 });
+    await t.subscribe(user).expect(503);
+    expect([before, await attempts()]).toEqual([1, 1]);
+    expect(await row(user.id)).toMatchObject({ status: 'incomplete', providerRef: null });
     await t.remove(user).expect(204);
-    expect(t.status('pre_sobra')).toBe('cancelled');
+    expect(t.status('pre_1')).toBe('cancelled');
   });
 
-  it.each(['buscar', 'cancelar a anterior'])('sem conseguir %s: 503, nada é apagado, e a assinatura atual continua valendo', async (what) => {
+  it('quem nunca assinou exclui a conta com o Mercado Pago fora do ar, sem nenhuma chamada a ele', async () => {
+    const t = setup();
+    const user = await t.freshUser('nunca-assinou@fincontrol.dev');
+    // O rastro de outra conta não conta.
+    const other = await t.withPrevious('outra-assinou@fincontrol.dev');
+    const before = [t.mp.calls.length, t.mp.searches()];
+    t.mp.setSearchDown(true);
+    await t.remove(user).expect(204);
+    expect([t.mp.calls.length, t.mp.searches()]).toEqual(before);
+    expect(t.authAdmin.deleted).toEqual([user.id]);
+    expect(await testDb.profile.findMany({ select: { id: true } })).toEqual([{ id: other.id }]);
+  });
+
+  it.each([
+    ['tentativa de assinar', (id: string) => ({ id: `subscribe-attempt:${id}`, type: 'subscribe_attempt', resourceId: id })],
+    ['Pix', (id: string) => ({ id: `pix-open:${id}`, type: 'pix_open_pro', resourceId: 'ORD1' })],
+    ['upgrade', (id: string) => ({ id: `upgrade-open:${id}`, type: 'upgrade_pix_pending', resourceId: 'ORD2' })],
+    ['cancelamento anotado', (id: string) => ({ id: 'preapproval-canceled:pre_x', type: 'preapproval_canceled', resourceId: `${id}:pre_x` })],
+    ['cobrança para estorno', (id: string) => ({ id: 'charge-held:1', type: 'charge_held', resourceId: `${id}:pre_x` })],
+  ])('com rastro de %s e o Mercado Pago fora do ar, a exclusão espera a rotina', async (_what, event) => {
+    const t = setup();
+    const user = await t.freshUser('rastro@fincontrol.dev');
+    await testDb.billingEvent.create({ data: { ...event(user.id), receivedAt: FIXED_NOW } });
+    t.mp.setSearchDown(true);
+    await t.remove(user).expect(202);
+    expect(await testDb.profile.count({ where: { id: user.id } })).toBe(1);
+  });
+
+  it.each(['buscar', 'cancelar a anterior'])('sem conseguir %s: o pedido é aceito, a conta fica bloqueada, e a rotina cancela tudo e apaga depois', async (what) => {
     const t = setup();
     const user = await replacedAlive(t, 'exclui-falha@fincontrol.dev');
     const real = t.mp.client.updatePreapproval;
     if (what === 'buscar') t.mp.setSearchDown(true);
     else t.mp.client.updatePreapproval = async (id, patch) => (id === 'pre_1' ? crash() : real(id, patch));
-    await t.remove(user).expect(503);
-    expect(t.authAdmin.deleted).toEqual([]);
-    expect(t.status('pre_2')).toBe('authorized');
-    expect(await row(user.id)).toMatchObject({ providerRef: 'pre_2', canceledAt: null });
-    expect(await testDb.deletedUser.count()).toBe(0);
+    expect((await t.remove(user).expect(202)).body).toMatchObject({ status: 'pending' });
+    expect([t.authAdmin.deleted, t.status('pre_1')]).toEqual([[], 'authorized']);
+    await request(t.app).get('/api/v1/me').set(user.auth).expect(401);
+    // O Mercado Pago continua fora: a rotina tenta, e nada se perde.
+    expect((await t.daily()).body).toMatchObject({ deleted: 0, failed: 1 });
+    expect(await testDb.profile.count({ where: { id: user.id } })).toBe(1);
+    t.mp.setSearchDown(false);
+    t.mp.client.updatePreapproval = real;
+    // No dia seguinte (a espera depois da falha venceu).
+    await testDb.deletedUser.update({ where: { id: user.id }, data: { claimedUntil: new Date(0) } });
+    expect((await t.daily()).body).toMatchObject({ deleted: 1, failed: 0 });
+    expect([t.status('pre_1'), t.status('pre_2')]).toEqual(['cancelled', 'cancelled']);
+    expect(t.authAdmin.deleted).toEqual([user.id]);
+    expect(await testDb.profile.count({ where: { id: user.id } })).toBe(0);
   });
 
   it('a ligada a outra conta não é cancelada, mesmo com a referência desta', async () => {
@@ -406,6 +454,7 @@ describe('excluir a conta cancela todas as assinaturas vivas dela', () => {
     const owner = await t.withPrevious('dona-exclui@fincontrol.dev');
     const other = await t.freshUser('outra-exclui@fincontrol.dev');
     t.mp.preapprovals.get('pre_1')!.externalReference = other.id;
+    await testDb.billingEvent.create({ data: { id: `subscribe-attempt:${other.id}`, type: 'subscribe_attempt', resourceId: other.id, receivedAt: FIXED_NOW } });
     await t.remove(other).expect(204);
     expect(t.status('pre_1')).toBe('authorized');
     expect(await row(owner.id)).toMatchObject({ providerRef: 'pre_1', canceledAt: null });

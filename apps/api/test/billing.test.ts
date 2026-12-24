@@ -345,12 +345,12 @@ describe('excluir a conta com a assinatura em vigor (Review Focus 1)', () => {
     expect(await testDb.profile.findUnique({ where: { id: user.id } })).toBeNull();
   });
 
-  it('Mercado Pago fora do ar: nada é apagado e a pessoa recebe "tente de novo"', async () => {
+  it('Mercado Pago fora do ar: o pedido é aceito (202), e os dados ficam para a rotina terminar', async () => {
     const { app, mp } = setup();
     const user = await freshUser(app, 'naoapaga@fincontrol.dev');
     await request(app).post('/api/v1/billing/subscribe').set(user.auth).send(card).expect(200);
     mp.goDown();
-    await request(app).delete('/api/v1/me').set(user.auth).expect(503);
+    await request(app).delete('/api/v1/me').set(user.auth).expect(202);
     expect(await testDb.profile.findUnique({ where: { id: user.id } })).not.toBeNull();
   });
 

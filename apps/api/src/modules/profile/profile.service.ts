@@ -23,7 +23,7 @@ export function createProfileService(deps: {
   repo: ProfileRepository;
   provisioner: Provisioner;
   authAdmin: Pick<AuthAdmin, 'deleteUser'>;
-  /** Sub-projeto 25: cancela a assinatura no Mercado Pago antes de apagar (lança se não conseguir). */
+  /** Sub-projeto 25: cancela as assinaturas no Mercado Pago antes de apagar (`ServiceUnavailableError` se não conseguir). */
   beforeDelete?: (userId: string) => Promise<void>;
   logger?: Pick<Logger, 'error'>;
 }) {
@@ -40,8 +40,9 @@ export function createProfileService(deps: {
      * LGPD, em quatro passos (E-010 e CodeRabbit PR #49): A) admissão: sob a trava do perfil, a conta é lembrada em
      * `deleted_users` num commit próprio; daí em diante nenhuma requisição dela passa (401) e nenhuma assinatura ou Pix
      * nasce (a trava da conta lê a marca). B) cancela no Mercado Pago o que foi assinado antes da admissão. C) apaga o
-     * login no Supabase Auth (404 = já apagado). D) apaga os dados. Se B ou C falham, a admissão é desfeita, nada é
-     * apagado e a pessoa recebe 503 para tentar de novo. Se D falha, a marca fica e a rotina diária termina a exclusão
+     * login no Supabase Auth (404 = já apagado). D) apaga os dados. Se C é recusado, a admissão é desfeita, nada é
+     * apagado e a pessoa recebe 503 para tentar de novo. Se B não consegue (Mercado Pago fora do ar; o direito de excluir
+     * não depende dele) ou D falha, a marca fica, a conta segue bloqueada e a rotina diária termina a exclusão
      * (`pendingDeletions`), seja qual for o status da conta, inclusive cortesia.
      */
     async deleteAccount(userId: string, { remember = true }: { remember?: boolean } = {}): Promise<'deleted' | 'pending'> {
@@ -54,8 +55,16 @@ export function createProfileService(deps: {
       try {
         await deps.beforeDelete?.(userId);
       } catch (err) {
-        await giveBack();
-        throw err;
+        if (!(err instanceof ServiceUnavailableError)) {
+          await giveBack();
+          throw err;
+        }
+        // A causa já está no log. Nada foi apagado ainda: a rotina recomeça daqui, cancela e só então apaga.
+        deps.logger?.error({ userId }, 'exclusão da conta pendente: a rotina diária cancela as assinaturas e termina');
+        await deps.repo.dropClaim(userId, claimId, 0).catch((dropErr: unknown) =>
+          deps.logger?.error({ userId, err: dropErr instanceof Error ? dropErr.message : String(dropErr) }, 'falha ao soltar a posse da exclusão'),
+        );
+        return 'pending';
       }
       try {
         await deps.authAdmin.deleteUser(userId);

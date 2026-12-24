@@ -798,6 +798,9 @@ export function createBillingService(deps: BillingServiceDeps) {
       if (claims.isAnonymous) throw new ForbiddenError('A conta demo não assina planos. Crie sua conta para assinar.');
       const email = payerEmail(claims);
       const hash = claims.email ? emailHash(claims.email) : null;
+      // Antes da trava e num commit próprio: o que for criado lá sempre deixa rastro aqui. Uma exclusão que passe na frente
+      // barra a criação (a trava lê a marca); uma que venha depois já lê o rastro.
+      await deps.repo.noteAttempt(claims.userId, deps.clock());
       // A assinatura criada no Mercado Pago, até a gravação aqui dar certo (compensação, CodeRabbit PR #49).
       let created: string | null = null;
       // As que sobraram de tentativas anteriores: as cobranças delas são registradas no fim, dando certo ou não.
@@ -1120,8 +1123,9 @@ export function createBillingService(deps: BillingServiceDeps) {
 
     /**
      * Antes de apagar a conta (pela pessoa ou pela rotina): todas as assinaturas vivas dela são canceladas no Mercado
-     * Pago, não só a atual, para nenhuma conta apagada continuar sendo cobrada. Sem conseguir, lança 503 e nada é
-     * apagado; a atual sai por último, para a pessoa continuar com ela se outra falhar.
+     * Pago, não só a atual, para nenhuma conta apagada continuar sendo cobrada. Quem não tem nenhum rastro de cobrança
+     * não depende do Mercado Pago: nada é chamado (LGPD). Sem conseguir, lança `ServiceUnavailableError`, e a exclusão
+     * fica pendente para a rotina diária. A atual sai por último.
      */
     async cancelBeforeDelete(userId: string): Promise<void> {
       const sub = await deps.repo.find(userId);
@@ -1129,6 +1133,7 @@ export function createBillingService(deps: BillingServiceDeps) {
       const current = (sub.paymentMethod === 'card' && sub.providerRef) || null;
       // Sem o Mercado Pago configurado, só uma assinatura em vigor impede a exclusão.
       if (!deps.mp && !cardAgreement(sub)) return;
+      if (!sub.providerRef && !(await deps.repo.hasTrace(userId))) return;
       const until = Date.now() + DELETE_LIMIT_MS;
       const checkTime = () => {
         if (Date.now() >= until) throw new Error('acabou o tempo para cancelar as assinaturas da conta');
@@ -1149,7 +1154,7 @@ export function createBillingService(deps: BillingServiceDeps) {
       } catch (err) {
         const reason = err instanceof MercadoPagoError ? { status: err.status, code: err.code } : { name: err instanceof Error ? err.name : undefined };
         deps.logger.error({ ...reason, userId, preapprovalId }, 'não foi possível cancelar as assinaturas antes de apagar a conta');
-        throw new ServiceUnavailableError('Não foi possível cancelar sua assinatura agora, então nada foi apagado. Tente de novo em alguns minutos.');
+        throw new ServiceUnavailableError('Não foi possível cancelar sua assinatura agora. Tente de novo em alguns minutos.');
       }
     },
 

@@ -371,6 +371,19 @@ export function createBillingRepository(db: Db) {
     async noteCanceled(userId: string, preapprovalId: string, now: Date): Promise<void> {
       await writeCanceledNote(db, userId, preapprovalId, now);
     },
+    /**
+     * Grava, ANTES de pedir a assinatura ao Mercado Pago, que esta conta tentou assinar (`subscribe-attempt:<conta>`, a
+     * última tentativa): se a resposta se perder, a exclusão da conta sabe que precisa procurar lá.
+     */
+    async noteAttempt(userId: string, now: Date): Promise<void> {
+      const data = { type: 'subscribe_attempt', resourceId: userId, receivedAt: now, processedAt: now };
+      await db.billingEvent.upsert({ where: { id: `subscribe-attempt:${userId}` }, create: { id: `subscribe-attempt:${userId}`, ...data }, update: data });
+    },
+    /** Algum rastro de cobrança em `billing_events`: tentativa de assinar, Pix, upgrade, assinatura cancelada por nós ou cobrança para estorno. */
+    async hasTrace(userId: string): Promise<boolean> {
+      const ids = ['subscribe-attempt', 'pix-open', 'upgrade-open'].map((kind) => `${kind}:${userId}`);
+      return (await db.billingEvent.count({ where: { OR: [{ id: { in: ids } }, { resourceId: { startsWith: `${userId}:` } }] } })) > 0;
+    },
     /** Todas as já anotadas desta conta, de qualquer data. */
     async notedOf(userId: string): Promise<string[]> {
       const rows = await db.billingEvent.findMany({ where: { type: CANCELED_NOTE, resourceId: { startsWith: `${userId}:` } }, select: { resourceId: true } });
