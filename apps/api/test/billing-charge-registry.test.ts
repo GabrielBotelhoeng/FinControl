@@ -46,7 +46,7 @@ function setup() {
     return user;
   };
   /** O serviço com um pedaço do repositório trocado. */
-  const service = (repo: Partial<ReturnType<typeof createBillingRepository>>, extra: { rereadLimitMs?: number } = {}) =>
+  const service = (repo: Partial<ReturnType<typeof createBillingRepository>>, extra: { rereadLimitMs?: number; mp?: null } = {}) =>
     createBillingService({
       repo: { ...createBillingRepository(testDb), ...repo }, mp: mp.client, clock: () => FIXED_NOW, logger, webOrigin: 'https://app.dev',
       testPayerEmail: null, webhookSecret: WEBHOOK_SECRET, enforced: true, recoverDelaysMs: [0], accountEmail: authAdmin.emailOf, ...extra,
@@ -111,6 +111,22 @@ describe('cobrança aplicada e cobrança para estorno nunca convivem', () => {
     await t.notify('subscription_authorized_payment', '982').expect(200);
     expect(await row(user.id)).toMatchObject({ status: 'active' });
     expect(t.warns).toHaveBeenCalledWith(expect.objectContaining({ chargeId: '982' }), expect.stringContaining('não estornar'));
+  });
+
+  it('a que já tinha dado acesso e ainda estava na lista de estorno: sai da lista, e o log diz para não estornar', async () => {
+    const t = setup();
+    const user = await t.withPrevious('ja-aplicada@fincontrol.dev');
+    t.charge('997', 'pre_1');
+    await t.notify('subscription_authorized_payment', '997').expect(200);
+    const applied = await row(user.id);
+    // Uma linha antiga, de antes da trava por cobrança.
+    await testDb.billingEvent.create({ data: { id: 'charge-held:997', type: 'charge_held', resourceId: `${user.id}:pre_1`, receivedAt: FIXED_NOW, processedAt: FIXED_NOW } });
+    t.warns.mockClear();
+    await t.notify('subscription_authorized_payment', '997').expect(200);
+    expect(await held()).toEqual([]);
+    expect(t.warns).toHaveBeenCalledWith(expect.objectContaining({ chargeId: '997' }), expect.stringContaining('não estornar'));
+    // Sem dar acesso de novo.
+    expect(await row(user.id)).toEqual(applied);
   });
 });
 
@@ -374,6 +390,8 @@ describe('excluir a conta cancela todas as assinaturas vivas dela', () => {
   it('trocou de e-mail: a busca usa o de hoje, e a antiga é achada pela anotação', async () => {
     const t = setup();
     const user = await replacedAlive(t, 'antes@fincontrol.dev');
+    // Assinou antes de a tentativa ser gravada: sem ela, a busca é a do e-mail.
+    await testDb.billingEvent.delete({ where: { id: `subscribe-attempt:${user.id}` } });
     t.authAdmin.emails.set(user.id, 'Depois@FinControl.dev');
     await t.remove(user).expect(204);
     expect(t.mp.searchEmails.at(-1)).toBe('depois@fincontrol.dev');
@@ -397,6 +415,48 @@ describe('excluir a conta cancela todas as assinaturas vivas dela', () => {
     expect(await row(user.id)).toMatchObject({ status: 'incomplete', providerRef: null });
     await t.remove(user).expect(204);
     expect(t.status('pre_1')).toBe('cancelled');
+  });
+
+  it('a resposta se perdeu e a pessoa trocou de e-mail: a exclusão busca sem o filtro e acha a sobra', async () => {
+    const t = setup();
+    const user = await t.freshUser('sobra-antes@fincontrol.dev');
+    const other = await t.withPrevious('sobra-outra@fincontrol.dev');
+    t.mp.loseCreateResponse({ hidden: 3 });
+    await t.subscribe(user).expect(503);
+    t.authAdmin.emails.set(user.id, 'sobra-depois@fincontrol.dev');
+    await t.remove(user).expect(204);
+    // A de outra conta, que a busca sem filtro também mostra, não é tocada.
+    expect([t.status('pre_2'), t.status('pre_1')]).toEqual(['cancelled', 'authorized']);
+    expect(await row(other.id)).toMatchObject({ providerRef: 'pre_1', canceledAt: null });
+  });
+
+  it('sem as credenciais do Mercado Pago, uma anotada pode continuar viva: a exclusão espera', async () => {
+    const t = setup();
+    const user = await t.freshUser('sem-credencial@fincontrol.dev');
+    await createBillingRepository(testDb).noteCanceled(user.id, 'pre_anotada', FIXED_NOW);
+    await expect(t.service({}, { mp: null }).cancelBeforeDelete(user.id)).rejects.toMatchObject({ status: 503 });
+    // Quem não tem nenhuma continua saindo direto.
+    const free = await t.freshUser('sem-anotada@fincontrol.dev');
+    await expect(t.service({}, { mp: null }).cancelBeforeDelete(free.id)).resolves.toBeUndefined();
+  });
+
+  it('só faltou apagar os dados: a rotina termina com o Mercado Pago fora do ar', async () => {
+    const t = setup();
+    const user = await t.withPrevious('so-dados@fincontrol.dev');
+    t.authAdmin.emails.set(user.id, user.email);
+    // O banco recusa apagar o perfil, depois de o login já ter saído.
+    await testDb.$executeRawUnsafe(`CREATE FUNCTION recusa_apagar() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'recusado'; END $$`);
+    await testDb.$executeRawUnsafe(`CREATE TRIGGER recusa_apagar BEFORE DELETE ON "profiles" FOR EACH ROW EXECUTE FUNCTION recusa_apagar()`);
+    try {
+      await t.remove(user).expect(202);
+    } finally {
+      await testDb.$executeRawUnsafe(`DROP TRIGGER recusa_apagar ON "profiles"`);
+      await testDb.$executeRawUnsafe(`DROP FUNCTION recusa_apagar()`);
+    }
+    expect([t.status('pre_1'), t.authAdmin.deleted]).toEqual(['cancelled', [user.id]]);
+    t.mp.setSearchDown(true);
+    expect((await t.daily()).body).toMatchObject({ deleted: 1, failed: 0 });
+    expect(await testDb.profile.count({ where: { id: user.id } })).toBe(0);
   });
 
   it('quem nunca assinou exclui a conta com o Mercado Pago fora do ar, sem nenhuma chamada a ele', async () => {

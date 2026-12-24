@@ -25,8 +25,19 @@ export function createProfileService(deps: {
   authAdmin: Pick<AuthAdmin, 'deleteUser'>;
   /** Sub-projeto 25: cancela as assinaturas no Mercado Pago antes de apagar (`ServiceUnavailableError` se não conseguir). */
   beforeDelete?: (userId: string) => Promise<void>;
+  /** Chamado logo depois de o login sair: se os dados falharem, a próxima tentativa sabe que só eles faltam. */
+  loginDeleted?: (userId: string) => Promise<void>;
   logger?: Pick<Logger, 'error'>;
 }) {
+  /** Melhor esforço: sem a anotação, a rotina só confere o Mercado Pago de novo. */
+  const noteLoginDeleted = async (userId: string): Promise<void> => {
+    try {
+      await deps.loginDeleted?.(userId);
+    } catch (err) {
+      deps.logger?.error({ userId, err: err instanceof Error ? err.message : String(err) }, 'falha ao anotar que o login já saiu');
+    }
+  };
+
   return {
     async get(claims: AuthClaims): Promise<ProfileDTO> {
       const profile = await deps.repo.find(claims.userId);
@@ -84,6 +95,7 @@ export function createProfileService(deps: {
         );
         return 'pending';
       }
+      await noteLoginDeleted(userId);
       try {
         await deps.repo.delete(userId, remember);
       } catch (err) {
@@ -111,6 +123,7 @@ export function createProfileService(deps: {
         // Depois da marca (a conta já não volta) e antes do Auth: se falhar, a rotina tenta de novo no dia seguinte.
         await deps.beforeDelete?.(userId);
         await deps.authAdmin.deleteUser(userId);
+        await noteLoginDeleted(userId);
         await deps.repo.delete(userId);
       } catch (err) {
         // A marca fica; a posse sai, e a conta vai para o fim da fila das pendentes (CodeRabbit PR #49).

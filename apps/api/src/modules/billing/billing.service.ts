@@ -734,13 +734,14 @@ export function createBillingService(deps: BillingServiceDeps) {
   }
 
   /**
-   * As assinaturas vivas de uma conta que está sendo excluída, com a atual por último. Três fontes: a busca pelo e-mail
-   * de hoje (sem e-mail, porque o login já foi apagado, olha todas), a atual e as anotadas, que cobrem quem trocou de
-   * e-mail. As que a busca não mostrou são lidas pelo id. A que está ligada a outra conta fica de fora. Lança se não
-   * conseguir conferir tudo.
+   * As assinaturas vivas de uma conta que está sendo excluída, com a atual por último. Três fontes: a busca, a atual e as
+   * anotadas. Quem já tentou assinar pode ter uma sobra com um e-mail antigo, que ninguém anotou: a busca olha todas,
+   * sem o filtro. Sem tentativa gravada, a busca é pelo e-mail de hoje (sem login, também olha todas). As que
+   * a busca não mostrou são lidas pelo id. A que está ligada a outra conta fica de fora. Lança se não conseguir conferir
+   * tudo.
    */
   async function liveBeforeDelete(mp: MercadoPagoClient, userId: string, current: string | null, checkTime: () => void): Promise<string[]> {
-    const email = deps.testPayerEmail ?? (await deps.accountEmail?.(userId)) ?? null;
+    const email = (await deps.repo.hasAttempt(userId)) ? null : (deps.testPayerEmail ?? (await deps.accountEmail?.(userId)) ?? null);
     const found = await mp.listLivePreapprovals(email?.trim().toLowerCase() || undefined);
     const live = new Set(found.filter((p) => p.externalReference?.toLowerCase() === userId.toLowerCase()).map((p) => p.id));
     for (const id of new Set([...(await deps.repo.notedOf(userId)), ...(current ? [current] : [])])) {
@@ -1125,14 +1126,17 @@ export function createBillingService(deps: BillingServiceDeps) {
      * Antes de apagar a conta (pela pessoa ou pela rotina): todas as assinaturas vivas dela são canceladas no Mercado
      * Pago, não só a atual, para nenhuma conta apagada continuar sendo cobrada. Quem não tem nenhum rastro de cobrança
      * não depende do Mercado Pago: nada é chamado (LGPD). Sem conseguir, lança `ServiceUnavailableError`, e a exclusão
-     * fica pendente para a rotina diária. A atual sai por último.
+     * fica pendente para a rotina diária. A atual sai por último. Se só faltou apagar os dados, não há mais nada a
+     * cancelar, e o Mercado Pago não é chamado.
      */
     async cancelBeforeDelete(userId: string): Promise<void> {
       const sub = await deps.repo.find(userId);
       if (!sub) return;
       const current = (sub.paymentMethod === 'card' && sub.providerRef) || null;
-      // Sem o Mercado Pago configurado, só uma assinatura em vigor impede a exclusão.
-      if (!deps.mp && !cardAgreement(sub)) return;
+      if (await deps.repo.isLoginDeleted(userId)) return;
+      // Sem o Mercado Pago configurado, só impedem a exclusão uma assinatura em vigor e uma anotada: o cancelamento
+      // dela pode ter falhado, e sem ele não dá para conferir.
+      if (!deps.mp && !cardAgreement(sub) && (await deps.repo.notedOf(userId)).length === 0) return;
       if (!sub.providerRef && !(await deps.repo.hasTrace(userId))) return;
       const until = Date.now() + DELETE_LIMIT_MS;
       const checkTime = () => {
@@ -1156,6 +1160,12 @@ export function createBillingService(deps: BillingServiceDeps) {
         deps.logger.error({ ...reason, userId, preapprovalId }, 'não foi possível cancelar as assinaturas antes de apagar a conta');
         throw new ServiceUnavailableError('Não foi possível cancelar sua assinatura agora. Tente de novo em alguns minutos.');
       }
+    },
+
+    /** O login acabou de sair: se a exclusão parar nos dados, a rotina termina sem o Mercado Pago. Só para quem tem rastro de cobrança. */
+    async noteLoginDeleted(userId: string): Promise<void> {
+      const sub = await deps.repo.find(userId);
+      if (sub && (sub.providerRef || (await deps.repo.hasTrace(userId)))) await deps.repo.noteLoginDeleted(userId, deps.clock());
     },
 
     /** M8: troca o cartão da assinatura (token novo de uso único). */
