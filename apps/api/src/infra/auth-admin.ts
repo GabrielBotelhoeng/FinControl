@@ -13,7 +13,7 @@ export class AuthRefusedError extends Error {
 
 const CLEAR_REFUSALS = new Set([400, 401, 403]);
 
-/** O que a limpeza de anônimos precisa saber de um login; o e-mail em si nunca sai daqui (SP29). */
+/** O que a limpeza de anônimos precisa saber de um login, sem o e-mail em si (SP29). */
 export type AuthUser = { id: string; isAnonymous: boolean; hasEmail: boolean; createdAt: Date };
 
 export interface AuthAdmin {
@@ -22,6 +22,8 @@ export interface AuthAdmin {
   listUsers(page: number, perPage: number): Promise<AuthUser[]>;
   /** Nulo se o login não existe mais (404). */
   getUser(userId: string): Promise<AuthUser | null>;
+  /** O e-mail da conta, só para achar as assinaturas dela no Mercado Pago antes de excluir; nunca vai para o log. Nulo sem login ou sem e-mail. */
+  emailOf(userId: string): Promise<string | null>;
 }
 
 const toAuthUser = (u: User): AuthUser => ({
@@ -62,6 +64,12 @@ export function createSupabaseAuthAdmin(supabaseUrl: string, serviceRoleKey: str
       if (error?.status === 404) return null;
       if (error || !data.user) throw new Error(`Falha ao ler usuário no Auth: ${error?.message ?? 'sem usuário'}`);
       return toAuthUser(data.user);
+    },
+    async emailOf(userId) {
+      const { data, error } = await (await authClient()).getUserById(userId);
+      if (error?.status === 404) return null;
+      if (error || !data.user) throw new Error(`Falha ao ler usuário no Auth: ${error?.message ?? 'sem usuário'}`);
+      return data.user.email || null;
     },
   };
 }

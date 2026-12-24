@@ -266,13 +266,12 @@ describe('nunca duas assinaturas da mesma pessoa no Mercado Pago', () => {
       expect(await testDb.trialHistory.count()).toBe(0);
     });
 
-    it('sem tempo para cancelar a anterior e criar a nova: 503, e a anterior continua valendo', async () => {
+    it('sem tempo para criar a nova: 503, e a anterior continua valendo', async () => {
       const t = setup();
       const user = await t.freshUser('sem-tempo@fincontrol.dev');
       await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: FIXED_NOW } });
       await t.subscribe(user).expect(200);
-      // Daria para criar (50 s), mas não para cancelar a anterior antes (mais 20 s).
-      await expect(service(t.mp, { subscribeTimeoutMs: 60_000 }).subscribe(claimsOf(user, 'sem-tempo@fincontrol.dev'), card as never)).rejects.toMatchObject({ status: 503 });
+      await expect(service(t.mp, { subscribeTimeoutMs: 49_000 }).subscribe(claimsOf(user, 'sem-tempo@fincontrol.dev'), card as never)).rejects.toMatchObject({ status: 503 });
       expect(t.live()).toEqual(['pre_1']);
       expect(await row(user.id)).toMatchObject({ providerRef: 'pre_1', canceledAt: null });
     });

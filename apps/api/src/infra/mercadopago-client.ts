@@ -134,6 +134,8 @@ const SEARCH_PAGE = 50;
 /** A busca de cobranças recusa `limit=20` ou mais com 400 (sandbox, 2026-12-23); o padrão dela é 12. */
 const CHARGES_PAGE = 10;
 const LIVE_STATUSES = ['pending', 'authorized', 'paused'] as const;
+/** Ainda cobra, ou pode voltar a cobrar: as que a busca lista. */
+export const isLiveStatus = (status: string): boolean => (LIVE_STATUSES as readonly string[]).includes(status);
 
 type Raw = Record<string, unknown>;
 const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : typeof v === 'number' ? String(v) : null);
