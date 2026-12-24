@@ -437,25 +437,50 @@ describe('excluir a conta cancela todas as assinaturas vivas dela', () => {
     await expect(t.service({}, { mp: null }).cancelBeforeDelete(user.id)).rejects.toMatchObject({ status: 503 });
     // Quem não tem nenhuma continua saindo direto.
     const free = await t.freshUser('sem-anotada@fincontrol.dev');
-    await expect(t.service({}, { mp: null }).cancelBeforeDelete(free.id)).resolves.toBeUndefined();
+    await expect(t.service({}, { mp: null }).cancelBeforeDelete(free.id)).resolves.toBe(false);
   });
+
+  /** O banco recusa apagar o perfil enquanto `run` roda: a exclusão para depois de o login já ter saído. */
+  const refusingData = async (run: () => Promise<unknown>) => {
+    await testDb.$executeRawUnsafe(`CREATE FUNCTION recusa_apagar() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'recusado'; END $$`);
+    await testDb.$executeRawUnsafe(`CREATE TRIGGER recusa_apagar BEFORE DELETE ON "profiles" FOR EACH ROW EXECUTE FUNCTION recusa_apagar()`);
+    try {
+      await run();
+    } finally {
+      await testDb.$executeRawUnsafe(`DROP TRIGGER recusa_apagar ON "profiles"`);
+      await testDb.$executeRawUnsafe(`DROP FUNCTION recusa_apagar()`);
+    }
+  };
 
   it('só faltou apagar os dados: a rotina termina com o Mercado Pago fora do ar', async () => {
     const t = setup();
     const user = await t.withPrevious('so-dados@fincontrol.dev');
     t.authAdmin.emails.set(user.id, user.email);
-    // O banco recusa apagar o perfil, depois de o login já ter saído.
-    await testDb.$executeRawUnsafe(`CREATE FUNCTION recusa_apagar() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'recusado'; END $$`);
-    await testDb.$executeRawUnsafe(`CREATE TRIGGER recusa_apagar BEFORE DELETE ON "profiles" FOR EACH ROW EXECUTE FUNCTION recusa_apagar()`);
-    try {
-      await t.remove(user).expect(202);
-    } finally {
-      await testDb.$executeRawUnsafe(`DROP TRIGGER recusa_apagar ON "profiles"`);
-      await testDb.$executeRawUnsafe(`DROP FUNCTION recusa_apagar()`);
-    }
+    await refusingData(() => t.remove(user).expect(202));
     expect([t.status('pre_1'), t.authAdmin.deleted]).toEqual(['cancelled', [user.id]]);
     t.mp.setSearchDown(true);
     expect((await t.daily()).body).toMatchObject({ deleted: 1, failed: 0 });
+    expect(await testDb.profile.count({ where: { id: user.id } })).toBe(0);
+  });
+
+  it('o login saiu sem o Mercado Pago ser conferido, por falta de credenciais: quando elas voltam, a rotina confere e cancela a sobra', async () => {
+    const t = setup();
+    const user = await t.freshUser('credencial-volta@fincontrol.dev');
+    t.mp.loseCreateResponse({ hidden: 3 });
+    await t.subscribe(user).expect(503);
+    expect(t.status('pre_1')).toBe('authorized');
+    const without = buildTestApp({ config: { ...config, MP_ACCESS_TOKEN: undefined }, logger: createLogger('silent') });
+    await refusingData(() => request(without.app).delete('/api/v1/me').set(user.auth).expect(202));
+    expect(without.authAdmin.deleted).toEqual([user.id]);
+    // Com o Mercado Pago fora do ar, os dados não saem: a assinatura viva ainda não foi conferida.
+    t.mp.setSearchDown(true);
+    expect((await t.daily()).body).toMatchObject({ deleted: 0 });
+    expect(await testDb.profile.count({ where: { id: user.id } })).toBe(1);
+    t.mp.setSearchDown(false);
+    // No dia seguinte.
+    await testDb.deletedUser.update({ where: { id: user.id }, data: { claimedUntil: null, lastAttemptAt: null } });
+    expect((await t.daily()).body).toMatchObject({ deleted: 1, failed: 0 });
+    expect(t.status('pre_1')).toBe('cancelled');
     expect(await testDb.profile.count({ where: { id: user.id } })).toBe(0);
   });
 

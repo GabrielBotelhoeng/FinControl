@@ -23,9 +23,9 @@ export function createProfileService(deps: {
   repo: ProfileRepository;
   provisioner: Provisioner;
   authAdmin: Pick<AuthAdmin, 'deleteUser'>;
-  /** Sub-projeto 25: cancela as assinaturas no Mercado Pago antes de apagar (`ServiceUnavailableError` se não conseguir). */
-  beforeDelete?: (userId: string) => Promise<void>;
-  /** Chamado logo depois de o login sair: se os dados falharem, a próxima tentativa sabe que só eles faltam. */
+  /** Sub-projeto 25: cancela as assinaturas no Mercado Pago antes de apagar (`ServiceUnavailableError` se não conseguir). Devolve se conferiu tudo lá. */
+  beforeDelete?: (userId: string) => Promise<boolean>;
+  /** Chamado logo depois de o login sair, só se `beforeDelete` conferiu tudo: se os dados falharem, a próxima tentativa sabe que só eles faltam. */
   loginDeleted?: (userId: string) => Promise<void>;
   logger?: Pick<Logger, 'error'>;
 }) {
@@ -63,8 +63,9 @@ export function createProfileService(deps: {
       // Falhou antes dos dados: uma marca nova é desfeita (a pessoa volta); uma herdada de uma exclusão anterior, que
       // pode já ter apagado o Auth, fica para a rotina terminar, e só a posse é solta (CodeRabbit PR #49, 3ª rodada).
       const giveBack = () => (claim.fresh ? deps.repo.releaseClaim(userId, claimId) : deps.repo.dropClaim(userId, claimId, 0));
+      let checked: boolean | undefined;
       try {
-        await deps.beforeDelete?.(userId);
+        checked = await deps.beforeDelete?.(userId);
       } catch (err) {
         if (!(err instanceof ServiceUnavailableError)) {
           await giveBack();
@@ -95,7 +96,7 @@ export function createProfileService(deps: {
         );
         return 'pending';
       }
-      await noteLoginDeleted(userId);
+      if (checked) await noteLoginDeleted(userId);
       try {
         await deps.repo.delete(userId, remember);
       } catch (err) {
@@ -121,9 +122,9 @@ export function createProfileService(deps: {
       if (!claimId) return false;
       try {
         // Depois da marca (a conta já não volta) e antes do Auth: se falhar, a rotina tenta de novo no dia seguinte.
-        await deps.beforeDelete?.(userId);
+        const checked = await deps.beforeDelete?.(userId);
         await deps.authAdmin.deleteUser(userId);
-        await noteLoginDeleted(userId);
+        if (checked) await noteLoginDeleted(userId);
         await deps.repo.delete(userId);
       } catch (err) {
         // A marca fica; a posse sai, e a conta vai para o fim da fila das pendentes (CodeRabbit PR #49).

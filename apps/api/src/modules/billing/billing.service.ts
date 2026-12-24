@@ -1127,17 +1127,18 @@ export function createBillingService(deps: BillingServiceDeps) {
      * Pago, não só a atual, para nenhuma conta apagada continuar sendo cobrada. Quem não tem nenhum rastro de cobrança
      * não depende do Mercado Pago: nada é chamado (LGPD). Sem conseguir, lança `ServiceUnavailableError`, e a exclusão
      * fica pendente para a rotina diária. A atual sai por último. Se só faltou apagar os dados, não há mais nada a
-     * cancelar, e o Mercado Pago não é chamado.
+     * cancelar, e o Mercado Pago não é chamado. Devolve se conferiu tudo no Mercado Pago agora: só então vale anotar
+     * que o login saiu (`noteLoginDeleted`).
      */
-    async cancelBeforeDelete(userId: string): Promise<void> {
+    async cancelBeforeDelete(userId: string): Promise<boolean> {
       const sub = await deps.repo.find(userId);
-      if (!sub) return;
+      if (!sub) return false;
       const current = (sub.paymentMethod === 'card' && sub.providerRef) || null;
-      if (await deps.repo.isLoginDeleted(userId)) return;
+      if (await deps.repo.isLoginDeleted(userId)) return false;
       // Sem o Mercado Pago configurado, só impedem a exclusão uma assinatura em vigor e uma anotada: o cancelamento
       // dela pode ter falhado, e sem ele não dá para conferir.
-      if (!deps.mp && !cardAgreement(sub) && (await deps.repo.notedOf(userId)).length === 0) return;
-      if (!sub.providerRef && !(await deps.repo.hasTrace(userId))) return;
+      if (!deps.mp && !cardAgreement(sub) && (await deps.repo.notedOf(userId)).length === 0) return false;
+      if (!sub.providerRef && !(await deps.repo.hasTrace(userId))) return false;
       const until = Date.now() + DELETE_LIMIT_MS;
       const checkTime = () => {
         if (Date.now() >= until) throw new Error('acabou o tempo para cancelar as assinaturas da conta');
@@ -1155,6 +1156,7 @@ export function createBillingService(deps: BillingServiceDeps) {
           if (id === current) await deps.repo.recordCanceled(userId, id, deps.clock());
           deps.logger.info({ userId, preapprovalId: id }, 'assinatura cancelada antes de apagar a conta');
         }
+        return true;
       } catch (err) {
         const reason = err instanceof MercadoPagoError ? { status: err.status, code: err.code } : { name: err instanceof Error ? err.name : undefined };
         deps.logger.error({ ...reason, userId, preapprovalId }, 'não foi possível cancelar as assinaturas antes de apagar a conta');
@@ -1162,10 +1164,9 @@ export function createBillingService(deps: BillingServiceDeps) {
       }
     },
 
-    /** O login acabou de sair: se a exclusão parar nos dados, a rotina termina sem o Mercado Pago. Só para quem tem rastro de cobrança. */
+    /** O login acabou de sair, com tudo conferido por `cancelBeforeDelete`: se a exclusão parar nos dados, a rotina termina sem o Mercado Pago. */
     async noteLoginDeleted(userId: string): Promise<void> {
-      const sub = await deps.repo.find(userId);
-      if (sub && (sub.providerRef || (await deps.repo.hasTrace(userId)))) await deps.repo.noteLoginDeleted(userId, deps.clock());
+      await deps.repo.noteLoginDeleted(userId, deps.clock());
     },
 
     /** M8: troca o cartão da assinatura (token novo de uso único). */
