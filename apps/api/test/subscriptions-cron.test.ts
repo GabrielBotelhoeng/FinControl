@@ -253,6 +253,7 @@ describe('exclusão em três passos e fila que não trava (CodeRabbit PR #48, 3�
       repo: createProfileRepository(testDb), provisioner: createProvisioner(testDb, { clock: () => FIXED_NOW, courtesyEmails: [], enforced: true }), authAdmin,
       beforeDelete: async () => {
         during = await cron.service.runDaily();
+        return false;
       },
     });
     await manual.deleteAccount(user.id);

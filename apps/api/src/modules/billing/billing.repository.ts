@@ -30,7 +30,7 @@ export type AccountOps = {
    * de agora), entram e a troca sai; se não batem, houve uma mudança depois desta cobrança (ex.: upgrade na hora), e ela
    * fica. Cada cobrança vale uma vez (`charge-applied:<id>`). Só a assinatura que é a da conta. A cobrança que estava na
    * lista de estorno (`charge-held:<id>`: chegou durante uma exclusão de conta que falhou) sai dela, e a resposta é
-   * `released`: aplicada, e o log antigo que manda estornar não vale mais.
+   * `released`: aplicada (agora ou antes), e o log antigo que manda estornar não vale mais.
    */
   activateCharge(
     providerRef: string,
@@ -215,7 +215,7 @@ export function createBillingRepository(db: Db) {
                 data: [{ id: `charge-applied:${chargeId}`, type: 'charge_applied', resourceId: chargeId, receivedAt: now, processedAt: now }],
                 skipDuplicates: true,
               });
-              if (first.count === 0) return 'duplicate';
+              if (first.count === 0) return released ? 'released' : 'duplicate';
               const expected = { plan: sub.pendingPlan ?? sub.plan, cycle: sub.pendingCycle ?? sub.billingCycle };
               const matches = expected.plan === data.charged.plan && expected.cycle === data.charged.cycle;
               const end = sub.currentPeriodEnd && sub.currentPeriodEnd > data.periodEnd ? sub.currentPeriodEnd : data.periodEnd;
@@ -378,6 +378,23 @@ export function createBillingRepository(db: Db) {
     async noteAttempt(userId: string, now: Date): Promise<void> {
       const data = { type: 'subscribe_attempt', resourceId: userId, receivedAt: now, processedAt: now };
       await db.billingEvent.upsert({ where: { id: `subscribe-attempt:${userId}` }, create: { id: `subscribe-attempt:${userId}`, ...data }, update: data });
+    },
+    /** Esta conta já tentou assinar? (`noteAttempt`) */
+    async hasAttempt(userId: string): Promise<boolean> {
+      return (await db.billingEvent.count({ where: { id: `subscribe-attempt:${userId}` } })) > 0;
+    },
+    /**
+     * O login já saiu, depois de todas as assinaturas serem canceladas (`login-deleted:<conta>`): só faltam os dados. É
+     * definitivo: sem o login, a exclusão não volta atrás e ninguém assina de novo com esta conta.
+     */
+    async noteLoginDeleted(userId: string, now: Date): Promise<void> {
+      await db.billingEvent.createMany({
+        data: [{ id: `login-deleted:${userId}`, type: 'login_deleted', resourceId: userId, receivedAt: now, processedAt: now }],
+        skipDuplicates: true,
+      });
+    },
+    async isLoginDeleted(userId: string): Promise<boolean> {
+      return (await db.billingEvent.count({ where: { id: `login-deleted:${userId}` } })) > 0;
     },
     /** Algum rastro de cobrança em `billing_events`: tentativa de assinar, Pix, upgrade, assinatura cancelada por nós ou cobrança para estorno. */
     async hasTrace(userId: string): Promise<boolean> {

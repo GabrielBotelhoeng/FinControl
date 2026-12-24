@@ -85,10 +85,12 @@ A busca feita ao assinar filtra pelo e-mail do pagador. Se a pessoa trocar de e-
 4. Estornar a cobrança.
 5. Não apagar a linha: ela é o histórico. O `billing:settle-upgrade` não trata este caso (ele só acerta upgrade retido).
 
-**Excluir a conta** cancela antes todas as assinaturas vivas dela: as achadas pela busca (pelo e-mail de hoje), a atual e as anotadas em `preapproval-canceled`, que cobrem quem trocou de e-mail.
+**Excluir a conta** cancela antes todas as assinaturas vivas dela: as achadas pela busca, a atual e as anotadas em `preapproval-canceled`. Com `subscribe-attempt`, a busca olha todas as assinaturas, sem o filtro de e-mail, para achar a sobra de quem trocou de e-mail; sem ele, busca pelo e-mail de hoje.
 
 - **Sem nenhum rastro de cobrança**, a conta é excluída sem chamar o Mercado Pago. São rastros: assinatura ou Pix gravado em `subscriptions`, `subscribe-attempt:<conta>` (gravado antes de pedir a assinatura ao Mercado Pago), `pix-open`, `upgrade-open`, `preapproval-canceled` e `charge-held`.
 - **Com rastro, e sem conseguir conferir ou cancelar todas** (Mercado Pago fora do ar): a resposta é 202, a conta fica bloqueada (401) e a rotina diária cancela e apaga quando ele voltar, tentando de novo a cada dia. Os dados e o login só saem depois disso. Pendentes (só leitura): `select d.id, d.attempts, d.last_attempt_at from deleted_users d join profiles p on p.id = d.id;`. Se `attempts` passar de alguns dias, ver no log "não foi possível cancelar as assinaturas antes de apagar a conta" (traz o status e a assinatura) e cancelar no painel.
+- **Se só faltou apagar os dados** (o login já saiu, linha `login-deleted:<conta>` em `billing_events`), a rotina termina sem chamar o Mercado Pago. A linha só é gravada se tudo foi conferido lá antes; sem as credenciais, ela não é gravada, e a rotina ainda confere.
+- **Sem as credenciais do Mercado Pago**, a exclusão também espera se houver uma assinatura em vigor ou uma `preapproval-canceled` da conta: não dá para conferir se ela foi mesmo cancelada.
 
 `strays.unknown` maior que zero: há assinatura viva cuja referência não é de nenhuma conta deste banco. A rotina não a cancela; conferir no painel.
 

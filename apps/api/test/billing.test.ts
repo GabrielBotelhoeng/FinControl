@@ -390,7 +390,7 @@ describe('excluir a conta com a assinatura em vigor (Review Focus 1)', () => {
       beforeDelete: async (userId) => {
         // Outra aba assina enquanto a exclusão cancela o que havia.
         during = await billing.subscribe(claims, { plan: 'pro', cycle: 'monthly', cardToken: 'tok', cardLast4: '4242' }).catch((e: unknown) => e);
-        await billing.cancelBeforeDelete(userId);
+        return billing.cancelBeforeDelete(userId);
       },
     });
     await profile.deleteAccount(user.id);
