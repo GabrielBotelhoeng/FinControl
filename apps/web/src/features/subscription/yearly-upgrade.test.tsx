@@ -51,6 +51,15 @@ describe('upgrade do Essencial anual para o Pro anual (sub-projeto 26, U8)', () 
     expect(screen.getByRole('tab', { name: 'Pix' })).toBeInTheDocument();
   });
 
+  it('trocar rápido para o Pix: o formulário do cartão, ainda abrindo, fica escondido em vez de sair no meio', async () => {
+    renderApp(<YearlyUpgrade quote={QUOTE} onDone={vi.fn()} />, { api: fakeApi({ 'GET /me/subscription': ESSENTIAL_YEARLY }) });
+    const pay = await screen.findByText('Pagar com o cartão de teste');
+    await userEvent.click(screen.getByRole('tab', { name: 'Pix' }));
+    expect(screen.getByRole('button', { name: 'Gerar QR code do Pix' })).toBeInTheDocument();
+    expect(pay).toBeInTheDocument();
+    expect(pay).not.toBeVisible();
+  });
+
   it('cartão aprovado: manda o pagamento avulso com o payment_method_id e termina', async () => {
     const onDone = vi.fn();
     const upgrade = vi.fn(() => ({ status: 'approved', attemptId: 'K1' }));

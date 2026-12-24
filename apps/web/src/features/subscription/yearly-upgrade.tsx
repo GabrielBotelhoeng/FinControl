@@ -7,7 +7,7 @@ import { formatBRL, formatDate } from '../../lib/format';
 import { ensureMercadoPago } from '../../lib/mercadopago';
 import { STALE_PAYMENT, useSubscription } from './api';
 import { usePixLock, useUpgradeCard, type PixLock } from './billing-api';
-import { CardForm } from './card-form';
+import { CardTabForm } from './card-form';
 import { UpgradePixCharge } from './pix-charge';
 
 type Method = 'card' | 'pix';
@@ -160,50 +160,48 @@ export function YearlyUpgrade({ quote, onDone, onLock }: { quote: YearlyUpgradeD
               </button>
             ))}
           </div>
-          {method === 'card' ? (
-            <CardForm
-              amountCents={quote.amountCents}
-              onToken={async (cardToken, last4, paymentMethodId) => {
-                // O formulário continua aberto, com o que a pessoa digitou.
-                if (sub.isRefetchError) throw new Error(STALE_PAYMENT);
-                let result;
-                try {
-                  setRejected(null);
-                  setAttemptChanged(null);
-                  result = await card.mutateAsync({
-                    method: 'card',
-                    cardToken,
-                    paymentMethodId,
-                    ...(last4 ? { cardLast4: last4 } : {}),
-                    ...(resumable ? { attemptId: resumable } : {}),
-                  });
-                } catch (err) {
-                  // A tentativa mudou desde que a tela abriu: mostra o aviso e busca o resumo de novo.
-                  if (err instanceof ApiError && err.code === UPGRADE_ATTEMPT_CHANGED) {
-                    setAttemptChanged(err.message);
-                    setRetrying(false);
-                    void sub.refetch();
-                    return;
-                  }
-                  // Pago mas não aplicado, ou outro pagamento da diferença em andamento: o formulário sai, para ninguém
-                  // pagar de novo, e fica o aviso da API. Os outros erros voltam ao formulário (ex.: cartão recusado).
-                  if (err instanceof ApiError && (err.code === UPGRADE_HELD || err.code === UPGRADE_IN_PROGRESS)) {
-                    setHeldByApi(err.message);
-                    return;
-                  }
-                  throw err;
-                }
-                if (result.status === 'pending') {
-                  setAttempt(result.attemptId);
+          <CardTabForm
+            active={method === 'card'}
+            amountCents={quote.amountCents}
+            onToken={async (cardToken, last4, paymentMethodId) => {
+              // O formulário continua aberto, com o que a pessoa digitou.
+              if (sub.isRefetchError) throw new Error(STALE_PAYMENT);
+              let result;
+              try {
+                setRejected(null);
+                setAttemptChanged(null);
+                result = await card.mutateAsync({
+                  method: 'card',
+                  cardToken,
+                  paymentMethodId,
+                  ...(last4 ? { cardLast4: last4 } : {}),
+                  ...(resumable ? { attemptId: resumable } : {}),
+                });
+              } catch (err) {
+                // A tentativa mudou desde que a tela abriu: mostra o aviso e busca o resumo de novo.
+                if (err instanceof ApiError && err.code === UPGRADE_ATTEMPT_CHANGED) {
+                  setAttemptChanged(err.message);
+                  setRetrying(false);
+                  void sub.refetch();
                   return;
                 }
-                toast.success('Pagamento aprovado. O Pro já está liberado.');
-                onDone();
-              }}
-            />
-          ) : (
-            <UpgradePixCharge amountCents={quote.amountCents} onPaid={onDone} onLock={lock} />
-          )}
+                // Pago mas não aplicado, ou outro pagamento da diferença em andamento: o formulário sai, para ninguém
+                // pagar de novo, e fica o aviso da API. Os outros erros voltam ao formulário (ex.: cartão recusado).
+                if (err instanceof ApiError && (err.code === UPGRADE_HELD || err.code === UPGRADE_IN_PROGRESS)) {
+                  setHeldByApi(err.message);
+                  return;
+                }
+                throw err;
+              }
+              if (result.status === 'pending') {
+                setAttempt(result.attemptId);
+                return;
+              }
+              toast.success('Pagamento aprovado. O Pro já está liberado.');
+              onDone();
+            }}
+          />
+          {method === 'pix' && <UpgradePixCharge amountCents={quote.amountCents} onPaid={onDone} onLock={lock} />}
         </>
       )}
     </div>
