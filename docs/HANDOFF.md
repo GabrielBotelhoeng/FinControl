@@ -61,14 +61,17 @@ Saída do comando: `0` = pronto (ou feito), `1` = bloqueado (veja `reason`), `2`
 
 ### Cobrança de uma assinatura que sobrou (`charge_held`)
 
-Se a resposta da criação se perde, a assinatura pode existir no Mercado Pago sem estar em nenhuma conta. A API a recupera ou cancela na tentativa seguinte, no aviso e na rotina diária (`strays` na resposta do cron). Se ela já tiver cobrado, a cobrança vai para `billing_events` (`id` = `charge-held:<cobrança>`, `resource_id` = `<conta>:<assinatura>`), e o log diz "estornar pelo painel". Uma cobrança que já deu acesso (`charge-applied:<cobrança>`) não entra aqui; se ela entrou antes (chegou durante uma exclusão de conta que falhou), a linha `charge-held` sai quando a cobrança é aplicada, mas o log antigo continua dizendo "estornar pelo painel".
+Se a resposta da criação se perde, a assinatura pode existir no Mercado Pago sem estar em nenhuma conta. A API a recupera ou cancela na tentativa seguinte, no aviso e na rotina diária (`strays` na resposta do cron). Se ela já tiver cobrado, a cobrança vai para `billing_events` (`id` = `charge-held:<cobrança>`, `resource_id` = `<conta>:<assinatura>`), e o log diz "estornar pelo painel". Uma cobrança que já deu acesso (`charge-applied:<cobrança>`) não entra aqui; se ela entrou antes (chegou durante uma exclusão de conta que falhou), a linha `charge-held` sai quando a cobrança é aplicada. O log antigo continua dizendo "estornar pelo painel", e um log novo o corrige: "cobrança aplicada e retirada da lista de estorno: não estornar". As duas gravações usam a mesma trava por cobrança: nunca há `charge-applied` e `charge-held` da mesma.
 
 **Não estornar se existir `charge-applied:<cobrança>`**: a pessoa recebeu o acesso por ela. Conferir sempre antes, também quando o pedido de estorno vier do log e não da lista.
 
-**O registro é feito** pelo aviso da cobrança (`subscription_authorized_payment`) e por quem cancela a sobra (a tentativa seguinte, o aviso ou a rotina diária), que lê as cobranças dela logo depois. Nos casos abaixo ele pode faltar: abrir a assinatura no painel do Mercado Pago e procurar cobranças aprovadas:
+**O registro é feito** pelo aviso da cobrança (`subscription_authorized_payment`) e por quem cancela a sobra (a tentativa seguinte, o aviso ou a rotina diária), que lê as cobranças dela logo depois. Se a API cair ou a leitura falhar nesse meio, a rotina diária registra: antes de todo cancelamento feito pela API fica a linha `preapproval-canceled:<assinatura>` (tipo `preapproval_canceled`, `resource_id` = `<conta>:<assinatura>`), e a rotina relê as cobranças das anotadas nas últimas 48 h que não estão mais ligadas a nenhuma conta. A linha é só essa anotação: não quer dizer que há algo a estornar.
 
-- log "não foi possível registrar as cobranças dela": a leitura falhou e pode não se repetir (na rotina, conta em `strays.failed`);
-- log "assinatura sem conta cancelada no Mercado Pago" logo depois de um erro ao assinar, sem a linha `charge-held`: a assinatura foi criada, não foi gravada e foi cancelada na mesma tentativa; a cobrança dela só é registrada pelo aviso.
+Abrir a assinatura no painel do Mercado Pago e procurar cobranças aprovadas só quando:
+
+- o log "não foi possível registrar as cobranças dela" se repetir na rotina diária (conta em `strays.failed`), ou a rotina ficar mais de 48 h sem rodar. As anotadas (só leitura): `select resource_id, received_at from billing_events where type = 'preapproval_canceled' order by received_at desc;`
+
+**Assinar de novo com uma assinatura anterior** (conta expirada esperando a primeira cobrança): a anterior só é cancelada depois de a nova estar gravada; com o cartão novo recusado, a pessoa continua com ela. Se esse cancelamento falhar (log "a assinatura nova vale, mas cancelar a anterior falhou"), o aviso ou a rotina diária a cancela, e o que ela cobrar nesse meio vai para `charge_held`. Uma anterior **pausada** não é tocada ao assinar; trocada pela nova, ela deixa de ser a da conta, e a rotina diária a cancela e registra o que ela cobrou sem dar acesso.
 
 **Cobrança sem referência:** o log "cobrança aprovada que não bate com nenhuma conta ou preço" (com `chargeId` e `preapprovalId`) aparece quando a assinatura não traz a conta na referência, ou quando o valor não é o de nenhum plano. Nada é aplicado, cancelado nem registrado em `billing_events`: o log é o único rastro. Abrir a assinatura no painel, descobrir de quem é (pagador e valor) e decidir à mão entre estornar e liberar o plano; se for de outra integração da mesma conta do Mercado Pago, não mexer.
 
@@ -78,7 +81,7 @@ A busca feita ao assinar filtra pelo e-mail do pagador. Se a pessoa trocar de e-
 
 1. Listar (só leitura): `select id, resource_id, received_at from billing_events where type = 'charge_held' order by received_at desc;`
 2. Conferir que a cobrança não deu acesso (só leitura): `select id from billing_events where id = 'charge-applied:<cobrança>';`. Se voltar uma linha, **não estornar**.
-3. No painel do Mercado Pago, abrir a assinatura do `resource_id`. Se ela ainda estiver viva (o cancelamento falhou), conferir que não é a de nenhuma conta: `select user_id from subscriptions where provider_ref = '<assinatura>';`. Zero linhas: cancelar no painel **antes** de estornar, senão ela cobra de novo. Com uma linha, ela é a assinatura em uso: não cancelar nem estornar, e avisar o Backend.
+3. No painel do Mercado Pago, abrir a assinatura: é a parte do `resource_id` **depois** dos dois-pontos (antes deles está a conta). Se ela ainda estiver viva (o cancelamento falhou), conferir que não é a de nenhuma conta: `select user_id from subscriptions where provider_ref = '<assinatura>';`. Zero linhas: cancelar no painel **antes** de estornar, senão ela cobra de novo. Com uma linha, ela é a assinatura em uso: não cancelar nem estornar, e avisar o Backend.
 4. Estornar a cobrança.
 5. Não apagar a linha: ela é o histórico. O `billing:settle-upgrade` não trata este caso (ele só acerta upgrade retido).
 

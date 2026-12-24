@@ -29,14 +29,17 @@ export type AccountOps = {
    * plano e o ciclo vêm do que foi cobrado (`charged`): se batem com o que a conta espera (a troca agendada, ou o plano
    * de agora), entram e a troca sai; se não batem, houve uma mudança depois desta cobrança (ex.: upgrade na hora), e ela
    * fica. Cada cobrança vale uma vez (`charge-applied:<id>`). Só a assinatura que é a da conta. A cobrança que estava na
-   * lista de estorno (`charge-held:<id>`: chegou durante uma exclusão de conta que falhou) sai dela.
+   * lista de estorno (`charge-held:<id>`: chegou durante uma exclusão de conta que falhou) sai dela, e a resposta é
+   * `released`: aplicada, e o log antigo que manda estornar não vale mais.
    */
   activateCharge(
     providerRef: string,
     chargeId: string,
     data: { charged: { plan: PaidPlan; cycle: BillingCycle }; periodEnd: Date },
     now: Date,
-  ): Promise<'applied' | 'duplicate' | 'other'>;
+  ): Promise<'applied' | 'released' | 'duplicate' | 'other'>;
+  /** O `noteCanceled` do repositório na própria transação: a pessoa cancelou, ou o Pix ou outra assinatura tomou o lugar. */
+  noteCanceled(preapprovalId: string, now: Date): Promise<void>;
   /** Como esta order de Pix já foi tratada: aplicada, guardada para tratamento manual, ou nulo se ainda não foi. */
   pixState(orderId: string): Promise<'applied' | 'held' | null>;
   /**
@@ -127,6 +130,20 @@ async function setAttemptStatus(db: DbClient, userId: string, match: AttemptMatc
 }
 
 /**
+ * Uma cobrança por vez, até o fim da transação: aplicar (`activateCharge`) e guardar para o estorno (`holdCharge`) nunca
+ * se cruzam. Sempre depois da trava da conta, quando as duas são pedidas; `holdCharge` só pede esta.
+ */
+async function lockCharge(tx: DbClient, chargeId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('charge'), hashtext(${chargeId}))`;
+}
+
+const CANCELED_NOTE = 'preapproval_canceled';
+async function writeCanceledNote(db: DbClient, userId: string, preapprovalId: string, now: Date): Promise<void> {
+  const data = { type: CANCELED_NOTE, resourceId: `${userId}:${preapprovalId}`, receivedAt: now, processedAt: now };
+  await db.billingEvent.upsert({ where: { id: `preapproval-canceled:${preapprovalId}` }, create: { id: `preapproval-canceled:${preapprovalId}`, ...data }, update: data });
+}
+
+/**
  * Escritas da cobrança (sub-projeto 25). Toda mudança de estado pega a trava do perfil (a mesma da criação, da
  * exclusão e da rotina diária) e confere que a conta não foi apagada no meio.
  */
@@ -192,7 +209,8 @@ export function createBillingRepository(db: Db) {
                 select: { currentPeriodEnd: true, plan: true, billingCycle: true, pendingPlan: true, pendingCycle: true },
               });
               if (!sub) return 'other';
-              await tx.billingEvent.deleteMany({ where: { id: `charge-held:${chargeId}` } });
+              await lockCharge(tx, chargeId);
+              const released = (await tx.billingEvent.deleteMany({ where: { id: `charge-held:${chargeId}` } })).count > 0;
               const first = await tx.billingEvent.createMany({
                 data: [{ id: `charge-applied:${chargeId}`, type: 'charge_applied', resourceId: chargeId, receivedAt: now, processedAt: now }],
                 skipDuplicates: true,
@@ -210,8 +228,9 @@ export function createBillingRepository(db: Db) {
                     : {}),
                 },
               });
-              return 'applied';
+              return released ? 'released' : 'applied';
             },
+            noteCanceled: (preapprovalId, now) => writeCanceledNote(tx, userId, preapprovalId, now),
             openUpgrade: () => readUpgradeAttempt(tx, userId),
             startPixAttempt: async (orderId, now) => {
               const data = { type: 'upgrade_pix_pending', resourceId: orderId, receivedAt: now, processedAt: null };
@@ -327,23 +346,45 @@ export function createBillingRepository(db: Db) {
      * Cobrança aprovada de uma assinatura que não é a da conta: fica em `billing_events` (`charge-held:<cobrança>`, com
      * `<conta>:<assinatura>`) para o estorno manual, como `pix-held` e `upgrade-held`. Fora da transação, para ficar
      * gravada mesmo se o cancelamento falhar. A que já deu acesso (`charge-applied`) não entra: o aviso dela pode se
-     * repetir depois de a pessoa trocar de assinatura, pagar no Pix ou excluir a conta, e o pagamento é válido.
+     * repetir depois de a pessoa trocar de assinatura, pagar no Pix ou excluir a conta, e o pagamento é válido. Com a
+     * trava da cobrança: uma aplicação em andamento termina antes. `already-held`: já estava na lista.
      */
-    async holdCharge(chargeId: string, userId: string, preapprovalId: string, now: Date): Promise<'held' | 'applied'> {
-      if ((await db.billingEvent.count({ where: { id: `charge-applied:${chargeId}` } })) > 0) return 'applied';
-      await db.billingEvent.createMany({
-        data: [{ id: `charge-held:${chargeId}`, type: 'charge_held', resourceId: `${userId}:${preapprovalId}`, receivedAt: now, processedAt: now }],
-        skipDuplicates: true,
+    async holdCharge(chargeId: string, userId: string, preapprovalId: string, now: Date): Promise<'held' | 'already-held' | 'applied'> {
+      return db.$transaction(
+        async (tx) => {
+          await lockCharge(tx, chargeId);
+          if ((await tx.billingEvent.count({ where: { id: `charge-applied:${chargeId}` } })) > 0) return 'applied';
+          const first = await tx.billingEvent.createMany({
+            data: [{ id: `charge-held:${chargeId}`, type: 'charge_held', resourceId: `${userId}:${preapprovalId}`, receivedAt: now, processedAt: now }],
+            skipDuplicates: true,
+          });
+          return first.count === 1 ? 'held' : 'already-held';
+        },
+        { maxWait: 10_000 },
+      );
+    },
+    /**
+     * Anota, ANTES de cancelar no Mercado Pago, a assinatura que vai deixar de ser cobrada (`preapproval-canceled:<id>`,
+     * com `<conta>:<assinatura>`). Num commit próprio, em outra conexão: a anotação fica mesmo se a API cair ou se a
+     * transação de quem cancela for desfeita, e a rotina diária registra as cobranças que faltarem.
+     */
+    async noteCanceled(userId: string, preapprovalId: string, now: Date): Promise<void> {
+      await writeCanceledNote(db, userId, preapprovalId, now);
+    },
+    /** As anotadas desde `since`. */
+    async canceledSince(since: Date): Promise<{ userId: string; preapprovalId: string }[]> {
+      const rows = await db.billingEvent.findMany({ where: { type: CANCELED_NOTE, receivedAt: { gte: since } }, select: { resourceId: true }, orderBy: { receivedAt: 'asc' } });
+      return rows.map(({ resourceId }) => {
+        const at = resourceId.indexOf(':');
+        return { userId: resourceId.slice(0, at), preapprovalId: resourceId.slice(at + 1) };
       });
-      return 'held';
     },
     async finishEvent(id: string, now: Date): Promise<void> {
       await db.billingEvent.update({ where: { id }, data: { processedAt: now } });
     },
     /**
-     * Cancelamento já feito no Mercado Pago, gravado fora da transação de uma ação que falhou depois (a exclusão de
-     * conta, ou a assinatura nova recusada): fica mesmo se o resto parar (CodeRabbit PR #49). Só a assinatura que
-     * ainda é a da conta: se outra tomou o lugar no meio, nada muda.
+     * Cancelamento já feito no Mercado Pago antes de apagar a conta: fica mesmo se a exclusão parar (CodeRabbit PR #49).
+     * Só a assinatura que ainda é a da conta: se outra tomou o lugar no meio, nada muda.
      */
     async recordCanceled(userId: string, providerRef: string, now: Date): Promise<void> {
       await db.subscription.updateMany({ where: { userId, providerRef, canceledAt: null }, data: { canceledAt: now, pendingPlan: null, pendingCycle: null, pendingFrom: null } });
