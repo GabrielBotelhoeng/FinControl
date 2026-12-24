@@ -3,7 +3,7 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config/env';
 import { createLogger } from '../src/infra/logger';
-import type { MpPreapproval } from '../src/infra/mercadopago-client';
+import { MercadoPagoError, type MpPreapproval } from '../src/infra/mercadopago-client';
 import { createBillingRepository } from '../src/modules/billing/billing.repository';
 import { createBillingService } from '../src/modules/billing/billing.service';
 import { buildTestApp, FIXED_NOW } from './helpers/app';
@@ -114,6 +114,59 @@ describe('nunca duas assinaturas da mesma pessoa no Mercado Pago', () => {
     expect(await testDb.trialHistory.count()).toBe(0);
   });
 
+  it.each(['a busca falha', 'cancelar uma sobra falha'])('assinar de novo com a anterior ainda viva, e %s: 503, e a anterior continua valendo', async (what) => {
+    const t = setup();
+    const user = await t.freshUser('duas-fora@fincontrol.dev');
+    await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: FIXED_NOW } });
+    await t.subscribe(user).expect(200);
+    if (what === 'a busca falha') t.mp.setSearchDown(true);
+    else {
+      t.stray('pre_sobra', user.id);
+      const real = t.mp.client.updatePreapproval;
+      t.mp.client.updatePreapproval = async (id, patch) => {
+        if (id === 'pre_sobra') throw new Error('rede');
+        return real(id, patch);
+      };
+    }
+    await t.subscribe(user, { ...card, plan: 'essential' }).expect(503);
+    expect(t.live()).toContain('pre_1');
+    expect(await row(user.id)).toMatchObject({ providerRef: 'pre_1', canceledAt: null });
+    expect(t.mp.calls.filter((c) => c.op === 'createPreapproval')).toHaveLength(1);
+  });
+
+  it('a sobra cancelada pela tentativa seguinte já tinha cobrado: a cobrança vai para o estorno', async () => {
+    const t = setup();
+    const user = await t.freshUser('seguinte-cobrou@fincontrol.dev');
+    t.stray('pre_sobra', user.id);
+    t.mp.authorized.set('970', { id: '970', preapprovalId: 'pre_sobra', status: 'processed', paymentStatus: 'approved', amountCents: 1999 });
+    t.mp.authorized.set('971', { id: '971', preapprovalId: 'pre_sobra', status: 'processed', paymentStatus: 'rejected', amountCents: 1999 });
+    await t.subscribe(user).expect(200);
+    expect(t.live()).toEqual(['pre_1']);
+    expect(await testDb.billingEvent.findMany({ where: { type: 'charge_held' } })).toEqual([expect.objectContaining({ id: 'charge-held:970', resourceId: `${user.id}:pre_sobra` })]);
+  });
+
+  it('a sobra foi cancelada, mas o cartão novo foi recusado: a cobrança dela fica registrada mesmo assim', async () => {
+    const t = setup();
+    const user = await t.freshUser('seguinte-recusa@fincontrol.dev');
+    t.stray('pre_sobra', user.id);
+    t.mp.authorized.set('972', { id: '972', preapprovalId: 'pre_sobra', status: 'processed', paymentStatus: 'approved', amountCents: 1999 });
+    t.mp.client.createPreapproval = async () => {
+      throw new MercadoPagoError(400, 'cc_rejected_other_reason');
+    };
+    await t.subscribe(user).expect(422);
+    expect(await testDb.billingEvent.count({ where: { id: 'charge-held:972' } })).toBe(1);
+  });
+
+  it('sem conseguir ler as cobranças da sobra, assinar dá certo, e o log manda conferir no painel', async () => {
+    const t = setup();
+    const user = await t.freshUser('seguinte-semlista@fincontrol.dev');
+    t.stray('pre_sobra', user.id);
+    t.mp.setChargesDown(true);
+    await t.subscribe(user).expect(200);
+    expect(t.live()).toEqual(['pre_1']);
+    expect(t.errors).toHaveBeenCalledWith(expect.objectContaining({ userId: user.id, preapprovalId: 'pre_sobra' }), expect.stringContaining('painel'));
+  });
+
   it('cartão recusado não faz a segunda busca', async () => {
     const t = setup();
     const user = await t.freshUser('recusa@fincontrol.dev');
@@ -213,6 +266,17 @@ describe('nunca duas assinaturas da mesma pessoa no Mercado Pago', () => {
       expect(await testDb.trialHistory.count()).toBe(0);
     });
 
+    it('sem tempo para cancelar a anterior e criar a nova: 503, e a anterior continua valendo', async () => {
+      const t = setup();
+      const user = await t.freshUser('sem-tempo@fincontrol.dev');
+      await testDb.subscription.update({ where: { userId: user.id }, data: { status: 'expired', expiredAt: FIXED_NOW } });
+      await t.subscribe(user).expect(200);
+      // Daria para criar (50 s), mas não para cancelar a anterior antes (mais 20 s).
+      await expect(service(t.mp, { subscribeTimeoutMs: 60_000 }).subscribe(claimsOf(user, 'sem-tempo@fincontrol.dev'), card as never)).rejects.toMatchObject({ status: 503 });
+      expect(t.live()).toEqual(['pre_1']);
+      expect(await row(user.id)).toMatchObject({ providerRef: 'pre_1', canceledAt: null });
+    });
+
     const claimsOf = (user: { id: string }, email: string) => ({ userId: user.id, email, isAnonymous: false }) as never;
 
     it('a procura da resposta perdida para antes de a trava cair, mesmo com a busca sem responder', async () => {
@@ -247,9 +311,19 @@ describe('nunca duas assinaturas da mesma pessoa no Mercado Pago', () => {
       t.mp.loseCreateResponse({ hidden: 99 });
       const first = service(t.mp, { repo: { withAccount }, recoverDelaysMs: [1_500] }).subscribe(claimsOf(user, email), card as never).catch((e: unknown) => e);
       await vi.waitFor(() => expect(t.mp.preapprovals.has('pre_1')).toBe(true));
+      // Daqui em diante, só a procura antiga lê uma assinatura pelo id.
+      const realGet = t.mp.client.getPreapproval;
+      const readByOld: string[] = [];
+      t.mp.client.getPreapproval = async (id) => {
+        readByOld.push(id);
+        return realGet(id);
+      };
       await service(t.mp).subscribe(claimsOf(user, email), card as never);
       expect(await row(user.id)).toMatchObject({ status: 'trial', providerRef: 'pre_2' });
+      expect(readByOld).toEqual([]);
       expect(await first).toBeInstanceOf(Error);
+      // A procura antiga chegou a ver a assinatura nova, e terminou: sem isto, o teste passaria antes de ela rodar.
+      expect(readByOld).toContain('pre_2');
       expect(t.live()).toContain('pre_2');
       expect(await row(user.id)).toMatchObject({ status: 'trial', providerRef: 'pre_2', canceledAt: null });
     });
@@ -306,6 +380,44 @@ describe('nunca duas assinaturas da mesma pessoa no Mercado Pago', () => {
       await t.notify('subscription_preapproval', 'pre_1').expect(200);
       expect(t.live()).toEqual(['pre_1']);
       expect(await row(user.id)).toMatchObject({ providerRef: 'pre_1', canceledAt: null });
+    });
+
+    it('a sobra cancelada pelo aviso da assinatura já tinha cobrado: a cobrança vai para o estorno', async () => {
+      const t = setup();
+      const user = await t.freshUser('aviso-cobrou@fincontrol.dev');
+      t.stray('pre_sobra', user.id);
+      t.mp.authorized.set('973', { id: '973', preapprovalId: 'pre_sobra', status: 'processed', paymentStatus: 'approved', amountCents: 1999 });
+      await t.notify('subscription_preapproval', 'pre_sobra').expect(200);
+      expect(t.live()).toEqual([]);
+      expect(await testDb.billingEvent.findUnique({ where: { id: 'charge-held:973' } })).toMatchObject({ type: 'charge_held', resourceId: `${user.id}:pre_sobra` });
+    });
+
+    it('a sobra cancelada pelo aviso de uma cobrança tinha outra, sem aviso: as duas vão para o estorno, cada uma com um log só', async () => {
+      const t = setup();
+      const user = await t.freshUser('aviso-duas@fincontrol.dev');
+      t.stray('pre_sobra', user.id);
+      for (const id of ['974', '975']) t.mp.authorized.set(id, { id, preapprovalId: 'pre_sobra', status: 'processed', paymentStatus: 'approved', amountCents: 1999 });
+      await t.notify('subscription_authorized_payment', '974').expect(200);
+      expect((await testDb.billingEvent.findMany({ where: { type: 'charge_held' }, orderBy: { id: 'asc' } })).map((e) => e.id)).toEqual(['charge-held:974', 'charge-held:975']);
+      expect(t.errors).toHaveBeenCalledTimes(2);
+    });
+
+    it('a cobrança chegou durante uma exclusão de conta que falhou, e outro aviso a aplicou: ela sai da lista de estorno', async () => {
+      const t = setup();
+      const user = await t.freshUser('exclusao-falhou@fincontrol.dev');
+      await t.subscribe(user).expect(200);
+      t.mp.authorized.set('976', { id: '976', preapprovalId: 'pre_1', status: 'processed', paymentStatus: 'approved', amountCents: 1999 });
+      await testDb.deletedUser.create({ data: { id: user.id } });
+      await t.notify('subscription_authorized_payment', '976').expect(200);
+      expect(await testDb.billingEvent.count({ where: { id: 'charge-held:976' } })).toBe(1);
+      await testDb.billingEvent.create({ data: { id: 'charge-held:999', type: 'charge_held', resourceId: 'outra', receivedAt: FIXED_NOW, processedAt: FIXED_NOW } });
+      await testDb.deletedUser.delete({ where: { id: user.id } });
+      await request(t.app).post('/api/v1/billing/webhook?data.id=976&type=subscription_authorized_payment').set(signWebhook('976', { now: FIXED_NOW }))
+        .send({ id: 'ev-segundo', type: 'subscription_authorized_payment', data: { id: '976' } }).expect(200);
+      expect(await row(user.id)).toMatchObject({ status: 'active' });
+      expect(await testDb.billingEvent.count({ where: { id: 'charge-applied:976' } })).toBe(1);
+      // Só a dela sai; a de outra cobrança fica.
+      expect((await testDb.billingEvent.findMany({ where: { type: 'charge_held' } })).map((e) => e.id)).toEqual(['charge-held:999']);
     });
 
     it('a que sobrou já cobrou: cancelada, e a cobrança fica em billing_events para o estorno, uma vez só', async () => {
